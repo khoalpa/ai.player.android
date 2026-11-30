@@ -2238,8 +2238,6 @@ public final class MainActivity extends ComponentActivity {
 
     private void showSentenceEditor(AlertDialog dialog) {
         showSheet(dialog);
-        dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-                | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         Button hideKeyboard = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
         hideKeyboard.setOnClickListener(view -> {
             android.view.Window window = dialog.getWindow();
