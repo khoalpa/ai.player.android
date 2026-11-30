@@ -981,7 +981,7 @@ final class TelegramContentScreen {
         inTelegram.setMaxLines(2);
         row.addView(inPlayer, new LinearLayout.LayoutParams(0, -1, 2));
         LinearLayout.LayoutParams externalParams = new LinearLayout.LayoutParams(0, -1, 3);
-        externalParams.setMarginStart(dp(PlayerAppearance.CONTROL_GAP_DP));
+        PlayerAppearance.spaceControls(row);
         row.addView(inTelegram, externalParams);
         container.addView(row, new LinearLayout.LayoutParams(-1, -2));
         return inPlayer;
@@ -1095,7 +1095,7 @@ final class TelegramContentScreen {
             View button = view.findViewById(id);
             if (button != null && button.getParent() instanceof LinearLayout) {
                 PlayerAppearance.styleVideoControl(activity.addRotateButton(view, id, () -> rotateVideo(inline)),
-                        settings.raisedControls);
+                        settings.hasRaisedControls());
             }
         }
     }
@@ -1146,8 +1146,13 @@ final class TelegramContentScreen {
         LinearLayout status = column();
         layout.addView(status);
         androidx.media3.ui.PlayerView surface = new androidx.media3.ui.PlayerView(activity);
-        layout.addView(surface, new LinearLayout.LayoutParams(-1, dp(230)));
+
         androidx.media3.exoplayer.ExoPlayer player = new androidx.media3.exoplayer.ExoPlayer.Builder(activity).build();
+        addInlineMedia(layout, surface, () -> {
+            androidx.media3.common.VideoSize size = player.getVideoSize();
+            return size.width > 0 && size.height > 0
+                    ? size.width * size.pixelWidthHeightRatio / size.height : 16f / 9f;
+        });
         surface.setPlayer(player);
         addRotateControls(surface, inline);
         inline.postUrl = link.url.toString();
@@ -1170,6 +1175,10 @@ final class TelegramContentScreen {
             androidx.media3.ui.PlayerView.switchTargetView(player, surface, expanded);
         });
         class Playback implements androidx.media3.common.Player.Listener {
+            @Override public void onVideoSizeChanged(androidx.media3.common.VideoSize size) {
+                surface.requestLayout();
+            }
+
             Runnable cancel;
 
             void load() {
@@ -1287,7 +1296,7 @@ final class TelegramContentScreen {
         web.setDownloadListener((url, agent, disposition, mime, size) -> { });
         LinearLayout status = column();
         layout.addView(status);
-        layout.addView(web, new LinearLayout.LayoutParams(-1, dp(230)));
+        addInlineMedia(layout, web, () -> 16f / 9f);
         Runnable load = () -> {
             status.removeAllViews();
             label(status, "Đang mở trình xem Telegram…");
@@ -1306,7 +1315,7 @@ final class TelegramContentScreen {
                 android.widget.ImageButton rotate = new android.widget.ImageButton(activity);
                 rotate.setImageResource(R.drawable.ic_control_rotate);
                 rotate.setContentDescription("Xoay ngang/dọc");
-                PlayerAppearance.styleVideoControl(rotate, settings.raisedControls);
+                PlayerAppearance.styleVideoControl(rotate, settings.hasRaisedControls());
                 rotate.setOnClickListener(button -> rotateVideo(inline));
                 container.addView(rotate, new android.widget.FrameLayout.LayoutParams(dp(48), dp(48),
                         android.view.Gravity.TOP | android.view.Gravity.END));
@@ -1548,7 +1557,7 @@ final class TelegramContentScreen {
             postLanguageDialog.setOnDismissListener(picker -> {
                 if (postLanguageDialog == picker) postLanguageDialog = null;
             });
-            postLanguageDialog.show();
+            PlayerAppearance.showDialog(postLanguageDialog, settings);
         }
 
         private void beginTranslation() {
@@ -1944,6 +1953,26 @@ final class TelegramContentScreen {
         PlayerAppearance.styleButton(button, primary, settings);
         button.setOnClickListener(view -> click.run());
         return button;
+    }
+
+    private void addInlineMedia(LinearLayout parent, View media, java.util.function.Supplier<Float> aspect) {
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(activity) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                if (media.getVisibility() == View.GONE) {
+                    setMeasuredDimension(View.MeasureSpec.getSize(widthSpec), 0);
+                    return;
+                }
+                int width = View.MeasureSpec.getSize(widthSpec);
+                float ratio = aspect.get();
+                int maxHeight = Math.max(dp(120), Math.round(
+                        getResources().getConfiguration().screenHeightDp * 0.60f
+                                * getResources().getDisplayMetrics().density));
+                int height = Math.max(dp(120), Math.min(maxHeight, Math.round(width / ratio)));
+                super.onMeasure(widthSpec, View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+            }
+        };
+        frame.addView(media, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        parent.addView(frame, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private int dp(int value) { return Math.round(value * activity.getResources().getDisplayMetrics().density); }

@@ -49,10 +49,10 @@
         <item name="playerButtonSurface">#E5E9F0</item>
         <item name="playerButtonDisabled">#EEF1F5</item>
         <item name="playerButtonDisabledInk">#64748B</item>
-        <item name="playerButtonAccentInk">#2459C4</item>
+        <item name="playerButtonAccentInk">#1D4ED8</item>
         <item name="playerButtonDanger">#FDEBEE</item>
         <item name="playerButtonDangerInk">#B42A35</item>
-        <item name="playerIconNeutral">#536176</item>
+        <item name="playerIconNeutral">#475569</item>
         <item name="playerIconVideo">#194AAB</item>
         <item name="playerIconTranscript">#00664F</item>
         <item name="playerIconModel">#62429F</item>

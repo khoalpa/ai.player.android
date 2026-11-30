@@ -2,12 +2,18 @@ package com.aiplayer.android;
 
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.AbsoluteSizeSpan;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
@@ -15,12 +21,23 @@ import android.widget.Button;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 
 final class PlayerAppearance {
     static final int HORIZONTAL_INSET_DP = 20;
     static final int MIN_TOUCH_DP = 48;
     static final int CONTROL_GAP_DP = 8;
     static final int GROUP_GAP_DP = 16;
+
+    static void spaceControls(LinearLayout group) {
+        if (group.getDividerDrawable() != null) return;
+        int gap = Math.round(CONTROL_GAP_DP * group.getResources().getDisplayMetrics().density);
+        GradientDrawable divider = new GradientDrawable();
+        divider.setColor(Color.TRANSPARENT);
+        divider.setSize(gap, gap);
+        group.setDividerDrawable(divider);
+        group.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
+    }
 
     enum ButtonRole {
         PRIMARY, SECONDARY, UTILITY, ACCENT, DANGER, CONFIRM_DELETE, VIDEO
@@ -51,15 +68,17 @@ final class PlayerAppearance {
 
     static IconRole iconRole(int icon) {
         if (icon == R.drawable.ic_control_open || icon == R.drawable.ic_control_library
-                || icon == R.drawable.ic_control_telegram || icon == R.drawable.ic_home_play) {
+                || icon == R.drawable.ic_control_telegram || icon == R.drawable.ic_home_play
+                || icon == R.drawable.ic_control_improve_source) {
             return IconRole.VIDEO;
         }
         if (icon == R.drawable.ic_control_captions || icon == R.drawable.ic_control_transcript
                 || icon == R.drawable.ic_control_generate || icon == R.drawable.ic_control_translate
-                || icon == R.drawable.ic_control_follow) {
+                || icon == R.drawable.ic_control_follow || icon == R.drawable.ic_control_improve_translation) {
             return IconRole.TRANSCRIPT;
         }
         if (icon == R.drawable.ic_control_download) return IconRole.MODEL;
+        if (icon == R.drawable.ic_review_numbers) return IconRole.WARNING;
         if (icon == R.drawable.ic_control_delete) return IconRole.DELETE;
         return IconRole.NEUTRAL;
     }
@@ -69,7 +88,50 @@ final class PlayerAppearance {
                 new int[]{color(context, R.attr.playerButtonDisabledInk), enabledColor});
     }
 
-    static ColorStateList primaryIconTint(Context context, IconRole role) {
+    static ImageButton taskCancelButton(Context context) {
+        ImageButton button = new ImageButton(context);
+        button.setImageResource(R.drawable.ic_task_cancel);
+        button.setImageTintList(IconRole.DELETE.tint(context));
+        button.setScaleType(ImageView.ScaleType.CENTER);
+        styleTaskCancel(button);
+        return button;
+    }
+
+    static void styleTaskCancel(View button) {
+        Context context = button.getContext();
+        int touchSize = Math.round(MIN_TOUCH_DP * context.getResources().getDisplayMetrics().density);
+        TypedValue background = new TypedValue();
+        context.getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless,
+                background, true);
+        button.setBackgroundResource(background.resourceId);
+        button.setPadding(0, 0, 0, 0);
+        button.setMinimumWidth(touchSize);
+        button.setMinimumHeight(touchSize);
+        button.setFocusable(true);
+        CharSequence label = context.getText(R.string.cancel_task);
+        button.setContentDescription(label);
+        button.setTooltipText(label);
+    }
+
+    static void styleDialogTaskCancel(Button button) {
+        styleTaskCancel(button);
+        button.setBackgroundTintList(null);
+        button.setText(null);
+        button.setMinWidth(button.getMinimumWidth());
+        setLeadingIcon(button, R.drawable.ic_task_cancel, IconRole.DELETE.tint(button.getContext()), 0);
+        int padding = (button.getMinimumWidth() - button.getCompoundDrawablesRelative()[0].getIntrinsicWidth()) / 2;
+        button.setPaddingRelative(padding, 0, padding, 0);
+        LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) button.getLayoutParams();
+        params.width = button.getMinimumWidth();
+        params.weight = 0;
+        button.setLayoutParams(params);
+    }
+
+    static ColorStateList primaryIconTint(Context context, IconRole role, AppSettings settings) {
+        if (settings.buttonStyle == AppSettings.BUTTON_OUTLINED) {
+            return role == IconRole.VIDEO || role == IconRole.TRANSCRIPT
+                    ? role.tint(context) : iconTint(context, color(context, R.attr.playerButtonAccentInk));
+        }
         int attribute;
         switch (role) {
             case VIDEO:
@@ -92,7 +154,8 @@ final class PlayerAppearance {
         Drawable trailing = null;
         if (trailingIcon != 0) {
             trailing = context.getDrawable(trailingIcon).mutate();
-            trailing.setColorFilter(IconRole.NEUTRAL.color(context), android.graphics.PorterDuff.Mode.SRC_IN);
+            trailing.setColorFilter(new PorterDuffColorFilter(
+                    IconRole.NEUTRAL.color(context), PorterDuff.Mode.SRC_IN));
         }
         button.setCompoundDrawablesRelativeWithIntrinsicBounds(leading, null, trailing, null);
     }
@@ -179,23 +242,23 @@ final class PlayerAppearance {
     }
 
     static void styleButton(Button button, ButtonRole role, AppSettings settings) {
-        styleButton(button, role, settings, settings.raisedControls);
+        styleButton(button, role, settings, settings.buttonStyle);
     }
 
-    static void styleButton(Button button, ButtonRole role, AppSettings settings, boolean raised) {
+    static void styleButton(Button button, ButtonRole role, AppSettings settings, int style) {
         Context context = button.getContext();
         int target = Math.round(MIN_TOUCH_DP * context.getResources().getDisplayMetrics().density);
         button.setMinimumHeight(Math.max(target, button.getMinimumHeight()));
         button.setMinHeight(target);
         button.setMinimumWidth(Math.max(target, button.getMinimumWidth()));
         button.setMinWidth(target);
-        styleButtonBackground(button, role, raised);
         int normal = color(context, android.R.attr.textColorPrimary);
         int active = color(context, R.attr.playerButtonAccentInk);
+        boolean outlined = style == AppSettings.BUTTON_OUTLINED;
         int ink;
         switch (role) {
             case PRIMARY:
-                ink = color(context, R.attr.playerAccentText);
+                ink = outlined ? active : color(context, R.attr.playerAccentText);
                 break;
             case ACCENT:
                 ink = active;
@@ -210,6 +273,9 @@ final class PlayerAppearance {
         }
         ColorStateList colors = new ColorStateList(new int[][]{DISABLED, CHECKED, SELECTED, DEFAULT},
                 new int[]{color(context, R.attr.playerButtonDisabledInk), active, active, ink});
+        int outline = role == ButtonRole.DANGER || role == ButtonRole.CONFIRM_DELETE
+                || role == ButtonRole.PRIMARY || role == ButtonRole.ACCENT ? ink : IconRole.NEUTRAL.color(context);
+        styleButtonBackground(button, role, style == AppSettings.BUTTON_RAISED, outlined ? outline : null);
         button.setTextColor(colors);
         button.setCompoundDrawableTintList(usesNeutralIcon(role) ? controlIconTint(context) : colors);
         if (button instanceof android.widget.CompoundButton) {
@@ -238,7 +304,7 @@ final class PlayerAppearance {
     }
 
     static void styleVideoControl(View view, boolean raised) {
-        styleButtonBackground(view, ButtonRole.VIDEO, raised);
+        styleButtonBackground(view, ButtonRole.VIDEO, raised, null);
         if (view instanceof android.widget.ImageButton) {
             Context context = view.getContext();
             ((android.widget.ImageButton) view).setImageTintList(
@@ -247,7 +313,7 @@ final class PlayerAppearance {
         }
     }
 
-    private static void styleButtonBackground(View view, ButtonRole role, boolean raised) {
+    private static void styleButtonBackground(View view, ButtonRole role, boolean raised, Integer outline) {
         Context context = view.getContext();
         float density = view.getResources().getDisplayMetrics().density;
         int selected = color(context, R.attr.playerSelection);
@@ -274,11 +340,19 @@ final class PlayerAppearance {
         }
         boolean filled = fill != Color.TRANSPARENT;
         StateListDrawable states = new StateListDrawable();
-        states.addState(DISABLED, surface(filled ? (role == ButtonRole.VIDEO ? 0x66000000
-                : color(context, R.attr.playerButtonDisabled)) : Color.TRANSPARENT, false, density));
-        states.addState(CHECKED, surface(selected, raised, density));
-        states.addState(SELECTED, surface(selected, raised, density));
-        states.addState(DEFAULT, surface(fill, raised && filled, density));
+        if (outline != null) {
+            int active = color(context, R.attr.playerButtonAccentInk);
+            states.addState(DISABLED, outlinedSurface(color(context, R.attr.playerButtonDisabledInk), density));
+            states.addState(CHECKED, outlinedSurface(active, density));
+            states.addState(SELECTED, outlinedSurface(active, density));
+            states.addState(DEFAULT, outlinedSurface(outline, density));
+        } else {
+            states.addState(DISABLED, surface(filled ? (role == ButtonRole.VIDEO ? 0x66000000
+                    : color(context, R.attr.playerButtonDisabled)) : Color.TRANSPARENT, false, density));
+            states.addState(CHECKED, surface(selected, raised, density));
+            states.addState(SELECTED, surface(selected, raised, density));
+            states.addState(DEFAULT, surface(fill, raised && filled, density));
+        }
         view.setBackgroundTintList(null);
         view.setBackground(states);
         view.setStateListAnimator(null);
@@ -307,6 +381,15 @@ final class PlayerAppearance {
     private static AlertDialog showDialog(AlertDialog dialog, AppSettings settings,
                                           ButtonRole positive, ButtonRole neutral) {
         dialog.show();
+        int titleId = dialog.getContext().getResources().getIdentifier("alertTitle", "id", "android");
+        View title = titleId == 0 ? null : dialog.findViewById(titleId);
+        if (title instanceof TextView) {
+            TextView heading = (TextView) title;
+            heading.setSingleLine(false);
+            heading.setTextSize(settings.textSize(20));
+        }
+        TextView message = dialog.findViewById(android.R.id.message);
+        if (message != null) message.setTextSize(settings.textSize(16));
         int[] roles = {AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL, AlertDialog.BUTTON_POSITIVE};
         for (int role : roles) {
             Button button = dialog.getButton(role);
@@ -321,9 +404,9 @@ final class PlayerAppearance {
             if (button.getParent() instanceof LinearLayout) {
                 LinearLayout bar = (LinearLayout) button.getParent();
                 int inset = Math.round(HORIZONTAL_INSET_DP * density);
-                bar.setPaddingRelative(inset, Math.round(GROUP_GAP_DP * density),
+                bar.setPaddingRelative(inset, padding,
                         inset, bar.getPaddingBottom());
-                boolean leading = true;
+                spaceControls(bar);
                 for (int i = 0; i < bar.getChildCount(); i++) {
                     View child = bar.getChildAt(i);
                     if (!(child instanceof Button)) {
@@ -331,9 +414,7 @@ final class PlayerAppearance {
                     } else if (child.getVisibility() == View.VISIBLE) {
                         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,
                                 ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-                        params.setMarginStart(leading ? 0 : padding);
                         child.setLayoutParams(params);
-                        leading = false;
                     }
                 }
             }
@@ -349,6 +430,39 @@ final class PlayerAppearance {
         DialogBuilder(Context context, AppSettings settings) {
             super(context);
             this.settings = settings;
+            getContext().getTheme().applyStyle(R.style.PlayerDialogRows, true);
+        }
+
+        @Override public AlertDialog.Builder setItems(CharSequence[] items,
+                                                      DialogInterface.OnClickListener listener) {
+            return super.setItems(sizeChoices(items), listener);
+        }
+
+        @Override public AlertDialog.Builder setSingleChoiceItems(CharSequence[] items, int checked,
+                                                                  DialogInterface.OnClickListener listener) {
+            return super.setSingleChoiceItems(sizeChoices(items), checked, listener);
+        }
+
+        @Override public AlertDialog.Builder setMultiChoiceItems(CharSequence[] items, boolean[] checked,
+                                                                 DialogInterface.OnMultiChoiceClickListener listener) {
+            return super.setMultiChoiceItems(sizeChoices(items), checked, listener);
+        }
+
+        private CharSequence[] sizeChoices(CharSequence[] items) {
+            if (items == null) return null;
+            int pixels = Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
+                    settings.textSize(16), getContext().getResources().getDisplayMetrics()));
+            CharSequence[] labels = new CharSequence[items.length];
+            for (int i = 0; i < items.length; i++) {
+                if (items[i] == null || items[i].length() == 0) {
+                    labels[i] = items[i];
+                    continue;
+                }
+                SpannableString label = new SpannableString(items[i]);
+                label.setSpan(new AbsoluteSizeSpan(pixels), 0, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                labels[i] = label;
+            }
+            return labels;
         }
 
         DialogBuilder positiveRole(ButtonRole role) {
@@ -371,6 +485,17 @@ final class PlayerAppearance {
                 (Color.green(fill) * 9 + 255) / 10, (Color.blue(fill) * 9 + 255) / 10);
         GradientDrawable shape = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{raised ? highlight : fill, fill});
+        return ripple(shape, density);
+    }
+
+    private static RippleDrawable outlinedSurface(int stroke, float density) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(Color.TRANSPARENT);
+        shape.setStroke(Math.max(1, Math.round(density)), stroke);
+        return ripple(shape, density);
+    }
+
+    private static RippleDrawable ripple(GradientDrawable shape, float density) {
         shape.setCornerRadius(12 * density);
         GradientDrawable mask = new GradientDrawable();
         mask.setColor(Color.WHITE);

@@ -67,6 +67,11 @@ final class OpenSourceSheet extends Dialog {
         window.setGravity(Gravity.BOTTOM);
         window.setWindowAnimations(R.style.OpenSourceSheetAnimation);
         window.setLayout(-1, -2);
+        configureKeyboard(window);
+    }
+
+    @SuppressWarnings("deprecation") // The decor fits system windows and resizes this sheet for the IME.
+    private static void configureKeyboard(Window window) {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
     }
@@ -84,7 +89,7 @@ final class OpenSourceSheet extends Dialog {
             PlayerAppearance.IconRole role = icon == R.drawable.ic_control_download
                     ? PlayerAppearance.IconRole.VIDEO : PlayerAppearance.iconRole(icon);
             PlayerAppearance.setLeadingIcon(button, icon, primary
-                    ? PlayerAppearance.primaryIconTint(button.getContext(), role)
+                    ? PlayerAppearance.primaryIconTint(button.getContext(), role, settings)
                     : role.tint(button.getContext()), 0);
             button.setCompoundDrawablePadding(dp(12));
             button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
@@ -99,8 +104,10 @@ final class OpenSourceSheet extends Dialog {
         button.setAllCaps(false);
         button.setMinHeight(dp(48));
         button.setPadding(dp(12), dp(8), dp(12), dp(8));
+        int style = settings.buttonStyle == AppSettings.BUTTON_OUTLINED
+                ? AppSettings.BUTTON_OUTLINED : AppSettings.BUTTON_FLAT;
         PlayerAppearance.styleButton(button, primary ? PlayerAppearance.ButtonRole.PRIMARY
-                : PlayerAppearance.ButtonRole.SECONDARY, settings, false);
+                : PlayerAppearance.ButtonRole.SECONDARY, settings, style);
         return button;
     }
 

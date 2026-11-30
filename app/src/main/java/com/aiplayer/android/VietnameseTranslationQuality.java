@@ -8,6 +8,7 @@ final class VietnameseTranslationQuality {
 
     static boolean accepts(String source, String target, String glossary) {
         if (target == null || target.trim().isEmpty()) return false;
+        if (target.indexOf('\uFFFD') >= 0 || target.indexOf('\u2047') >= 0) return false;
         String normalized = Normalizer.normalize(target, Normalizer.Form.NFKC);
         String unchecked = normalized;
         if (glossary != null) {

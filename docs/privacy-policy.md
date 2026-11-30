@@ -1,6 +1,6 @@
 # Chính sách quyền riêng tư của AI Player
 
-Cập nhật ngày 23/11/2026. Chính sách này áp dụng cho AI Player trên Android (`com.aiplayer.android`). Liên hệ về quyền riêng tư qua [khoalpa.ho@gmail.com](mailto:khoalpa.ho@gmail.com).
+Cập nhật ngày 30/11/2026. Chính sách này áp dụng cho AI Player trên Android (`com.aiplayer.android`). Liên hệ về quyền riêng tư qua [khoalpa.ho@gmail.com](mailto:khoalpa.ho@gmail.com).
 
 ## Video, transcript và bản dịch
 
@@ -8,7 +8,7 @@ AI Player đọc các video mà bạn chọn hoặc chia sẻ vào ứng dụng.
 
 Video đã lưu, bản sao lưu đệm, lịch sử mở video, vị trí phát, transcript, bản dịch và cài đặt có thể được lưu trên thiết bị để bạn tiếp tục sử dụng. Khi bạn xuất hoặc chia sẻ tệp, Android chuyển nội dung tới nơi lưu hoặc ứng dụng nhận mà bạn chọn. Khi bạn chọn phát âm, văn bản được chuyển cho công cụ đọc đã chọn trên thiết bị. Nếu bạn dùng giọng đọc qua mạng, công cụ đó có thể gửi văn bản tới dịch vụ của nhà cung cấp giọng đọc.
 
-Dịch theo ngữ cảnh video bằng Qwen xử lý transcript và thuật ngữ trên thiết bị. Ứng dụng kết nối với Hugging Face để tải tệp model khi bạn chọn tải. Tiến độ dịch được lưu trong bộ nhớ đệm cục bộ để có thể tiếp tục tác vụ.
+M2M100 dịch theo câu và có thể tạo đề xuất bản dịch trên thiết bị. Khi bạn chọn tải model M2M100, ứng dụng kết nối với Hugging Face để tải tệp model. Kết quả rà soát và đề xuất hiệu đính được lưu cục bộ.
 
 ## Kết nối mạng và dịch vụ bên thứ ba
 

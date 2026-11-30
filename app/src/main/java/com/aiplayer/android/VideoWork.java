@@ -8,6 +8,8 @@ import android.os.Handler;
 import android.os.Looper;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.function.Consumer;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -21,7 +23,8 @@ final class VideoWork {
     private final Context context;
     private final PlaybackSessionStore store;
     private final SharedPreferences homeTasks;
-    private final List<Result> unreadResults = new ArrayList<>();
+    private static final int TASK_HISTORY_LIMIT = 10;
+    private final List<Result> taskHistory = new ArrayList<>();
     private final Handler main = new Handler(Looper.getMainLooper());
     private Consumer<String> observer;
     private Runnable modelObserver;
@@ -44,22 +47,32 @@ final class VideoWork {
         final String identity;
         final long finishedAt;
         final boolean stopped;
+        final boolean failed;
+        final Map<String, Long> timing;
+        final String diagnostics;
+        String analysisOutcome = "";
+        boolean viewed;
         int completed;
         int total;
 
         Result(Uri video, String name, VideoSession.Task task, String identity,
-               long finishedAt, boolean stopped, int completed, int total) {
+               long finishedAt, boolean stopped, boolean failed, int completed, int total, Map<String, Long> timing,
+               String diagnostics) {
             this.video = video;
             this.name = name;
             this.task = task;
             this.identity = identity;
             this.finishedAt = finishedAt;
             this.stopped = stopped;
+            this.failed = failed;
+            this.timing = timing;
+            this.diagnostics = diagnostics;
             this.completed = completed;
             this.total = total;
         }
 
         String countLabel() {
+            if (!analysisOutcome.isEmpty()) return "Đã lưu " + completed + "/" + total + " câu dịch";
             if (completed <= 0) return null;
             return stopped ? "Đã lưu " + completed + "/" + total + " câu" : completed + " câu";
         }
@@ -76,6 +89,19 @@ final class VideoWork {
         return instance;
     }
 
+    private static Map<String, Long> readTiming(JSONObject item) {
+        Map<String, Long> timing = new LinkedHashMap<>();
+        JSONArray stages = item.optJSONArray("timing");
+        if (stages == null) return timing;
+        for (int i = 0; i < stages.length(); i++) {
+            JSONArray stage = stages.optJSONArray(i);
+            if (stage != null && stage.length() == 2) {
+                timing.put(stage.optString(0), Math.max(0, stage.optLong(1)));
+            }
+        }
+        return timing;
+    }
+
     static VideoWork existing() { return instance; }
 
     private VideoWork(Context context) {
@@ -84,12 +110,16 @@ final class VideoWork {
         homeTasks = context.getSharedPreferences("home_tasks", Context.MODE_PRIVATE);
         try {
             JSONArray saved = new JSONArray(homeTasks.getString("unread", "[]"));
-            for (int i = 0; i < saved.length(); i++) {
+            for (int i = 0; i < saved.length() && taskHistory.size() < TASK_HISTORY_LIMIT; i++) {
                 JSONObject item = saved.getJSONObject(i);
-                unreadResults.add(new Result(Uri.parse(item.getString("video")), item.optString("name", null),
+                Result result = new Result(Uri.parse(item.getString("video")), item.optString("name", null),
                         VideoSession.Task.valueOf(item.getString("task")), item.optString("identity", null),
-                        item.optLong("finishedAt"), item.optBoolean("stopped"),
-                        item.optInt("completed"), item.optInt("total")));
+                        item.optLong("finishedAt"), item.optBoolean("stopped"), item.optBoolean("failed"),
+                        item.optInt("completed"), item.optInt("total"), readTiming(item),
+                        item.optString("diagnostics"));
+                result.viewed = item.optBoolean("viewed");
+                result.analysisOutcome = item.optString("analysis_outcome");
+                taskHistory.add(result);
             }
         } catch (JSONException | IllegalArgumentException ignored) {
             // Keep any results that could be read before the invalid entry.
@@ -120,16 +150,26 @@ final class VideoWork {
 
     String status() { return lastStatus; }
 
-    List<Result> unreadResults() { return new ArrayList<>(unreadResults); }
+    List<Result> taskHistory() { return new ArrayList<>(taskHistory); }
 
-    boolean isResultUnread(Result result) { return unreadResults.contains(result); }
+    List<Result> unreadResults() {
+        List<Result> results = new ArrayList<>();
+        for (Result result : taskHistory) {
+            if (!result.viewed) results.add(result);
+        }
+        return results;
+    }
+
+    boolean isResultUnread(Result result) { return !result.viewed && taskHistory.contains(result); }
 
     void markResultViewed(Result result) {
-        if (unreadResults.remove(result)) saveResults();
+        if (!isResultUnread(result)) return;
+        result.viewed = true;
+        saveResults();
     }
 
     void discardResults(Uri video, boolean translationOnly) {
-        if (unreadResults.removeIf(result -> result.video.equals(video)
+        if (taskHistory.removeIf(result -> result.video.equals(video)
                 && (!translationOnly || result.task == VideoSession.Task.TRANSLATION))) {
             saveResults();
         }
@@ -176,11 +216,17 @@ final class VideoWork {
     private void saveResults() {
         JSONArray saved = new JSONArray();
         try {
-            for (Result result : unreadResults) {
-                saved.put(new JSONObject().put("video", result.video.toString())
+            for (Result result : taskHistory) {
+                JSONArray timing = new JSONArray();
+                for (Map.Entry<String, Long> stage : result.timing.entrySet()) {
+                    timing.put(new JSONArray().put(stage.getKey()).put(stage.getValue()));
+                }
+                saved.put(new JSONObject().put("timing", timing).put("diagnostics", result.diagnostics)
+                        .put("analysis_outcome", result.analysisOutcome)
+                        .put("video", result.video.toString())
                         .put("name", result.name).put("task", result.task.name()).put("identity", result.identity)
-                        .put("finishedAt", result.finishedAt).put("stopped", result.stopped)
-                        .put("completed", result.completed).put("total", result.total));
+                        .put("finishedAt", result.finishedAt).put("stopped", result.stopped).put("failed", result.failed)
+                        .put("viewed", result.viewed).put("completed", result.completed).put("total", result.total));
             }
         } catch (JSONException ignored) {
             return;
@@ -189,9 +235,14 @@ final class VideoWork {
     }
 
     private void addResult(Result result) {
-        unreadResults.removeIf(previous -> previous.video.equals(result.video)
-                && (previous.task == result.task || result.task == VideoSession.Task.TRANSCRIPT));
-        unreadResults.add(0, result);
+        for (Result previous : taskHistory) {
+            if (previous.video.equals(result.video)
+                    && (previous.task == result.task || (!result.failed && result.task == VideoSession.Task.TRANSCRIPT))) {
+                previous.viewed = true;
+            }
+        }
+        taskHistory.add(0, result);
+        if (taskHistory.size() > TASK_HISTORY_LIMIT) taskHistory.remove(TASK_HISTORY_LIMIT);
         saveResults();
     }
 
@@ -220,10 +271,23 @@ final class VideoWork {
         if (session.finishedTask != null) {
             int count = session.completedCues().size();
             Result result = new Result(session.videoUri(), session.videoName, session.finishedTask,
-                    session.identity(), System.currentTimeMillis(), false, count, count);
+                    session.identity(), System.currentTimeMillis(), false, false, count, count,
+                    session.taskTiming.snapshot(), session.taskDiagnostics(false));
             session.finishedTask = null;
             addResult(result);
             if (result.task == VideoSession.Task.TRANSLATION) message = result.translationStatus();
+        }
+        if (session.unsuccessfulTask != null) {
+            boolean incompleteAnalysis = !session.analysisOutcome.isEmpty()
+                    && session.unsuccessfulTask == VideoSession.Task.TRANSLATION;
+            Result result = new Result(session.videoUri(), session.videoName, session.unsuccessfulTask,
+                    session.identity(), System.currentTimeMillis(), false, true,
+                    incompleteAnalysis ? session.analysisSavedTranslations : 0,
+                    incompleteAnalysis ? session.analysisTranslationTotal : 0,
+                    session.taskTiming.snapshot(), session.taskDiagnostics(false));
+            if (incompleteAnalysis) result.analysisOutcome = session.analysisOutcome;
+            addResult(result);
+            session.unsuccessfulTask = null;
         }
         if (message != null) lastStatus = message;
         VideoWorkService.refresh();
@@ -261,7 +325,7 @@ final class VideoWork {
         session.cancel();
         if (task != null && video != null) {
             Result result = new Result(video, session.videoName, task, session.identity(),
-                    System.currentTimeMillis(), true, 0, 0);
+                    System.currentTimeMillis(), true, false, 0, 0, session.taskTiming.snapshot(), session.taskDiagnostics(false));
             addResult(result);
             if (task == VideoSession.Task.TRANSLATION) message = result.translationStatus();
             if (task == VideoSession.Task.TRANSLATION && target != null && result.identity != null) {
@@ -269,12 +333,12 @@ final class VideoWork {
                 pendingStoppedCheckpoints++;
                 store.save(video, result.identity, 0, session, false, snapshot -> {
                     pendingStoppedCheckpoints--;
-                    if (isResultUnread(result) && snapshot != null && target.equals(snapshot.target)) {
+                    if (taskHistory.contains(result) && snapshot != null && target.equals(snapshot.target)) {
                         result.total = snapshot.cues.size();
                         result.completed = (int) snapshot.cues.stream().filter(TranscriptCue::hasTranslation).count();
                         saveResults();
                         if (!session.busy && "Đã dừng".equals(lastStatus)
-                                && unreadResults.get(0) == result
+                                && taskHistory.get(0) == result
                                 && video.equals(session.videoUri()) && result.completed > 0) {
                             lastStatus = result.translationStatus();
                             if (observer != null) observer.accept(lastStatus);

@@ -73,6 +73,14 @@ final class OfflineModels {
 
     boolean pending() { return pending(recognition) || pending(translation) || contextPending() || m2mDownloading; }
 
+    boolean m2mCancelling() {
+        return m2mDownloading && m2mCancelled;
+    }
+
+    boolean voskImportCancelling() {
+        return voskImportCancelled;
+    }
+
     void toggleM2mDownload() {
         if (m2mDownloading) {
             m2mCancelled = true;

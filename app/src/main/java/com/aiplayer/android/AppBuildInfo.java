@@ -23,7 +23,7 @@ final class AppBuildInfo {
         try {
             PackageInfo info = activity.getPackageManager().getPackageInfo(packageName, 0);
             version = info.versionName;
-            build = Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+            build = packageVersionCode(info);
         } catch (PackageManager.NameNotFoundException ignored) {
             // Use the build metadata if package inspection is unavailable.
         }
@@ -43,6 +43,11 @@ final class AppBuildInfo {
         summary = version + (commit.isEmpty() ? "" : " · " + shortCommit);
         versionSummary = "Phiên bản " + version + " · Bản dựng " + build;
         clipboardText = "AI Player\n" + info + "\nCommit: " + fullCommit + state;
+    }
+
+    @SuppressWarnings("deprecation") // Android 8 still requires PackageInfo.versionCode.
+    private static long packageVersionCode(PackageInfo info) {
+        return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
     }
 
     boolean copy(Activity activity) {
