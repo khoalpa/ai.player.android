@@ -56,10 +56,7 @@ jobs:
             apk="app/build/outputs/apk/$flavor/debug/app-$flavor-debug.apk"
             unzip -l "$apk" | grep -F 'lib/arm64-v8a/libtdjsonjava.so'
             unzip -l "$apk" | grep -F 'lib/arm64-v8a/libaiplayer_m2m.so'
-            if unzip -Z -1 "$apk" | grep -Fx 'lib/arm64-v8a/libaiplayer_context.so'; then
-              echo "::error::Legacy Qwen backend unexpectedly packaged in $apk"
-              exit 1
-            fi
+            unzip -Z -1 "$apk" | grep -Fx 'lib/arm64-v8a/libaiplayer_context.so'
             "${ANDROID_HOME}/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk"
           done
       - name: Build unsigned release packages
