@@ -136,7 +136,7 @@ final class VideoUrlCacheDialogs {
         AlertDialog dialog = new PlayerAppearance.DialogBuilder(activity, settings).setTitle("Tải video từ URL")
                 .setMessage("Đang kiểm tra tác vụ tải…")
                 .setNegativeButton("Đóng", null)
-                .setNeutralButton("Hủy tải", (ignored, which) -> worker.execute(() -> {
+                .setPositiveButton("Hủy tải", (ignored, which) -> worker.execute(() -> {
                     try {
                         cache.cancel();
                     } catch (RuntimeException ex) {
@@ -148,6 +148,8 @@ final class VideoUrlCacheDialogs {
             if (progressDialog == dialog) progressDialog = null;
         });
         PlayerAppearance.showDialog(dialog, settings);
+        PlayerAppearance.styleDialogTaskCancel(dialog.getButton(AlertDialog.BUTTON_POSITIVE));
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setVisibility(android.view.View.GONE);
         refreshProgress(dialog);
     }
 
@@ -159,7 +161,8 @@ final class VideoUrlCacheDialogs {
             main.post(() -> {
                 if (destroyed || progressDialog != dialog) return;
                 dialog.setMessage(status.isEmpty() ? "Không có tác vụ tải." : status);
-                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(active);
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setVisibility(
+                        active ? android.view.View.VISIBLE : android.view.View.GONE);
                 if (active) main.postDelayed(() -> refreshProgress(dialog), 1000);
             });
         });

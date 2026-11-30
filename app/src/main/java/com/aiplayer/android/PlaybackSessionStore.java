@@ -28,10 +28,9 @@ import java.util.concurrent.Future;
 import java.util.function.Consumer;
 
 final class PlaybackSessionStore {
-    private static final int RECENT_LIMIT = 3;
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private static final Object FILE_LOCK = new Object();
-    private static final LruCache<Uri, RecentSummary> RECENT_SUMMARIES = new LruCache<>(RECENT_LIMIT);
+    private static final LruCache<Uri, RecentSummary> RECENT_SUMMARIES = new LruCache<>(3);
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService reads = Executors.newSingleThreadExecutor();
     private Future<?> pendingLoad;
@@ -537,7 +536,7 @@ final class PlaybackSessionStore {
         }
         try {
             JSONArray array = new JSONArray(stored);
-            for (int index = 0; index < array.length() && recent.size() < RECENT_LIMIT; index++) {
+            for (int index = 0; index < array.length(); index++) {
                 JSONObject item = array.optJSONObject(index);
                 if (item == null || item.optString("uri").isEmpty()) continue;
                 Uri uri = Uri.parse(item.optString("uri"));
@@ -573,16 +572,7 @@ final class PlaybackSessionStore {
         List<RecentVideo> recent = recentVideos();
         recent.removeIf(video -> uri.equals(video.uri));
         recent.add(0, new RecentVideo(uri, name));
-        RecentVideo evicted = recent.size() > RECENT_LIMIT ? recent.remove(RECENT_LIMIT) : null;
         writeRecent(recent);
-        if (evicted != null && "content".equals(evicted.uri.getScheme())) {
-            try {
-                context.getContentResolver().releasePersistableUriPermission(
-                        evicted.uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            } catch (SecurityException ignored) {
-                // The provider may already have revoked the grant.
-            }
-        }
     }
 
     boolean hasOpenedVideo() {

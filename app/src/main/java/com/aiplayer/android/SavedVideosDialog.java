@@ -45,7 +45,7 @@ final class SavedVideosDialog {
         ListView list = new ListView(activity);
         list.setDividerHeight(dp(PlayerAppearance.CONTROL_GAP_DP));
         TextView empty = new TextView(activity);
-        empty.setText("Chưa có video đã lưu.");
+        empty.setText(R.string.saved_videos_empty);
         empty.setPadding(0, dp(PlayerAppearance.GROUP_GAP_DP), 0, dp(PlayerAppearance.GROUP_GAP_DP));
         LinearLayout content = new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -53,7 +53,7 @@ final class SavedVideosDialog {
         PlayerAppearance.addPageHeader(content, settings, "Video đã lưu", () -> dialog.cancel());
         if (bySize) {
             TextView sort = new TextView(activity);
-            sort.setText("Lớn nhất trước");
+            sort.setText(R.string.saved_videos_largest_first);
             sort.setPadding(0, 0, 0, dp(PlayerAppearance.CONTROL_GAP_DP));
             content.addView(sort);
         }
@@ -242,7 +242,7 @@ final class SavedVideosDialog {
         void setCurrent(boolean current) {
             int fill = PlayerAppearance.color(activity,
                     current ? R.attr.playerSelection : android.R.attr.colorBackgroundFloating);
-            PlayerAppearance.styleSurface(this, fill, settings.raisedControls);
+            PlayerAppearance.styleSurface(this, fill, settings.hasRaisedControls());
             name.setTypeface(null, current ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
         }
 

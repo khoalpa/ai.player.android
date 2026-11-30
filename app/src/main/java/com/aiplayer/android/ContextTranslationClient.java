@@ -26,14 +26,31 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 import java.util.regex.Pattern;
 
 final class ContextTranslationClient implements AutoCloseable {
     private static final String TAG = "ContextTranslation";
     private static final int MAX_CUES = 12;
-    private static final int GUIDE_TOKENS = 256;
+    // Context notes are deliberately terse.  On a CPU, allowing 256 generated tokens
+    // turns this preparatory step into the slowest part of the whole translation.
+    private static final int GUIDE_TOKENS = 128;
+    private static final long ANALYSIS_ATTEMPT_MS = 90_000;
+    private static final long ANALYSIS_GROUP_MS = 180_000;
+    // A 4B model on CPU is a fallback, not a reason to hold an entire subtitle job
+    // hostage. Once this budget is spent we keep the sentence-level draft instead.
+    // Prompt evaluation for a 4B model can take longer than one minute on a phone CPU.
+    // Start with smaller inputs, but allow enough time for a useful response before
+    // falling back to the already available sentence-level translation.
+    private static final long CPU_ANALYSIS_ATTEMPT_MS = 60_000;
+    private static final long CPU_ANALYSIS_GROUP_MS = 180_000;
+    private static final long CPU_ANALYSIS_TOTAL_MIN_MS = 180_000;
+    private static final long CPU_ANALYSIS_TOTAL_MAX_MS = 600_000;
+    private static final long CPU_REFINEMENT_PROBE_MS = 15_000;
     private static final int MAX_ANALYSIS_CUES = 24;
     private static final int ANALYSIS_INPUT_TOKENS = 2048;
+    private static final int CPU_ANALYSIS_INPUT_TOKENS = 768;
+    private static final int CPU_ANALYSIS_CUES = 4;
     private static final String ANALYSIS_INSTRUCTIONS =
             "Extract only new or changed translation facts from this dialogue. "
             + "Use up to six short Vietnamese notes about recurring names, terms, idioms, "
@@ -47,6 +64,9 @@ final class ContextTranslationClient implements AutoCloseable {
     private static final int MAX_FRAGMENT_CHARS = 600;
     private static final int MAX_GUIDE_CHARS = 3000;
     private static final int NEIGHBORS = 3;
+    private static final int CPU_NEIGHBORS = 1;
+    private static final int CPU_TRANSLATION_TOKENS = 48;
+    private static final int CPU_PROMPT_TOKENS = 250;
     private static final Pattern ADDRESS = Pattern.compile(
             "(?iu)\\b(anh|chị|em|cháu|con|cậu|cô|chú|bác|ông|bà|mẹ|cha|bố|tao|mày|tớ|tôi|ngài)\\b");
     // Android's ICU regex engine does not support Java's inline (?U) flag.
@@ -64,6 +84,106 @@ final class ContextTranslationClient implements AutoCloseable {
     private final AppSettings.QwenProcessor processor;
     private boolean gpuActive;
     private volatile String processorStatus = "";
+    private volatile AnalysisGroup analysisGroup;
+    private volatile LiveResponse liveResponse;
+    private String interruptedPreview = "";
+
+    private static final class LiveResponse {
+        final String phase;
+        final String items;
+        final String interrupted;
+        final int tokens;
+        final long updatedAt;
+
+        LiveResponse(String phase, String items, String interrupted, int tokens, long updatedAt) {
+            this.phase = phase;
+            this.items = items;
+            this.interrupted = interrupted;
+            this.tokens = tokens;
+            this.updatedAt = updatedAt;
+        }
+    }
+
+    @androidx.annotation.Keep
+    private interface ResponseProgress {
+        void update(byte[] output, int tokens);
+    }
+
+    String liveResponseText() {
+        LiveResponse response = liveResponse;
+        if (response == null) return "Đang chuẩn bị phản hồi Qwen.";
+        String text = response.phase;
+        if (response.tokens > 0) {
+            long age = (SystemClock.elapsedRealtime() - response.updatedAt) / 1_000;
+            text += "\nĐã sinh " + response.tokens + " token · cập nhật "
+                    + (age == 0 ? "vừa xong" : age + " giây trước");
+        }
+        if (!response.items.isEmpty()) text += "\n\n" + response.items;
+        if (!response.interrupted.isEmpty()) {
+            text += "\n\nLần trước · Chưa hoàn tất\n" + response.interrupted;
+        }
+        return text;
+    }
+    private volatile int completeAnalysisGroups;
+    private boolean analysisIncomplete;
+    private boolean analysisTimedOut;
+    private boolean cpuRefinementUnavailable;
+    private boolean retryPending;
+
+    void retryPendingRows() { retryPending = true; }
+
+    String analysisOutcome() {
+        if (!analysisIncomplete) return null;
+        if (analysisTimedOut && !gpuActive) return "Qwen hết thời gian xử lý trên CPU";
+        return "Hoàn tất một phần";
+    }
+
+    int completeAnalysisGroups() { return completeAnalysisGroups; }
+    private final java.util.ArrayDeque<String> analysisHistory = new java.util.ArrayDeque<>();
+
+    synchronized String analysisHistory() {
+        return String.join("\n", analysisHistory);
+    }
+
+    private synchronized void recordAnalysisGroup(AnalysisGroup group, boolean complete) {
+        if (analysisHistory.size() == 30) analysisHistory.removeFirst();
+        String elapsed = android.text.format.DateUtils.formatElapsedTime(
+                (SystemClock.elapsedRealtime() - group.startedAt()) / 1_000);
+        analysisHistory.addLast("Nhóm " + group.number() + "/" + group.total()
+                + " · " + elapsed + " · " + (complete ? "Đã phân tích"
+                : group.timedOut ? "Quá thời gian" : "Phân tích chưa đầy đủ")
+                + (group.retrying() ? " · Đã chia nhóm để thử lại" : ""));
+    }
+
+    static final class AnalysisGroup {
+        private final int number;
+        private final int total;
+        private final long startedAt;
+        private volatile boolean retrying;
+        private volatile String part = "";
+        private volatile boolean generating;
+        private boolean timedOut;
+
+        AnalysisGroup(int number, int total, long startedAt, boolean retrying) {
+            this.number = number;
+            this.total = total;
+            this.startedAt = startedAt;
+            this.retrying = retrying;
+        }
+
+        int number() { return number; }
+        int total() { return total; }
+        long startedAt() { return startedAt; }
+        boolean retrying() { return retrying; }
+        String partLabel() { return part.isEmpty() ? "" : " · Phần " + part; }
+        String phase() { return generating ? "Đang tạo kết quả"
+                : "Đang đọc và phân tích nội dung đầu vào"; }
+    }
+
+    AnalysisGroup analysisGroup() {
+        return analysisGroup;
+    }
+    private List<Integer> liveFragmentRows = java.util.Collections.emptyList();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private volatile long playbackPositionMs;
     private long active;
@@ -99,11 +219,17 @@ final class ContextTranslationClient implements AutoCloseable {
         playbackPositionMs = positionMs;
     }
 
+    interface InferenceProgress {
+        void update(boolean analysis, String processor, long processed, long remaining, long elapsedMs);
+    }
+
     Task<List<String>> translate(List<TranscriptCue> all, List<TranscriptCue> selected,
                                  boolean restartRefinement,
                                  Runnable modelLoading,
                                  BiConsumer<Integer, Integer> analysisProgress,
                                  Runnable refinementStarting,
+                                 InferenceProgress inferenceProgress,
+                                 IntConsumer activeGroupRow,
                                  Map<Integer, String> sentenceDrafts,
                                  java.util.concurrent.CountDownLatch draftReady,
                                  Consumer<List<String>> progress) {
@@ -111,12 +237,17 @@ final class ContextTranslationClient implements AutoCloseable {
         List<Long> ends = new ArrayList<>(all.size());
         Map<TranscriptCue, Integer> indices = new IdentityHashMap<>();
         Map<TranscriptCue, Integer> counts = new IdentityHashMap<>();
-        for (TranscriptCue cue : all) {
+        List<Integer> fragmentRows = new ArrayList<>();
+        for (int row = 0; row < all.size(); row++) {
+            TranscriptCue cue = all.get(row);
             indices.put(cue, sources.size());
             List<String> fragments = splitCue(cue.sourceText);
             counts.put(cue, fragments.size());
             sources.addAll(fragments);
-            for (String ignored : fragments) ends.add(cue.endMs);
+            for (String ignored : fragments) {
+                ends.add(cue.endMs);
+                fragmentRows.add(row);
+            }
         }
         List<Integer> targets = new ArrayList<>(selected.size());
         List<Integer> cueEnds = new ArrayList<>(selected.size());
@@ -128,8 +259,11 @@ final class ContextTranslationClient implements AutoCloseable {
         return ExecutorTasks.submit(executor, () -> {
             try {
                 System.loadLibrary("aiplayer_context");
+                liveFragmentRows = fragmentRows;
                 return joinCues(run(sources, ends, targets, cueEnds, restartRefinement, modelLoading,
-                        analysisProgress, refinementStarting, sentenceDrafts, draftReady,
+                        analysisProgress, refinementStarting, inferenceProgress,
+                        fragment -> activeGroupRow.accept(fragment < 0 ? -1 : fragmentRows.get(fragment)),
+                        sentenceDrafts, draftReady,
                         partial -> progress.accept(joinCues(partial, cueEnds))), cueEnds);
             } catch (LinkageError error) {
                 logFailure(error);
@@ -139,7 +273,11 @@ final class ContextTranslationClient implements AutoCloseable {
                 String reason = error instanceof ModelWindowException ? error.getMessage()
                         : error instanceof JSONException ? "Phản hồi của model không hợp lệ."
                         : error instanceof IOException ? error.getMessage() : "Lỗi xử lý nội bộ.";
-                throw new IOException(stage + ". " + reason + analysisProgress);
+                if (error instanceof java.net.SocketTimeoutException) {
+                    throw new java.net.SocketTimeoutException(stage + ". Quá thời gian phân tích nhóm."
+                            + this.analysisProgress);
+                }
+                throw new IOException(stage + ". " + reason + this.analysisProgress, error);
             } finally {
                 synchronized (this) {
                     if (active != 0) {
@@ -185,14 +323,18 @@ final class ContextTranslationClient implements AutoCloseable {
                              boolean restartRefinement,
                              Runnable modelLoading,
                              BiConsumer<Integer, Integer> contextProgress,
-                              Runnable refinementStarting,
+                             Runnable refinementStarting,
+                             InferenceProgress inferenceProgress,
+                             IntConsumer activeGroupStart,
                              Map<Integer, String> sentenceDrafts,
                              java.util.concurrent.CountDownLatch draftReady,
                              Consumer<List<String>> progress) throws Exception {
         if (targets.isEmpty()) return new ArrayList<>();
         List<Integer> boundaries = groupBoundaries(sources, MAX_CUES, MAX_CHUNK_CHARS);
         AtomicFile guideCheckpoint = checkpoint(sources, new JSONArray());
-        resultCheckpoint = checkpoint(sources, new JSONArray(targets));
+        JSONArray resultKey = new JSONArray(targets);
+        if (retryPending) resultKey.put("retry-pending");
+        resultCheckpoint = checkpoint(sources, resultKey);
         if (restartRefinement) clearCompleted();
         JSONObject savedGuide = readCheckpoint(guideCheckpoint);
         JSONArray notes = savedGuide.optJSONArray("notes");
@@ -207,6 +349,8 @@ final class ContextTranslationClient implements AutoCloseable {
         }
         progress.accept(new ArrayList<>(results));
         if (!results.contains(null)) return results;
+        awaitDrafts(draftReady);
+        Map<Integer, String> finalDrafts = collectDrafts(sources, targets, cueEnds, sentenceDrafts);
         stage = "Nạp model Qwen";
         modelLoading.run();
         long started = SystemClock.elapsedRealtime();
@@ -224,39 +368,193 @@ final class ContextTranslationClient implements AutoCloseable {
                 if (results.get(index) == null) group.add(index);
                 index++;
             }
-            if (!group.isEmpty()) pending.add(group);
+            if (!gpuActive && retryPending) {
+                for (int start = 0; start < group.size(); start += 2) {
+                    pending.add(group.subList(start, Math.min(start + 2, group.size())));
+                }
+            } else if (!group.isEmpty()) pending.add(group);
         }
         int analyzed = Math.max(0, Math.min(sources.size(), savedGuide.optInt("analyzed_cues", 0)));
-        List<Integer> analysis = boundaries.size() > 2 && analyzed < sources.size()
-                ? analysisBoundaries(sources) : java.util.Collections.emptyList();
+        java.util.BitSet analyzedCues = new java.util.BitSet(sources.size());
+        analyzedCues.set(0, analyzed);
+        JSONArray savedRanges = savedGuide.optJSONArray("analyzed_ranges");
+        if (savedRanges != null) {
+            for (int i = 0; i < savedRanges.length(); i++) {
+                JSONArray range = savedRanges.optJSONArray(i);
+                if (range == null) continue;
+                int from = range.optInt(0, -1);
+                int to = range.optInt(1, -1);
+                if (from >= 0 && from < to && to <= sources.size()) analyzedCues.set(from, to);
+            }
+        }
+        // On CPU, a video-wide Qwen pass repeatedly evaluates the prompt prefix and
+        // can spend minutes without producing a first token. Build the reliable ML
+        // Kit draft first and let Qwen review only context-sensitive sentences below.
+        List<Integer> analysis = gpuActive && boundaries.size() > 2
+                && analyzedCues.cardinality() < sources.size()
+                ? analysisBoundaries(sources, guide) : java.util.Collections.emptyList();
         int analysisTotal = Math.max(0, analysis.size() - 1);
         int completedGroups = 0;
-        while (completedGroups < analysisTotal && analysis.get(completedGroups + 1) <= analyzed) {
+        while (completedGroups < analysisTotal && analysis.get(completedGroups + 1) <= analyzedCues.nextClearBit(0)) {
             completedGroups++;
         }
+        completeAnalysisGroups = completedGroups;
         if (analysisTotal > 0) contextProgress.accept(completedGroups, analysisTotal);
-        boolean canAdvanceCheckpoint = true;
+        long analysisRemaining = sources.subList(analysisTotal == 0 ? sources.size()
+                : analysis.get(completedGroups), sources.size()).stream().mapToLong(String::length).sum();
+        long analysisDeadline = gpuActive ? Long.MAX_VALUE
+                : SystemClock.elapsedRealtime() + cpuAnalysisTotalBudgetMs(analysisTotal - completedGroups);
+        int cueLimit = MAX_ANALYSIS_CUES;
         for (int chunk = completedGroups; chunk < analysisTotal; chunk++) {
+            if (SystemClock.elapsedRealtime() >= analysisDeadline) {
+                analysisIncomplete = true;
+                analysisTimedOut = true;
+                break;
+            }
+            int start = analysis.get(chunk);
             int end = analysis.get(chunk + 1);
+            activeGroupStart.accept(analysis.get(chunk));
             stage = "Phân tích ngữ cảnh nhóm " + (chunk + 1) + "/" + analysisTotal;
             analysisProgress = " Đã phân tích " + chunk + "/" + analysisTotal
                     + " nhóm. Chưa bắt đầu hiệu đính.";
+            String group = " group=" + (chunk + 1) + "/" + analysisTotal
+                    + " cues=" + (end - start) + " model=" + store.file.getName();
+            Log.i(TAG, "guide_start" + group + processorStatus());
             started = SystemClock.elapsedRealtime();
+            analysisGroup = new AnalysisGroup(chunk + 1, analysisTotal, started, false);
+            String processor = processorLabel();
+            boolean complete = false;
             try {
-                boolean complete = analyzeGroup(sources, Math.max(analyzed, analysis.get(chunk)), end, notes);
-                guide = renderGuide(notes);
-                canAdvanceCheckpoint &= complete;
-                if (canAdvanceCheckpoint) {
-                    saveCheckpoint(guideCheckpoint, savedGuide.put("notes", notes).put("analyzed_cues", end));
+                long groupBudget = gpuActive ? ANALYSIS_GROUP_MS : CPU_ANALYSIS_GROUP_MS;
+                long deadline = Math.min(analysisDeadline, started + groupBudget);
+                for (int from = analyzedCues.nextClearBit(start); from < end;
+                     from = analyzedCues.nextClearBit(from)) {
+                    if (SystemClock.elapsedRealtime() >= deadline) {
+                        analysisGroup.timedOut = true;
+                        break;
+                    }
+                    int nextSaved = analyzedCues.nextSetBit(from);
+                    int limit = Math.min(end, from + cueLimit);
+                    if (nextSaved >= 0) limit = Math.min(limit, nextSaved);
+                    int to = analysisEnd(sources, from, limit, renderGuide(notes));
+                    analyzeGroup(sources, from, to, notes, analyzedCues, deadline, "");
+                    from = to;
                 }
+                complete = analyzedCues.nextClearBit(start) >= end;
+                analysisIncomplete |= !complete;
+                analysisTimedOut |= analysisGroup.timedOut;
+                if (analysisGroup.timedOut && !gpuActive) {
+                    cueLimit = Math.max(1, Math.min(cueLimit, end - start) / 2);
+                }
+                if (complete) completeAnalysisGroups++;
+                guide = renderGuide(notes);
+                saveCheckpoint(guideCheckpoint, savedGuide.put("notes", notes)
+                        .put("analyzed_cues", analyzedCues.nextClearBit(0))
+                        .put("analyzed_ranges", analysisRanges(analyzedCues)));
+                long characters = sources.subList(start, end).stream().mapToLong(String::length).sum();
+                analysisRemaining -= characters;
+                boolean stableProcessor = processor.equals(processorLabel());
+                inferenceProgress.update(true, processorLabel(), stableProcessor && complete ? characters : 0,
+                        analysisRemaining, stableProcessor ? SystemClock.elapsedRealtime() - started : 0);
                 contextProgress.accept(chunk + 1, analysisTotal);
             } finally {
-                logDuration("guide_update", started);
+                recordAnalysisGroup(analysisGroup, complete);
+                analysisGroup = null;
+                logDuration("guide_update" + group + " analyzed=" + complete + processorStatus(), started);
             }
+            // Retrying every remaining video group after CPU inference has already
+            // failed to yield one complete group only delays the usable fallback.
+            if (!gpuActive && !complete && analysisTimedOut) break;
         }
         analysisProgress = "";
-        // Translation by sentence runs in parallel with video-wide analysis.
-        draftReady.await(8, java.util.concurrent.TimeUnit.SECONDS);
+        activeGroupStart.accept(-1);
+        if (analysisIncomplete && !gpuActive) {
+            for (int i = 0; i < targets.size(); i++) {
+                String draft = finalDrafts.get(targets.get(i));
+                if (results.get(i) == null && draft != null) results.set(i, draft);
+            }
+            progress.accept(new ArrayList<>(results));
+            return results;
+        }
+        String guidance = (guide + " " + glossary).toLowerCase(Locale.ROOT);
+        Set<String> guideTerms = new HashSet<>(java.util.Arrays.asList(WORD_SEPARATOR.split(guidance)));
+        refinementStarting.run();
+        long[] remaining = {pending.stream().flatMap(List::stream)
+                .mapToLong(i -> sources.get(targets.get(i)).length()).sum()};
+        int reused = 0;
+        int cpuCandidates = 0;
+        int cpuCandidateLimit = cpuRefinementLimit(targets.size());
+        while (!pending.isEmpty()) {
+            int next = priorityGroup(pending, targets, ends, playbackPositionMs);
+            List<Integer> group = pending.remove(next);
+            int boundary = java.util.Collections.binarySearch(boundaries, targets.get(group.get(0)));
+            int groupNumber = boundary >= 0 ? boundary + 1 : -boundary - 1;
+            activeGroupStart.accept(retryPending ? targets.get(group.get(0)) : boundaries.get(groupNumber - 1));
+            stage = "Hiệu đính nhóm " + groupNumber + "/" + (boundaries.size() - 1);
+            List<Integer> refine = new ArrayList<>();
+            for (int indexInResult : group) {
+                int id = targets.get(indexInResult);
+                String text = finalDrafts.get(id);
+                boolean keep = !retryPending && text != null && (gpuActive
+                        ? canKeepDraft(sources.get(id), text, guideTerms, guidance)
+                        : canKeepCpuDraft(sources.get(id), text, guideTerms, guidance));
+                boolean withinCpuBudget = gpuActive || retryPending
+                        || (cpuCandidates < cpuCandidateLimit && refine.isEmpty());
+                if (!keep && withinCpuBudget) {
+                    refine.add(indexInResult);
+                    if (!gpuActive) cpuCandidates++;
+                } else {
+                    if (keep) {
+                        results.set(indexInResult, text);
+                        reused++;
+                    }
+                    remaining[0] -= sources.get(id).length();
+                }
+            }
+            if (refine.size() != group.size()) {
+                saveCheckpoint(resultCheckpoint, new JSONObject().put("completed", new JSONArray(results)));
+                progress.accept(new ArrayList<>(results));
+            }
+            inferenceProgress.update(false, processorLabel(), 0, remaining[0], 0);
+            if (refine.isEmpty()) continue;
+            int[] offset = {0};
+            String finalGuide = guide;
+            long[] sampleStart = {SystemClock.elapsedRealtime()};
+            String[] processor = {processorLabel()};
+            translateTargets(sources, targets, refine, finalGuide, finalDrafts, batch -> {
+                long characters = 0;
+                for (String text : batch) {
+                    int resultIndex = refine.get(offset[0]++);
+                    results.set(resultIndex, text);
+                    characters += sources.get(targets.get(resultIndex)).length();
+                }
+                long now = SystemClock.elapsedRealtime();
+                String currentProcessor = processorLabel();
+                boolean stableProcessor = processor[0].equals(currentProcessor);
+                remaining[0] -= characters;
+                inferenceProgress.update(false, currentProcessor, stableProcessor ? characters : 0,
+                        remaining[0], stableProcessor ? now - sampleStart[0] : 0);
+                sampleStart[0] = now;
+                processor[0] = currentProcessor;
+                saveCheckpoint(resultCheckpoint, new JSONObject().put("completed", new JSONArray(results)));
+                progress.accept(new ArrayList<>(results));
+            });
+        }
+        activeGroupStart.accept(-1);
+        Log.i(TAG, "draft_fragments_reused_without_inference=" + reused + " target_fragments=" + targets.size());
+        return results;
+    }
+
+    private void awaitDrafts(java.util.concurrent.CountDownLatch draftReady) throws Exception {
+        while (!isClosed() && !draftReady.await(1, java.util.concurrent.TimeUnit.SECONDS)) {
+            // Poll so cancellation can release the worker without waiting forever.
+        }
+        if (isClosed()) throw new IOException("Đã hủy dịch theo ngữ cảnh.");
+    }
+
+    private Map<Integer, String> collectDrafts(List<String> sources, List<Integer> targets,
+                                               List<Integer> cueEnds,
+                                               Map<Integer, String> sentenceDrafts) {
         Map<Integer, String> drafts = new java.util.HashMap<>();
         int first = 0;
         for (int i = 0; i < cueEnds.size(); i++) {
@@ -268,42 +566,7 @@ final class ContextTranslationClient implements AutoCloseable {
             }
             first = end;
         }
-        String guidance = (guide + " " + glossary).toLowerCase(Locale.ROOT);
-        Set<String> guideTerms = new HashSet<>(java.util.Arrays.asList(WORD_SEPARATOR.split(guidance)));
-        refinementStarting.run();
-        int reused = 0;
-        while (!pending.isEmpty()) {
-            int next = priorityGroup(pending, targets, ends, playbackPositionMs);
-            List<Integer> group = pending.remove(next);
-            int boundary = java.util.Collections.binarySearch(boundaries, targets.get(group.get(0)));
-            int groupNumber = boundary >= 0 ? boundary + 1 : -boundary - 1;
-            stage = "Hiệu đính nhóm " + groupNumber + "/" + (boundaries.size() - 1);
-            List<Integer> refine = new ArrayList<>();
-            for (int indexInResult : group) {
-                int id = targets.get(indexInResult);
-                String text = drafts.get(id);
-                if (text == null || !canKeepDraft(sources.get(id), text, guideTerms, guidance)) {
-                    refine.add(indexInResult);
-                } else {
-                    results.set(indexInResult, text);
-                    reused++;
-                }
-            }
-            if (refine.size() != group.size()) {
-                saveCheckpoint(resultCheckpoint, new JSONObject().put("completed", new JSONArray(results)));
-                progress.accept(new ArrayList<>(results));
-            }
-            if (refine.isEmpty()) continue;
-            int[] offset = {0};
-            String finalGuide = guide;
-            translateTargets(sources, targets, refine, finalGuide, drafts, batch -> {
-                for (String text : batch) results.set(refine.get(offset[0]++), text);
-                saveCheckpoint(resultCheckpoint, new JSONObject().put("completed", new JSONArray(results)));
-                progress.accept(new ArrayList<>(results));
-            });
-        }
-        Log.i(TAG, "draft_fragments_reused_without_inference=" + reused + " target_fragments=" + targets.size());
-        return results;
+        return drafts;
     }
 
     private static final Pattern SIMPLE_CHINESE = Pattern.compile(
@@ -317,6 +580,20 @@ final class ContextTranslationClient implements AutoCloseable {
         }
         return source.length() <= 60 && !source.matches(".*[;:；：].*")
                 && !needsContextReview(source, translation, guideTerms);
+    }
+
+    static boolean canKeepCpuDraft(String source, String translation, Set<String> guideTerms, String guidance) {
+        String compact = source.replaceAll("\\s+", "");
+        if (SIMPLE_CHINESE.matcher(compact).matches()) {
+            return !guidance.contains(compact.replaceAll("[。！？.!?]+$", ""))
+                    && !ADDRESS.matcher(translation).find();
+        }
+        if (source.length() > 80 || source.matches(".*[?？;:；：].*")) return false;
+        return !ADDRESS.matcher(translation).find() && !NAME.matcher(source).find()
+                && !NAME.matcher(translation).find()
+                && java.util.Arrays.stream(WORD_SEPARATOR.split(
+                        (source + " " + translation).toLowerCase(Locale.ROOT)))
+                        .noneMatch(word -> word.length() >= 4 && guideTerms.contains(word));
     }
 
     static boolean needsContextReview(String source, String translation, Set<String> guideTerms) {
@@ -343,9 +620,15 @@ final class ContextTranslationClient implements AutoCloseable {
         if (group.isEmpty()) return;
         List<Integer> requested = new ArrayList<>(group.size());
         for (int index : group) requested.add(targets.get(index));
-        int start = Math.max(0, requested.get(0) - NEIGHBORS);
-        int end = Math.min(sources.size(), requested.get(requested.size() - 1) + NEIGHBORS + 1);
-        translateGroup(sources, requested, guide, start, end, drafts, complete);
+        int neighbors = gpuActive ? NEIGHBORS : CPU_NEIGHBORS;
+        int start = Math.max(0, requested.get(0) - neighbors);
+        int end = Math.min(sources.size(), requested.get(requested.size() - 1) + neighbors + 1);
+        translateGroup(sources, requested, guide, start, end, drafts, complete, retryPending);
+    }
+
+    static int cpuRefinementLimit(int cueCount) {
+        if (cueCount <= 0) return 0;
+        return Math.min(10, Math.max(1, (cueCount + 19) / 20));
     }
 
     static int priorityGroup(List<List<Integer>> groups, List<Integer> targets, List<Long> ends, long positionMs) {
@@ -373,29 +656,50 @@ final class ContextTranslationClient implements AutoCloseable {
         return boundaries;
     }
 
+    static long cpuAnalysisTotalBudgetMs(int remainingGroups) {
+        if (remainingGroups <= 0) return CPU_ANALYSIS_TOTAL_MIN_MS;
+        long scaled = remainingGroups > CPU_ANALYSIS_TOTAL_MAX_MS / CPU_ANALYSIS_GROUP_MS
+                ? CPU_ANALYSIS_TOTAL_MAX_MS : remainingGroups * CPU_ANALYSIS_GROUP_MS;
+        return Math.max(CPU_ANALYSIS_TOTAL_MIN_MS,
+                Math.min(CPU_ANALYSIS_TOTAL_MAX_MS, scaled));
+    }
+
     private static void logDuration(String stage, long started) {
         Log.i(TAG, stage + " elapsed_ms=" + (SystemClock.elapsedRealtime() - started));
     }
 
-    private List<Integer> analysisBoundaries(List<String> sources) throws Exception {
+    private List<Integer> analysisBoundaries(List<String> sources, String guide) throws Exception {
         List<Integer> boundaries = new ArrayList<>();
         boundaries.add(0);
         for (int start = 0; start < sources.size();) {
-            int low = start + 1;
-            int high = Math.min(sources.size(), start + MAX_ANALYSIS_CUES);
-            while (low < high) {
-                int mid = low + (high - low + 1) / 2;
-                byte[] candidate = prompt(ANALYSIS_INSTRUCTIONS, analysisInput(sources, start, mid, ""));
-                if (countTokens(modelHandle(), candidate) <= ANALYSIS_INPUT_TOKENS) {
-                    low = mid;
-                } else {
-                    high = mid - 1;
-                }
-            }
-            boundaries.add(low);
-            start = low;
+            start = analysisEnd(sources, start, sources.size(), guide);
+            boundaries.add(start);
         }
         return boundaries;
+    }
+
+    private int analysisEnd(List<String> sources, int start, int limit, String guide) throws Exception {
+        int maxCues = gpuActive ? MAX_ANALYSIS_CUES : CPU_ANALYSIS_CUES;
+        int maxTokens = gpuActive ? ANALYSIS_INPUT_TOKENS : CPU_ANALYSIS_INPUT_TOKENS;
+        int low = start + 1;
+        int high = Math.min(limit, start + maxCues);
+        while (low < high) {
+            int mid = low + (high - low + 1) / 2;
+            byte[] candidate = prompt(ANALYSIS_INSTRUCTIONS, analysisInput(sources, start, mid, guide));
+            if (countTokens(modelHandle(), candidate) <= maxTokens) low = mid;
+            else high = mid - 1;
+        }
+        return low;
+    }
+
+    private static JSONArray analysisRanges(java.util.BitSet analyzedCues) {
+        JSONArray ranges = new JSONArray();
+        for (int from = analyzedCues.nextSetBit(0); from >= 0;) {
+            int to = analyzedCues.nextClearBit(from);
+            ranges.put(new JSONArray().put(from).put(to));
+            from = analyzedCues.nextSetBit(to);
+        }
+        return ranges;
     }
 
     private JSONObject analysisInput(List<String> sources, int start, int end, String guide) throws Exception {
@@ -403,24 +707,46 @@ final class ContextTranslationClient implements AutoCloseable {
                 .put("dialogue", dialogue(sources, start, end));
     }
 
-    private boolean analyzeGroup(List<String> sources, int start, int end, JSONArray notes) throws Exception {
+    private void analyzeGroup(List<String> sources, int start, int end, JSONArray notes,
+                              java.util.BitSet analyzedCues, long deadline, String part) throws Exception {
+        analysisGroup.part = part;
         try {
             JSONObject input = analysisInput(sources, start, end, renderGuide(notes));
-            JSONArray updates = request(ANALYSIS_INSTRUCTIONS, input, guideGrammar(start, end), GUIDE_TOKENS)
+            long attemptBudget = gpuActive ? ANALYSIS_ATTEMPT_MS : CPU_ANALYSIS_ATTEMPT_MS;
+            long attemptDeadline = Math.min(deadline, SystemClock.elapsedRealtime() + attemptBudget);
+            JSONArray updates = request(ANALYSIS_INSTRUCTIONS, input, guideGrammar(start, end), GUIDE_TOKENS,
+                    attemptDeadline)
                     .getJSONArray("notes");
             mergeNotes(notes, updates, start, end);
-            return true;
-        } catch (JSONException | ModelWindowException overflow) {
-            if (end - start <= 1) {
-                logFailure(overflow);
-                return false;
+            analyzedCues.set(start, end);
+        } catch (JSONException | ModelWindowException | java.net.SocketTimeoutException failure) {
+            boolean timedOut = failure instanceof java.net.SocketTimeoutException;
+            if (timedOut) analysisGroup.timedOut = true;
+            LiveResponse response = liveResponse;
+            int generatedTokens = response == null ? 0 : response.tokens;
+            if (!shouldSplitAnalysisGroup(gpuActive, timedOut, generatedTokens, end - start,
+                    SystemClock.elapsedRealtime() < deadline)) {
+                logFailure(failure);
+                return;
             }
-            Log.i(TAG, "guide_retry cues=" + (end - start));
+            analysisGroup.retrying = true;
             int middle = start + (end - start) / 2;
-            boolean firstComplete = analyzeGroup(sources, start, middle, notes);
-            boolean secondComplete = analyzeGroup(sources, middle, end, notes);
-            return firstComplete && secondComplete;
+            String parent = part.isEmpty() ? "" : part + " › ";
+            long now = SystemClock.elapsedRealtime();
+            long firstDeadline = now + (deadline - now) / 2;
+            analyzeGroup(sources, start, middle, notes, analyzedCues, firstDeadline, parent + "1/2");
+            if (SystemClock.elapsedRealtime() < deadline) {
+                analyzeGroup(sources, middle, end, notes, analyzedCues, deadline, parent + "2/2");
+            }
         }
+    }
+
+    static boolean shouldSplitAnalysisGroup(boolean gpu, boolean timedOut, int generatedTokens,
+                                            int cueCount, boolean beforeDeadline) {
+        if (cueCount <= 1 || !beforeDeadline) return false;
+        // No first token after the CPU probe means prompt evaluation itself is too
+        // slow. Smaller retries would only postpone the guaranteed sentence fallback.
+        return gpu || !timedOut || generatedTokens > 0;
     }
 
     static String guideGrammar(int start, int end) {
@@ -486,17 +812,39 @@ final class ContextTranslationClient implements AutoCloseable {
     }
 
     private void translateGroup(List<String> sources, List<Integer> requested, String guide,
-                                int start, int end, Map<Integer, String> drafts, BatchCompletion complete) throws Exception {
+                                int start, int end, Map<Integer, String> drafts, BatchCompletion complete,
+                                boolean splitOnTimeout) throws Exception {
+        if (!gpuActive && cpuRefinementUnavailable) {
+            complete.accept(java.util.Collections.nCopies(requested.size(), null));
+            return;
+        }
         List<String> translations;
         try {
             translations = translateGroupOnce(sources, requested, guide, start, end, false, drafts);
+        } catch (java.net.SocketTimeoutException timeout) {
+            if (gpuActive) throw timeout;
+            cpuRefinementUnavailable = !retryPending;
+            analysisIncomplete = true;
+            analysisTimedOut = true;
+            logFailure(timeout);
+            if (splitOnTimeout && requested.size() > 1) {
+                int middle = requested.size() / 2;
+                for (List<Integer> half : java.util.Arrays.asList(requested.subList(0, middle),
+                        requested.subList(middle, requested.size()))) {
+                    translateGroup(sources, half, guide, Math.max(start, half.get(0) - 1),
+                            Math.min(end, half.get(half.size() - 1) + 2), drafts, complete, false);
+                }
+            } else {
+                complete.accept(java.util.Collections.nCopies(requested.size(), null));
+            }
+            return;
         } catch (JSONException | ModelWindowException | InvalidTranslationException overflow) {
             int middle = requested.size() / 2;
             if (middle > 0) {
                 for (List<Integer> half : java.util.Arrays.asList(requested.subList(0, middle),
                         requested.subList(middle, requested.size()))) {
                     translateGroup(sources, half, guide, Math.max(start, half.get(0) - 1),
-                            Math.min(end, half.get(half.size() - 1) + 2), drafts, complete);
+                            Math.min(end, half.get(half.size() - 1) + 2), drafts, complete, splitOnTimeout);
                 }
                 return;
             }
@@ -507,7 +855,7 @@ final class ContextTranslationClient implements AutoCloseable {
                 complete.accept(java.util.Collections.singletonList(null));
                 return;
             }
-            translateGroup(sources, requested, guide, only, only + 1, drafts, complete);
+            translateGroup(sources, requested, guide, only, only + 1, drafts, complete, splitOnTimeout);
             return;
         }
         List<Integer> rejected = new ArrayList<>();
@@ -536,6 +884,7 @@ final class ContextTranslationClient implements AutoCloseable {
         complete.accept(translations);
     }
 
+
     private List<String> translateGroupOnce(List<String> sources, List<Integer> requested, String guide,
                                             int start, int end, boolean repair, Map<Integer, String> drafts) throws Exception {
         JSONArray draftInput = new JSONArray();
@@ -545,8 +894,20 @@ final class ContextTranslationClient implements AutoCloseable {
         }
         boolean selective = draftInput.length() > 0;
         String grammar = selective ? SPARSE_TRANSLATION_GRAMMAR : translationGrammar(requested);
-        JSONObject input = new JSONObject().put("video_guide", guide).put("preferred_terms", glossary)
-                .put("dialogue", dialogue(sources, start, end)).put("requested_ids", new JSONArray(requested));
+        JSONObject input;
+        if (gpuActive) {
+            input = new JSONObject().put("video_guide", guide).put("preferred_terms", glossary)
+                    .put("dialogue", dialogue(sources, start, end))
+                    .put("requested_ids", new JSONArray(requested));
+        } else {
+            int id = requested.get(0);
+            String draft = drafts.get(id);
+            input = new JSONObject().put("id", id).put("source", sources.get(id))
+                    .put("draft", draft == null ? "" : draft)
+                    .put("before", id > start ? sources.get(id - 1) : "")
+                    .put("after", id + 1 < end ? sources.get(id + 1) : "")
+                    .put("terms", relevantGlossary(glossary, sources.get(id), 3));
+        }
         String format = " Return JSON {\"translations\": [{\"id\": integer, \"text\": string}]}. "
                 + "Return exactly one nonempty Vietnamese subtitle per requested ID, in the given order. "
                 + "Translate every requested line into Vietnamese and avoid copying source script. ";
@@ -558,7 +919,8 @@ final class ContextTranslationClient implements AutoCloseable {
         }
         long started = SystemClock.elapsedRealtime();
         try {
-            JSONObject response = request("Translate the original dialogue directly into Vietnamese as a conversation, then align the "
+            long deadline = gpuActive ? 0 : SystemClock.elapsedRealtime() + CPU_REFINEMENT_PROBE_MS;
+            String instructions = gpuActive ? "Translate the original dialogue directly into Vietnamese as a conversation, then align the "
                     + "translation to the original cues. Honor preferred names and terms. Use natural Vietnamese "
                     + "address pairs based on relationships, neutral forms when uncertain, and convey slang and "
                     + "idioms by intent. Preserve meaning, tone, and timing. Check consistency before returning."
@@ -566,11 +928,56 @@ final class ContextTranslationClient implements AutoCloseable {
                     + "Treat transcription warnings as uncertainty and avoid inventing missing dialogue. "
                     + (repair ? "Rewrite only the requested subtitles entirely in Vietnamese. "
                             + "Transliterate names unless an explicit preferred spelling says otherwise. " : "")
-                    + format, input, grammar, TRANSLATION_TOKENS);
+                    + format
+                    : "Correct one Vietnamese subtitle using its neighboring source lines. Keep a good draft unchanged. "
+                    + "Return only JSON {\"translations\":[{\"id\":ID,\"text\":\"final Vietnamese\"}]}.";
+            if (!gpuActive) fitCpuPrompt(instructions, input);
+            JSONObject response = request(instructions, input, grammar,
+                    gpuActive ? TRANSLATION_TOKENS : CPU_TRANSLATION_TOKENS, deadline);
             return selective ? mergeDrafts(response, requested, drafts) : readTranslations(response, requested);
         } finally {
             logDuration("translation cues=" + requested.size(), started);
         }
+    }
+
+    private void fitCpuPrompt(String instructions, JSONObject input) throws Exception {
+        for (String optional : new String[]{"terms", "before", "after"}) {
+            if (countTokens(modelHandle(), prompt(instructions, input)) <= CPU_PROMPT_TOKENS) return;
+            input.remove(optional);
+        }
+        int limit = 240;
+        while (countTokens(modelHandle(), prompt(instructions, input)) > CPU_PROMPT_TOKENS && limit >= 60) {
+            input.put("source", compactPromptText(input.optString("source"), limit));
+            input.put("draft", compactPromptText(input.optString("draft"), limit));
+            limit /= 2;
+        }
+    }
+
+    static String compactPromptText(String text, int maxChars) {
+        if (text == null || text.length() <= maxChars) return text == null ? "" : text;
+        if (maxChars <= 1) return text.substring(0, Math.max(0, maxChars));
+        return text.substring(0, maxChars - 1) + "…";
+    }
+
+    static String relevantGlossary(String glossary, String source, int maxEntries) {
+        if (glossary == null || glossary.isBlank() || maxEntries <= 0) return "";
+        String lowerSource = source.toLowerCase(Locale.ROOT);
+        List<String> sourceTerms = java.util.Arrays.asList(WORD_SEPARATOR.split(lowerSource));
+        StringBuilder selected = new StringBuilder();
+        int count = 0;
+        for (String line : glossary.split("\\R")) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) continue;
+            String lowerLine = trimmed.toLowerCase(Locale.ROOT);
+            String key = lowerLine.split("\\s*(?:=|->|→|:|：)\\s*", 2)[0].trim();
+            boolean relevant = (!key.isEmpty() && lowerSource.contains(key))
+                    || sourceTerms.stream().anyMatch(term -> term.length() >= 2 && lowerLine.contains(term));
+            if (!relevant) continue;
+            if (selected.length() > 0) selected.append('\n');
+            selected.append(trimmed);
+            if (++count == maxEntries) break;
+        }
+        return selected.toString();
     }
 
     private static final String SPARSE_TRANSLATION_GRAMMAR =
@@ -660,17 +1067,78 @@ final class ContextTranslationClient implements AutoCloseable {
     }
 
     private JSONObject request(String instructions, JSONObject input, String grammar, int maxTokens) throws Exception {
+        return request(instructions, input, grammar, maxTokens, 0);
+    }
+
+    private JSONObject request(String instructions, JSONObject input, String grammar, int maxTokens,
+                               long deadline) throws Exception {
         byte[] inputBytes = prompt(instructions, input);
-        int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors()));
-        byte[] result;
-        try {
-            result = generateBounded(modelHandle(), inputBytes, grammar, threads, maxTokens);
-        } catch (IOException failure) {
-            switchToCpu(failure);
-            result = generateBounded(modelHandle(), inputBytes, grammar, threads, maxTokens);
+        // Four threads leaves the performance cores on recent phones idle.  In particular,
+        // a 4B model can spend the entire analysis deadline evaluating its prompt before it
+        // produces a first token.  Six is a deliberate ceiling: it uses the usual big-core
+        // cluster without competing with every core needed by playback and the UI.
+        int threads = Math.max(1, Math.min(6, Runtime.getRuntime().availableProcessors()));
+        AnalysisGroup group = analysisGroup;
+        if (group != null) {
+            group.generating = false;
+            if (input.getJSONArray("dialogue").length() > 1
+                    && countTokens(modelHandle(), inputBytes) > ANALYSIS_INPUT_TOKENS) {
+                throw new ModelWindowException();
+            }
         }
-        if (result == null) throw new ModelWindowException();
-        return new JSONObject(new String(result, StandardCharsets.UTF_8));
+        try {
+            return streamRequest(inputBytes, grammar, threads, maxTokens, deadline, group);
+        } catch (java.net.SocketTimeoutException | ModelWindowException failure) {
+            throw failure;
+        } catch (IOException failure) {
+            remainingAnalysisTime(deadline);
+            switchToCpu(failure);
+            return streamRequest(inputBytes, grammar, threads, maxTokens, deadline, group);
+        }
+    }
+
+    private JSONObject streamRequest(byte[] input, String grammar, int threads, int maxTokens,
+                                     long deadline, AnalysisGroup group) throws Exception {
+        String title = group == null ? "Hiệu đính" : "Nhóm " + group.number() + "/" + group.total();
+        if (group != null) {
+            group.generating = false;
+            title += group.partLabel();
+        }
+        String prefix = title + " · ";
+        liveResponse = new LiveResponse(prefix + "Đang đọc và phân tích nội dung đầu vào", "",
+                interruptedPreview, 0,
+                SystemClock.elapsedRealtime());
+        try {
+            byte[] result = generateStreaming(modelHandle(), input, grammar, threads, maxTokens,
+                    remainingAnalysisTime(deadline), (output, tokens) -> {
+                        if (group != null) group.generating = true;
+                        String items = QwenLiveResponse.completeItems(output, group != null, liveFragmentRows);
+                liveResponse = new LiveResponse(prefix + "Đang tạo kết quả", items,
+                                interruptedPreview, tokens, SystemClock.elapsedRealtime());
+                    });
+            remainingAnalysisTime(deadline);
+            if (result == null) throw new ModelWindowException();
+            JSONObject parsed = new JSONObject(new String(result, StandardCharsets.UTF_8));
+            LiveResponse last = liveResponse;
+            liveResponse = new LiveResponse(prefix + "Đang kiểm tra", last.items, last.interrupted,
+                    last.tokens, last.updatedAt);
+            interruptedPreview = "";
+            return parsed;
+        } catch (Exception failure) {
+            LiveResponse last = liveResponse;
+            if (!last.items.isEmpty()) interruptedPreview = last.items;
+            String state = failure instanceof java.net.SocketTimeoutException ? "Quá thời gian" : "Chưa hoàn tất";
+            liveResponse = new LiveResponse(prefix + state, last.items, last.interrupted,
+                    last.tokens, last.updatedAt);
+            throw failure;
+        }
+    }
+
+    private static long remainingAnalysisTime(long deadline) throws java.net.SocketTimeoutException {
+        if (deadline == 0) return 0;
+        long remaining = deadline - SystemClock.elapsedRealtime();
+        if (remaining <= 0) throw new java.net.SocketTimeoutException("Quá thời gian phân tích nhóm.");
+        return remaining;
     }
 
     private synchronized void switchToCpu(IOException failure) throws IOException {
@@ -687,6 +1155,10 @@ final class ContextTranslationClient implements AutoCloseable {
     private synchronized long modelHandle() throws IOException {
         if (closed) throw new IOException("Đã hủy dịch theo ngữ cảnh.");
         return active;
+    }
+
+    private synchronized boolean isClosed() {
+        return closed;
     }
 
     private static byte[] prompt(String instructions, JSONObject input) {
@@ -770,8 +1242,8 @@ final class ContextTranslationClient implements AutoCloseable {
     private static native boolean hasVulkanDevice();
     private static native long openModel(String path, boolean gpu);
     private static native int countTokens(long handle, byte[] prompt) throws IOException;
-    private static native byte[] generateBounded(long handle, byte[] prompt, String grammar, int threads, int maxTokens) throws IOException;
+    private static native byte[] generateStreaming(long handle, byte[] prompt, String grammar, int threads, int maxTokens,
+                                                 long timeoutMs, ResponseProgress progress) throws IOException;
     private static native void cancelModel(long handle);
     private static native void freeModel(long handle);
 }
-

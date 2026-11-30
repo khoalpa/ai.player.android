@@ -174,7 +174,7 @@ final class VideoDownloadFlow {
             field.setSelection(field.length());
         });
         var pasteParams = new LinearLayout.LayoutParams(-2, -2);
-        pasteParams.setMarginStart(WebVideoDialogLayout.dp(activity, 8));
+        pasteParams.setMarginStart(WebVideoDialogLayout.dp(activity, PlayerAppearance.CONTROL_GAP_DP));
         entry.addView(paste, pasteParams);
         WebVideoDialogLayout.add(form, load, 16);
         WebVideoDialogLayout.add(form, actions, 8);
@@ -489,6 +489,7 @@ final class VideoDownloadFlow {
                 .setMessage(progressMessage(active.status))
                 .setPositiveButton(active.searching ? "Hủy tìm" : "Hủy tải", (d, w) -> cancel())
                 .setNegativeButton("Đóng tiến độ", null).create());
+        PlayerAppearance.styleDialogTaskCancel(dialog.getButton(AlertDialog.BUTTON_POSITIVE));
     }
 
     private static String progressMessage(String status) {

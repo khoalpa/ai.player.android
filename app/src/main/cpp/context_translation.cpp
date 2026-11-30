@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -36,12 +37,31 @@ ggml_backend_dev_t vulkanDevice() {
     return nullptr;
 }
 
-bool aborted(void *engine) {
-    return static_cast<Engine *>(engine)->cancelled.load();
+struct InferenceControl {
+    Engine *engine;
+    std::chrono::steady_clock::time_point deadline;
+
+    bool expired() const { return std::chrono::steady_clock::now() >= deadline; }
+    bool stopped() const { return engine->cancelled.load() || expired(); }
+
+    jbyteArray fail(JNIEnv *env, const char *message) const {
+        if (!engine->cancelled.load() && expired()) {
+            env->ThrowNew(env->FindClass("java/net/SocketTimeoutException"), "Context analysis timed out.");
+            return nullptr;
+        }
+        return failure(env, message);
+    }
+};
+
+bool aborted(void *control) {
+    return static_cast<InferenceControl *>(control)->stopped();
 }
 
 constexpr int context_tokens = 8192;
-constexpr int prompt_batch_size = 256;
+// Keep individual prompt-evaluation calls short enough for the abort callback to
+// observe the Java deadline on slower CPU-only devices.  A 256-token batch can run
+// past the entire analysis budget before control returns to us.
+constexpr int prompt_batch_size = 128;
 
 bool decodeTokens(llama_context *context, llama_batch_ext *batch, const llama_token *tokens,
                   int count, llama_pos start) {
@@ -57,14 +77,14 @@ bool decodeTokens(llama_context *context, llama_batch_ext *batch, const llama_to
     return llama_process(context, LLAMA_PROCESS_TYPE_DECODE, batch) == 0;
 }
 
-llama_context_params contextParams(Engine *engine, int threads) {
+llama_context_params contextParams(InferenceControl *control, int threads) {
     auto params = llama_context_default_params();
     params.n_ctx = context_tokens;
     params.n_batch = prompt_batch_size;
     params.n_threads = threads;
     params.n_threads_batch = threads;
     params.abort_callback = aborted;
-    params.abort_callback_data = engine;
+    params.abort_callback_data = control;
     return params;
 }
 
@@ -120,8 +140,9 @@ Java_com_aiplayer_android_ContextTranslationClient_openModel(JNIEnv *env, jclass
         if (!engine->model) return 0;
         if (gpu) {
             // Check that the full context fits before reporting GPU or translating any cues.
+            InferenceControl control{engine.get(), std::chrono::steady_clock::time_point::max()};
             std::unique_ptr<llama_context, decltype(&llama_free)> probe(
-                llama_init_from_model(engine->model.get(), contextParams(engine.get(), 1)), llama_free);
+                llama_init_from_model(engine->model.get(), contextParams(&control, 1)), llama_free);
             if (!probe) return 0;
         }
         __android_log_print(ANDROID_LOG_INFO, "ContextTranslation", "backend=%s", gpu ? "Vulkan" : "CPU");
@@ -154,31 +175,59 @@ Java_com_aiplayer_android_ContextTranslationClient_countTokens(JNIEnv *env, jcla
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_com_aiplayer_android_ContextTranslationClient_generateBounded(JNIEnv *env, jclass, jlong handle,
-                                                            jbyteArray prompt, jstring grammar, jint threads, jint output_tokens) {
+Java_com_aiplayer_android_ContextTranslationClient_generateStreaming(JNIEnv *env, jclass, jlong handle,
+                                                            jbyteArray prompt, jstring grammar, jint threads, jint output_tokens,
+                                                            jlong timeout_ms, jobject progress) {
     auto *engine = reinterpret_cast<Engine *>(handle);
     const auto *vocab = llama_model_get_vocab(engine->model.get());
     const auto input = readPrompt(env, prompt);
     if (env->ExceptionCheck()) return nullptr;
+    using Clock = std::chrono::steady_clock;
+    InferenceControl control{engine, timeout_ms > 0
+            ? Clock::now() + std::chrono::milliseconds(timeout_ms)
+            : Clock::time_point::max()};
     const int prompt_limit = context_tokens - output_tokens;
     std::vector<llama_token> tokens(prompt_limit);
     const int count = llama_tokenize(vocab, input.data(), static_cast<int>(input.size()),
                                     tokens.data(), prompt_limit, false, true);
     if (count < 0) return nullptr; // Java retries with a smaller group.
     if (count == 0) return failure(env, "Empty offline translation prompt.");
+    if (timeout_ms > 0) {
+        __android_log_print(ANDROID_LOG_INFO, "ContextTranslation",
+                           "analysis_inference prompt_tokens=%d output_limit=%d timeout_ms=%lld",
+                           count, output_tokens, static_cast<long long>(timeout_ms));
+    }
     std::unique_ptr<llama_context, decltype(&llama_free)> context(
-        llama_init_from_model(engine->model.get(), contextParams(engine, threads)), llama_free);
+        llama_init_from_model(engine->model.get(), contextParams(&control, threads)), llama_free);
     if (!context) return failure(env, "Could not allocate offline translation memory.");
     std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(
         llama_batch_ext_init(context.get()), llama_batch_ext_free);
     if (!batch) return failure(env, "Could not allocate the offline translation batch.");
     for (int i = 0; i < count; i += prompt_batch_size) {
-        if (engine->cancelled.load() ||
+        if (control.stopped() ||
             !decodeTokens(context.get(), batch.get(), tokens.data() + i,
                           std::min(prompt_batch_size, count - i), i)) {
-            return failure(env, "Could not evaluate the offline translation prompt.");
+            return control.fail(env, "Could not evaluate the offline translation prompt.");
         }
     }
+    if (control.stopped()) return control.fail(env, "Offline subtitle generation was interrupted.");
+    const auto progress_class = env->GetObjectClass(progress);
+    if (!progress_class) return nullptr;
+    const auto update = env->GetMethodID(progress_class, "update", "([BI)V");
+    env->DeleteLocalRef(progress_class);
+    if (!update) return nullptr;
+    auto publish = [&](const std::string &output, int tokens) {
+        const auto size = static_cast<jsize>(output.size());
+        jbyteArray bytes = env->NewByteArray(size);
+        if (!bytes) return false;
+        if (size > 0) env->SetByteArrayRegion(bytes, 0, size, reinterpret_cast<const jbyte *>(output.data()));
+        if (!env->ExceptionCheck()) env->CallVoidMethod(progress, update, bytes, tokens);
+        env->DeleteLocalRef(bytes);
+        return !env->ExceptionCheck();
+    };
+    if (!publish("", 0)) return nullptr;
+    auto last_publish = Clock::now();
+    int published_tokens = 0;
     const char *rules = env->GetStringUTFChars(grammar, nullptr);
     if (!rules) return nullptr;
     std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(
@@ -191,7 +240,7 @@ Java_com_aiplayer_android_ContextTranslationClient_generateBounded(JNIEnv *env, 
     const int vocab_size = llama_vocab_n_tokens(vocab);
     std::string result;
     int generated = 0;
-    for (; generated < output_tokens && !engine->cancelled.load(); ++generated) {
+    for (; generated < output_tokens && !control.stopped(); ++generated) {
         auto token = sampleConstrainedGreedy(context.get(), sampler.get(), constraint, vocab_size);
         if (token == LLAMA_TOKEN_NULL) return failure(env, "Missing offline subtitle token.");
         if (llama_vocab_is_eog(vocab, token)) break;
@@ -199,11 +248,19 @@ Java_com_aiplayer_android_ContextTranslationClient_generateBounded(JNIEnv *env, 
         int length = llama_token_to_piece(vocab, token, piece, sizeof(piece), 0, false);
         if (length < 0) return failure(env, "Invalid offline subtitle token.");
         result.append(piece, length);
+        const auto now = Clock::now();
+        if (now - last_publish >= std::chrono::milliseconds(500)) {
+            if (!publish(result, generated + 1)) return nullptr;
+            published_tokens = generated + 1;
+            last_publish = now;
+        }
         if (!decodeTokens(context.get(), batch.get(), &token, 1, count + generated)) {
-            return failure(env, "Offline subtitle generation was interrupted.");
+            if (published_tokens != generated + 1 && !publish(result, generated + 1)) return nullptr;
+            return control.fail(env, "Offline subtitle generation was interrupted.");
         }
     }
-    if (engine->cancelled.load()) return failure(env, "Offline subtitle generation was interrupted.");
+    if (published_tokens != generated && !publish(result, generated)) return nullptr;
+    if (control.stopped()) return control.fail(env, "Offline subtitle generation was interrupted.");
     __android_log_print(ANDROID_LOG_INFO, "ContextTranslation",
                        "inference prompt_tokens=%d output_tokens=%d output_limit=%d",
                        count, generated, output_tokens);

@@ -33,6 +33,7 @@ final class VoskModelStore {
         void onError(String message);
 
         void onStatus(String message);
+        default void onModelStage(String stage) {}
     }
 
     private final Context context;
@@ -172,6 +173,7 @@ final class VoskModelStore {
 
     private void downloadAndOpen(ModelSpec spec, File modelDir, Callback callback) {
         if (callback.isCancelled()) return;
+        callback.onModelStage(null);
         File tempDir = new File(modelDir.getParentFile(), modelDir.getName() + ".tmp");
         deleteRecursive(tempDir);
         tempDir.mkdirs();
@@ -197,6 +199,7 @@ final class VoskModelStore {
             }
             checkCancelled(callback);
             if (!isModelReady(tempDir)) throw new IOException("Model archive is incomplete");
+            callback.onModelStage("Nạp model Vosk");
             callback.onStatus("Đang nạp model Vosk " + spec.assetName + "...");
             deleteRecursive(modelDir);
             if (!tempDir.renameTo(modelDir)) {

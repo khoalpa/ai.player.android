@@ -90,7 +90,14 @@ final class AppSettings {
     SubtitleBackground subtitleBackground = SubtitleBackground.BLACK;
     int subtitleOpacity = DEFAULT_SUBTITLE_OPACITY;
     int colorMode;
-    boolean raisedControls = true;
+    static final int BUTTON_FLAT = 0;
+    static final int BUTTON_OUTLINED = 1;
+    static final int BUTTON_RAISED = 2;
+    int buttonStyle = BUTTON_RAISED;
+
+    boolean hasRaisedControls() {
+        return buttonStyle == BUTTON_RAISED;
+    }
     int fontSize = 1;
 
     static String voice(Context context, String language) {
@@ -127,7 +134,10 @@ final class AppSettings {
         settings.subtitleOpacity = Math.round(Math.max(0, Math.min(100, opacity))
                 / (float) SUBTITLE_OPACITY_STEP) * SUBTITLE_OPACITY_STEP;
         settings.colorMode = Math.max(0, Math.min(2, prefs.getInt("colorMode", 0)));
-        settings.raisedControls = prefs.getBoolean("raisedControls", true);
+        int previousStyle = prefs.getBoolean("raisedControls", true) ? BUTTON_RAISED : BUTTON_FLAT;
+        int savedStyle = prefs.getInt("buttonStyle", previousStyle);
+        settings.buttonStyle = savedStyle >= BUTTON_FLAT && savedStyle <= BUTTON_RAISED
+                ? savedStyle : previousStyle;
         settings.fontSize = Math.max(0, Math.min(2, prefs.getInt("fontSize", 1)));
         if (!prefs.getBoolean(JAPANESE_DEFAULT_MIGRATED, false)
                 && "auto".equals(settings.sourceLanguage)
@@ -154,7 +164,7 @@ final class AppSettings {
                 .putInt("subtitleBackground", subtitleBackground.argb)
                 .putInt("subtitleOpacity", subtitleOpacity)
                 .putInt("colorMode", colorMode)
-                .putBoolean("raisedControls", raisedControls)
+                .putInt("buttonStyle", buttonStyle)
                 .putInt("fontSize", fontSize)
                 .putBoolean(JAPANESE_DEFAULT_MIGRATED, true)
                 .apply();

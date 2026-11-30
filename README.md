@@ -1,6 +1,6 @@
 # AI Player for Android
 
-AI Player phát video trên Android, tạo transcript theo câu bằng Vosk và đọc lời gốc hoặc bản dịch bằng giọng TextToSpeech của thiết bị. Sau khi cài model, ứng dụng có thể dịch ngoại tuyến theo câu bằng ML Kit hoặc M2M100 và dịch sang tiếng Việt theo ngữ cảnh cả video bằng Qwen.
+AI Player phát video trên Android, tạo transcript theo câu bằng Vosk và đọc lời gốc hoặc bản dịch bằng giọng TextToSpeech của thiết bị. Sau khi cài model, ứng dụng có thể dịch ngoại tuyến theo câu bằng ML Kit hoặc M2M100.
 
 Trong ứng dụng, mở **⋮ → Hướng dẫn** để xem các bước sử dụng và xử lý sự cố.
 
@@ -8,9 +8,11 @@ Trong ứng dụng, mở **⋮ → Hướng dẫn** để xem các bước sử 
 
 Ảnh chụp AI Player trên Android với video và phụ đề mẫu.
 
-| Màn hình chính | Trình phát và phụ đề | Transcript |
-| --- | --- | --- |
-| <img src="docs/screenshots/home.png" width="220" alt="Màn hình chính với video mẫu trong danh sách gần đây"> | <img src="docs/screenshots/player.png" width="220" alt="Trình phát video với phụ đề tiếng Việt"> | <img src="docs/screenshots/transcript.png" width="220" alt="Danh sách transcript có mốc thời gian"> |
+| Màn hình chính | Trình phát và phụ đề |
+| --- | --- |
+| <img src="docs/screenshots/home.png" width="220" alt="Màn hình chính với video mẫu trong danh sách gần đây"> | <img src="docs/screenshots/player.png" width="220" alt="Trình phát video với phụ đề tiếng Việt"> |
+
+Trong trình phát, mở **Transcript** để xem lời gốc và bản dịch cạnh cùng mốc thời gian của từng câu. Chạm vào câu để tua đến mốc đó.
 
 
 ## Cài đặt từ GitHub
@@ -70,20 +72,15 @@ Khi chọn **Tạo transcript** hoặc **Nhận dạng lại**, mục **Model ch
 3. Danh sách transcript trong trình phát hiển thị lời gốc theo câu. Khi có bản dịch, mỗi câu đã dịch hiển thị cả lời gốc và bản dịch. Chạm vào câu để tua đến mốc thời gian tương ứng.
 4. Cả nút **Phụ đề** và **Phát âm** đều hiển thị trạng thái **Tắt**, **Gốc** hoặc **Dịch**. Chạm vào từng nút để đổi chế độ. Cả hai bám theo mốc thời gian của câu. Vào **Cài đặt → Model và giọng đọc → Giọng đọc**, chọn ngôn ngữ rồi dùng **Đổi giọng** hoặc **Nghe thử**.
 
-### Hai chế độ dịch ngoại tuyến
+### Dịch và cải thiện transcript ngoại tuyến
 
-Chọn **Model dịch** ngay trong hộp thoại tác vụ, ở chế độ **Theo câu** hoặc **Ngữ cảnh**. Dùng **Cài đặt → Model và giọng đọc → Dịch offline** để tải và quản lý model.
+Chọn **Model dịch** trong hộp thoại **Dịch transcript**. **ML Kit** dùng tiếng Anh làm trung gian khi cả hai ngôn ngữ đều khác tiếng Anh. **M2M100 418M INT8** dịch trực tiếp trên Android ARM64 và cần khoảng 1,15 GB.
 
-| Chế độ | Cách hoạt động | Model |
-| --- | --- | --- |
-| **Dịch → Theo câu** | Chọn **M2M100 418M INT8** để dịch trực tiếp offline trên Android ARM64. Khi chọn **ML Kit**, hai ngôn ngữ khác tiếng Anh được dịch qua tiếng Anh. | Tải hoặc nhập tệp trong **Cài đặt → Model và giọng đọc → Dịch offline**. M2M100 cần khoảng 1,15 GB. |
-| **Dịch → Ngữ cảnh** | Qwen phân tích transcript của cả video để xây dựng hướng dẫn chung, rồi dùng hướng dẫn đó cùng các câu lân cận khi dịch sang tiếng Việt. Kết quả vẫn gắn với từng câu và mốc thời gian gốc. | Chọn **Qwen3-4B Q4_K_M** (2,50 GB) hoặc **Qwen3-1.7B Q4_K_M** (1,28 GB) ngay trong hộp thoại **Dịch transcript**. Quản lý cả hai model trong **Model và giọng đọc → Dịch offline → Dịch theo ngữ cảnh**. |
+Trong thanh công cụ transcript, mở **⋯ → Cải thiện bản gốc** để chuẩn hóa trình bày và rà soát từ lặp, hoặc **⋯ → Cải thiện bản dịch** để rà soát số liệu, đơn vị, thuật ngữ và chữ nguồn có thể bị sót. Có thể lưu quy ước cho từng video và ngôn ngữ theo mẫu `cách viết cũ = cách viết chuẩn`.
 
-**Ngữ cảnh** giúp chọn cách xưng hô phù hợp với quan hệ nhân vật, giữ tên riêng và thuật ngữ nhất quán, đồng thời dịch tiếng lóng và thành ngữ theo ý người nói. Nếu video cần quy ước riêng, chọn **+ Thêm quy ước dịch**, nhập mỗi quy ước một dòng rồi bấm **Lưu**. Chọn lại **Quy ước dịch** để chỉnh sửa. Cả hai chế độ chạy trên thiết bị sau khi tải đủ model.
+Xem trước và chọn các câu cần áp dụng. Ứng dụng giữ mốc tua của từng câu và bỏ qua câu đã sửa tay. Dùng **Hoàn tác cải thiện** trong menu **⋯** ngay sau khi áp dụng nếu cần khôi phục.
 
-Khi dịch theo **Ngữ cảnh**, Qwen có thể dùng lại bản nháp đã dịch trực tiếp. Với video tiếng Anh, ML Kit có thể tạo sớm bản nháp tiếng Việt cho các câu còn thiếu. Qwen ưu tiên các câu gần vị trí đang phát, phân tích transcript theo nhóm để xây dựng ngữ cảnh chung, rồi hiệu đính những câu cần xem lại. Khi chạy lại cùng tác vụ, ứng dụng có thể dùng lại phần phân tích và bản dịch đã lưu tạm. Khi dịch riêng một câu theo ngữ cảnh, xem trước kết quả rồi bấm **Áp dụng**.
-
-Để có bản dịch tiếng Việt trước khi hiệu đính, chọn **Dịch → Theo câu**, rồi mở **Dịch lại → Ngữ cảnh** và chọn **Rà soát bản dịch tự động đã có**. Qwen dùng lại bản dịch theo câu, hiệu đính những câu cần ngữ cảnh và giữ các câu đã sửa tay.
+Trong màn hình sửa lời gốc, chọn **Tách câu**, chạm vào điểm tách trên lời gốc rồi chọn **Tiếp tục** để chỉnh và nghe thử mốc tách trước khi lưu. Khi sửa văn bản, dùng **Ẩn bàn phím** để thu bàn phím mà vẫn giữ nội dung đang nhập.
 
 Nếu còn câu chưa dịch, dùng **Dịch tiếp** để xem các lựa chọn xử lý.
 
@@ -91,23 +88,13 @@ Trong menu **⋯** của trình phát, dùng **Xuất tệp** hoặc **Chia sẻ
 
 Có thể đóng gói model nhận dạng Vosk vào APK theo [hướng dẫn model Vosk](app/src/main/assets/README-vosk-models.txt).
 
-## Hiệu năng thiết bị và Qwen
+## Hiệu năng thiết bị
 
-Ở cuối màn hình chính, **Hiệu năng thiết bị** hiển thị mức sử dụng CPU của AI Player, tên GPU, khả năng dùng Vulkan cho Qwen và RAM khả dụng. Mở **Chi tiết** để xem biểu đồ CPU và RAM trong 60 giây, bộ nhớ của ứng dụng (PSS) và thông tin lượt dịch Qwen gần nhất trong phiên.
-
-Trong **Cài đặt → Model và giọng đọc → Dịch offline → Dịch theo ngữ cảnh → Ưu tiên xử lý Qwen**, chọn bộ xử lý cho lượt Qwen tiếp theo.
-
-| Tùy chọn | Cách xử lý |
-| --- | --- |
-| **Tự động** | Hiện dùng CPU. |
-| **Ưu tiên GPU** | Thử Vulkan khi bản cài có hỗ trợ và thiết bị nhận diện được GPU Vulkan. Qwen chuyển sang CPU nếu không dùng được GPU. |
-| **CPU** | Chạy Qwen trên CPU. |
-
-Xem trạng thái trong tiến độ dịch để xác nhận Qwen thực tế chạy trên CPU hay GPU.
+Ở cuối màn hình chính, **Hiệu năng thiết bị** hiển thị mức sử dụng CPU của AI Player, tên GPU và RAM khả dụng. Mở **Chi tiết** để xem biểu đồ CPU và RAM.
 
 ## Tải, cài lại và xuất model
 
-Trong tab **Dịch offline**, mục **Dịch theo câu** chứa M2M100 và **Gói ngôn ngữ ML Kit**. Mở phần ML Kit để xem gói theo từng ngôn ngữ. Mục **Dịch theo ngữ cảnh** chứa Qwen và tùy chọn bộ xử lý.
+Trong tab **Dịch offline**, mục **Dịch theo câu** chứa M2M100 và **Gói ngôn ngữ ML Kit**. Mở phần ML Kit để xem gói theo từng ngôn ngữ. Nếu còn tệp Qwen từ phiên bản trước, mục **Model từ phiên bản trước** hiển thị dung lượng và nút xóa.
 
 Mở **Cài đặt → Model và giọng đọc**. Các thao tác dưới đây áp dụng cho cả `standalone` và `play`.
 
@@ -115,7 +102,6 @@ Mở **Cài đặt → Model và giọng đọc**. Các thao tác dưới đây 
 | --- | --- | --- |
 | **Vosk** | Trong **Nhận dạng**, chọn **Nhập tệp model** tại dòng ngôn ngữ tương ứng và chọn gói ZIP. | **Cài lại từ tệp** hoặc **Xuất model** (ZIP). |
 | **M2M100** | Trong **Dịch offline**, chọn **⋮ → Nhập tệp model** và chọn ZIP đã xuất hoặc các tệp rời. | **Cài lại từ tệp** hoặc **Xuất model** (ZIP). |
-| **Qwen** | Trong **Dịch offline**, chọn **Nhập tệp model** tại mục **Dịch theo ngữ cảnh**, trên dòng model cần cài, rồi chọn tệp GGUF tương ứng. | **Cài lại từ tệp** hoặc **Xuất model** (GGUF). |
 
 Sau khi chọn **Xuất model**, chọn nơi lưu tệp. Dùng tệp đã xuất để cài trên thiết bị khác hoặc cài lại trên thiết bị hiện tại. Các gói ML Kit được tải lại từ tab **Dịch offline**.
 
@@ -127,9 +113,12 @@ Nếu tải năm tệp M2M100 bên dưới trên máy tính rồi chuyển sang 
 - [vocab.json](https://huggingface.co/Xenova/m2m100_418M/resolve/9c374f0/vocab.json)
 - [tokenizer_config.json](https://huggingface.co/Xenova/m2m100_418M/resolve/9c374f0/tokenizer_config.json)
 
-Xem [quy trình nghiệm thu tải Qwen và dịch ngữ cảnh trên Redmi](docs/model-acceptance-ja-vi.md#nghiệm-thu-qwen-trên-redmi) để đối chứng với ML Kit.
 
 ## Build và kiểm thử
+
+Bản build chuẩn của cả hai biến thể đóng gói bộ tách token M2M100 và TDLib. Mục **Model từ phiên bản trước** cho phép xóa tệp Qwen đã tải. Workflow thủ công **Qwen Vulkan Android debug** tạo APK có thư viện Qwen/Vulkan để kiểm tra backend cũ.
+
+Kịch bản kiểm tra trên Redmi cho cả Play và Standalone nằm trong [tài liệu nghiệm thu model và hiệu đính](docs/model-acceptance-ja-vi.md).
 
 Để tự build từ GitHub, tải mã nguồn bằng Git.
 
@@ -160,23 +149,7 @@ Chạy từ thư mục gốc trên Windows. Trên Linux hoặc macOS, thay `.\gr
 .\gradlew.bat :app:assemblePlayDebug :app:testPlayDebugUnitTest :app:lintPlayDebug
 ```
 
-Để tạo APK nghiệm thu, mở **Actions → Qwen Vulkan Android debug → Run workflow** và chọn **standalone**. Tải artifact `ai-player-standalone-vulkan-debug-<commit>` sau khi workflow thành công. Có thể chọn **play** để kiểm tra biến thể còn lại với cùng cấu hình.
-
-Các bản ARM64 Debug và Release của cả standalone và play bật Vulkan khi máy build có đủ công cụ. Android Studio dùng cấu hình CPU nếu thiếu Vulkan SDK hoặc trình biên dịch C/C++ của máy build. Để bật Vulkan cục bộ, cài SDK có `glslc` và gói CMake `SPIRV-Headers`, đặt `VULKAN_SDK` và mở Android Studio từ môi trường có trình biên dịch trong PATH. CI dùng `-PaiplayerVulkan=true` để báo lỗi nếu thiếu công cụ.
-
-```powershell
-.\gradlew.bat :app:assembleStandaloneDebug :app:assemblePlayDebug
-```
-
-Để build APK chỉ dùng CPU, thêm `-PaiplayerVulkan=false` vào lệnh Gradle.
-
-Trên Redmi, vào **Cài đặt → Model và giọng đọc → Dịch offline → Dịch theo ngữ cảnh → Ưu tiên xử lý Qwen**. Chọn **Ưu tiên GPU**, bắt đầu lượt dịch và đối chiếu trạng thái **GPU (Vulkan)** với dòng `backend=Vulkan` trong Logcat.
-
-```powershell
-adb logcat -s ContextTranslation
-```
-
-Nếu chuyển về CPU, ghi lại lý do hiển thị trong tiến độ. So sánh **CPU** và **Ưu tiên GPU** với cùng model **Qwen3-4B Q4_K_M** và cùng transcript, bắt đầu lượt dịch mới để tránh dùng kết quả đã lưu. Lặp lại phép đo với **Qwen3-1.7B Q4_K_M**. Thử clip ngắn trước, rồi dùng cùng một tập phim Trung → Việt để so sánh thời gian, RAM, độ mượt khi phát, xưng hô và tính nhất quán của tên riêng. Khi Vulkan trả lỗi trong quá trình suy luận, app thử lại yêu cầu hiện tại bằng CPU. **Tự động** dùng CPU trong giai đoạn nghiệm thu.
+Để nghiệm thu hai tác vụ cải thiện, mở video đã có bản dịch và tắt mạng. Kiểm tra bản xem trước, hủy khi đang rà soát, áp dụng một số câu và hoàn tác. Đối chiếu mốc tua, câu đã sửa tay và bản dịch được đánh dấu cần xem lại sau khi sửa nội dung câu gốc.
 
 APK debug nằm trong `app/build/outputs/apk/<flavor>/debug/`. Trên thiết bị, kiểm tra video có một, nhiều hoặc không có track âm thanh, nhập SRT/VTT, tải model lần đầu, dịch offline sau khi tải model, đổi video khi tác vụ đang chạy và tua/tạm dừng khi giọng đọc đang phát.
 

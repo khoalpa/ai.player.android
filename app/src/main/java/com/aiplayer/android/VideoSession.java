@@ -92,7 +92,9 @@ final class VideoSession {
 
     Task runningTask;
     Task finishedTask;
+    Task unsuccessfulTask;
     private Task failedTask;
+    String translationInterruption = "Dịch bị gián đoạn";
     private String translationTaskTarget;
 
     String runningTranslationTarget() {
@@ -110,7 +112,159 @@ final class VideoSession {
     boolean busy;
     int progressTotal;
     String contextStep;
-    long contextStepStartedAt;
+    final ModelTaskTiming taskTiming = new ModelTaskTiming();
+    private final ModelTaskEstimate taskEstimate = new ModelTaskEstimate();
+    private String finishedTranslationDiagnostics = "";
+    String analysisOutcome = "";
+    int analysisSavedTranslations;
+    int analysisTranslationTotal;
+    private String finishedQwenResponse;
+    private String taskError = "";
+    private ContextTranslationDraft contextDraft;
+    private ContextTranslationDraft contextToResume;
+    private java.util.function.BooleanSupplier contextUndo;
+
+    private String activeModel;
+    private long modelStartedAt;
+    private long recognizedAudioMs;
+    private long recognitionDurationMs;
+    private TaskProgress draftProgress;
+
+    String liveModelResponse() {
+        String stage = taskTiming.activeStage();
+        if (stage == null && translationProgress != null) stage = translationProgress.stage;
+        StringBuilder output = new StringBuilder();
+        if (runningTask != null && activeModel != null && stage != null) {
+            output.append(activeModel).append(" · ").append(stage).append(" · ")
+                    .append(elapsed(SystemClock.elapsedRealtime() - modelStartedAt));
+            if (runningTask == Task.TRANSCRIPT && recognizedAudioMs > 0) {
+                output.append("\nÂm thanh đã xử lý · ").append(elapsed(recognizedAudioMs));
+                if (recognitionDurationMs > 0) {
+                    output.append(" / ").append(elapsed(recognitionDurationMs));
+                }
+            } else if (translationProgress != null && translationProgress.total > 0) {
+                output.append("\nĐã xử lý ").append(translationProgress.completed).append("/")
+                        .append(translationProgress.total)
+                        .append(translationProgress.unit.isEmpty() ? " nhóm" : " câu");
+            }
+        }
+        if (runningTask != null && draftProgress != null) {
+            if (output.length() > 0) output.append("\n\n");
+            output.append("ML Kit · ").append(draftProgress.label()).append(" · ")
+                    .append(elapsed(taskTiming.draftDuration()));
+        }
+        if (activeModel != null && translator != null && output.length() > 0) {
+            String response = translator.liveQwenResponse();
+            if (response != null) output.append("\n\n").append(activeModel).append(" · ").append(response);
+        }
+        return output.length() > 0 ? output.toString() : null;
+    }
+
+    String finishedModelResponse() {
+        return finishedQwenResponse;
+    }
+
+    private void startModel(String model) {
+        activeModel = model;
+        modelStartedAt = SystemClock.elapsedRealtime();
+    }
+
+    private static String elapsed(long durationMs) {
+        return android.text.format.DateUtils.formatElapsedTime(durationMs / 1_000);
+    }
+
+    String taskDiagnostics(boolean running) {
+        return taskTiming.metadata(running) + translationDiagnostics(running) + taskError;
+    }
+
+    private String translationDiagnostics(boolean running) {
+        if (translator == null) return finishedTranslationDiagnostics;
+        String processor = translator.processorLabel();
+        StringBuilder details = new StringBuilder();
+        if (!processor.isEmpty()) details.append("\nBackend thực tế · ").append(processor);
+        if (translationProgress != null) {
+            details.append("\n").append(translationProgress.label());
+            if (translationProgress.total > 0 && translationProgress.unit.isEmpty()) {
+                details.append("\nNhóm đã thử · ").append(translationProgress.completed)
+                        .append("/").append(translationProgress.total)
+                        .append("\nNhóm phân tích đầy đủ · ").append(translator.completeAnalysisGroups())
+                        .append("/").append(translationProgress.total);
+            }
+        }
+        ContextTranslationClient.AnalysisGroup group = translator.analysisGroup();
+        if (running && group != null) {
+            long seconds = (SystemClock.elapsedRealtime() - group.startedAt()) / 1_000;
+            details.append("\nNhóm hiện tại · ").append(group.number()).append("/").append(group.total())
+                    .append(group.partLabel())
+                    .append(" · ").append(android.text.format.DateUtils.formatElapsedTime(seconds));
+            details.append(" · ").append(group.phase());
+            if (group.retrying()) details.append(" · Đang thử với nhóm nhỏ hơn");
+        }
+        String history = translator.analysisHistory();
+        if (!history.isEmpty()) details.append("\n\nThời gian theo nhóm (tối đa 30 nhóm gần nhất)\n").append(history);
+        return details.toString();
+    }
+
+    String runningAnalysisSummary(String totalElapsed) {
+        if (runningTask != Task.TRANSLATION || translator == null) return null;
+        ContextTranslationClient.AnalysisGroup group = translator.analysisGroup();
+        if (group == null) return null;
+        String groupElapsed = android.text.format.DateUtils.formatElapsedTime(
+                (SystemClock.elapsedRealtime() - group.startedAt()) / 1_000);
+        String action = group.retrying() ? "Chia nhóm để thử lại" : "Đang phân tích nhóm";
+        return action + " " + group.number() + "/" + group.total() + group.partLabel() + " · " + groupElapsed
+                + "\nTổng " + totalElapsed + " · " + translator.processorLabel();
+    }
+
+    String remainingTaskTime() {
+        if (translator != null && translator.usesContext()
+                && !taskEstimate.usesProcessor(translator.processorLabel())) return null;
+        return taskEstimate.label();
+    }
+
+    int taskDetailCompleted() {
+        if (draftProgress != null && draftProgress.total > 0) return draftProgress.completed;
+        if (translationProgress != null && translationProgress.total > 0) return translationProgress.completed;
+        return progressCompleted;
+    }
+
+    int taskDetailTotal() {
+        if (draftProgress != null && draftProgress.total > 0) return draftProgress.total;
+        if (translationProgress != null && translationProgress.total > 0) return translationProgress.total;
+        return progressTotal;
+    }
+
+    String taskPipelineSummary(boolean running) {
+        if (runningTask != Task.TRANSLATION) {
+            String stage = taskTiming.activeStage();
+            return (running ? "● " : "✓ ") + (stage == null ? "Xử lý transcript" : stage);
+        }
+        StringBuilder text = new StringBuilder("Dịch từng câu\n");
+        if (draftProgress != null) {
+            text.append("● ").append(draftProgress.label());
+        } else if (analysisTranslationTotal > 0) {
+            text.append("✓ Đã lưu ").append(analysisSavedTranslations).append("/")
+                    .append(analysisTranslationTotal).append(" câu");
+        } else {
+            text.append(running ? "● Đang xử lý" : "✓ Đã kết thúc");
+        }
+        text.append("\n\nCải thiện theo ngữ cảnh\n");
+        ContextTranslationClient.AnalysisGroup group = translator == null ? null : translator.analysisGroup();
+        if (!analysisOutcome.isEmpty()) {
+            text.append("! ").append(analysisOutcome);
+        } else if (group != null) {
+            text.append("● Đang kiểm tra nhóm ").append(group.number()).append("/").append(group.total());
+        } else if (running && draftProgress != null) {
+            text.append("○ Chờ bản dịch theo câu hoàn tất");
+        } else if (running) {
+            text.append("● Đang kiểm tra các câu cần ngữ cảnh");
+        } else {
+            text.append("✓ Đã kết thúc");
+        }
+        text.append("\n\nLưu kết quả\n").append(running ? "○ Chưa hoàn tất" : "✓ Đã hoàn tất");
+        return text.toString();
+    }
+    private String timedTranslationTarget;
     int progressCompleted;
     static final class TaskProgress {
         private final String stage;
@@ -126,11 +280,13 @@ final class VideoSession {
         }
 
         String label() {
-            return total > 0 ? stage + " · " + completed + "/" + total + " " + unit : stage;
+            return total > 0 && unit != null && !unit.isEmpty()
+                    ? stage + " · " + completed + "/" + total + " " + unit : stage;
         }
     }
 
     TaskProgress translationProgress;
+    TranscriptCue activeTranslationCue;
     private QwenRun lastQwenRun;
 
     static final class QwenRun {
@@ -176,14 +332,21 @@ final class VideoSession {
     }
 
     void open(Uri uri, String language, PlaybackSessionStore.Snapshot restored) {
+        taskTiming.clear();
+        timedTranslationTarget = null;
         voices.clear();
         failedTarget = null;
         translationModelUnavailable = false;
         cancel();
         failedTask = null;
+        translationInterruption = "Dịch bị gián đoạn";
         translationTaskTarget = null;
         video = uri;
         videoIdentity = restored == null ? null : restored.identity;
+        contextDraft = null;
+        contextUndo = null;
+        improvementUndo.clear();
+        improvementUndoVersion = -1;
         videoName = restored == null ? "Video" : restored.name;
         transcriptVersion++;
         tracks.clear();
@@ -260,6 +423,19 @@ final class VideoSession {
         int request = revision;
         busy = true;
         runningTask = Task.TRANSCRIPT;
+        taskTiming.start("Nạp model Vosk");
+        startModel(VoskModelStore.modelName(model));
+        recognizedAudioMs = 0;
+        recognitionDurationMs = 0;
+        finishedTranslationDiagnostics = "";
+        analysisOutcome = "";
+        analysisSavedTranslations = 0;
+        analysisTranslationTotal = 0;
+        finishedQwenResponse = null;
+        taskError = "";
+        taskTiming.identify("Tạo transcript · " + VoskModelStore.modelName(model)
+                + " · CPU\nNgôn ngữ · " + language);
+        timedTranslationTarget = null;
         changed.accept("Đang chuẩn bị nhận dạng…");
         if (request != revision) return;
         Uri input = video;
@@ -282,6 +458,24 @@ final class VideoSession {
             }
 
             @Override
+            public void onModelStage(String stage) {
+                main.post(() -> {
+                    if (!isCancelled()) taskTiming.stage(stage);
+                });
+            }
+
+            @Override
+            public void onAudioProgress(long positionMs, long durationMs, long processedMs, long elapsedMs) {
+                main.post(() -> {
+                    if (isCancelled()) return;
+                    taskTiming.progress();
+                    recognizedAudioMs = positionMs;
+                    recognitionDurationMs = durationMs;
+                    taskEstimate.update(false, model, processedMs, durationMs - positionMs, elapsedMs);
+                });
+            }
+
+            @Override
             public void onCues(List<TranscriptCue> batch) {
                 main.post(() -> {
                     if (isCancelled() || (!transcriptPreview && !cues.isEmpty())) return;
@@ -297,6 +491,7 @@ final class VideoSession {
             public void onFinished(List<TranscriptCue> result, String status) {
                 main.post(() -> {
                     if (isCancelled()) return;
+                    activeModel = null;
                     if (!result.isEmpty()) finishedTask = Task.TRANSCRIPT;
                     String origin = VoskModelStore.modelName(model);
                     List<TranscriptCue> recognized = new ArrayList<>(result.size());
@@ -354,11 +549,14 @@ final class VideoSession {
     private boolean finishTranscript(int request, List<TranscriptCue> result, String language, String status, String origin) {
         if (request != revision) return false;
         boolean attempted = runningTask == Task.TRANSCRIPT;
+        if (attempted) taskTiming.stage("Xử lý transcript");
         clearTranscriptPreview();
         busy = false;
         runningTask = null;
         if (attempted) {
             failedTask = result.isEmpty() ? Task.TRANSCRIPT : null;
+            unsuccessfulTask = failedTask;
+            if (failedTask != null) taskError = "\nLỗi gần nhất · Không tạo được transcript";
             failedTarget = null;
             transcriptVersion++;
         }
@@ -372,6 +570,7 @@ final class VideoSession {
             List<TranscriptCue> conflicts = attempted ? transcriptConflicts(cues, sorted, sameLanguage)
                     : java.util.Collections.emptyList();
             if (!conflicts.isEmpty()) {
+                taskTiming.stage(null);
                 finishedTask = null;
                 transcriptReview = new TranscriptReview(sorted, conflicts, language, origin, sameLanguage);
                 changed.accept("Có " + conflicts.size() + " câu đã sửa cần duyệt trước khi thay transcript.");
@@ -385,6 +584,7 @@ final class VideoSession {
         }
         String message = !result.isEmpty() && attempted
                 ? "Đã tạo transcript " + cues.size() + " câu." : status;
+        if (attempted) taskTiming.stage(null);
         changed.accept(message);
         return !result.isEmpty();
     }
@@ -442,7 +642,9 @@ final class VideoSession {
         }
         List<TranscriptCue> merged = review.sameLanguage
                 ? mergeReviewedTranscript(review.generated, kept) : review.generated;
+        taskTiming.stage("Xử lý transcript");
         applyTranscript(merged, review.language, review.origin, review.sameLanguage);
+        taskTiming.stage(null);
         finishedTask = Task.TRANSCRIPT;
         changed.accept("Đã cập nhật transcript " + cues.size() + " câu.");
     }
@@ -561,42 +763,255 @@ final class VideoSession {
 
 
     boolean needsTranslation(TranscriptCue cue) {
-        return !cue.hasTranslation() || (contextualTranslation && "vi".equals(targetLanguage)
-                && cue.translationOrigin == TranscriptCue.TranslationOrigin.AUTOMATIC
-                && (cue.translationPending || !VietnameseTranslationQuality.accepts(
-                        cue.sourceText, cue.targetText, translationGlossary)));
+        return !cue.hasTranslation() || cue.translationPending || cue.translationNeedsReview;
     }
-
     void translate(String target, String configuredSource) {
         translate(target, configuredSource, null, null);
     }
 
     void retranslate(String target, String configuredSource, boolean replace) {
-        translate(target, configuredSource, null, null, replace, null, null, null, null, 0);
+        translate(target, configuredSource, null, null, replace, null, null, null, 0);
     }
 
     void retrySentenceTranslation(String target, boolean useM2m) {
-        translate(target, sourceLanguage, null, null, false, null, null, null, null, 0, useM2m, true);
+        translate(target, sourceLanguage, null, null, false, null, null, null, 0, useM2m, true);
     }
 
     void translateWithM2m(String target, String configuredSource, boolean replace) {
-        translate(target, configuredSource, null, null, replace, null, null, null, null, 0, true);
+        translate(target, configuredSource, null, null, replace, null, null, null, 0, true);
     }
 
-    void translateInContext(TranscriptCue selected, String editedSource, String glossary, boolean replace,
-                            long playbackPositionMs, java.util.function.BiConsumer<List<String>, Consumer<Boolean>> preview) {
-        if (busy || cues.isEmpty() || (selected != null
-                && (!cues.contains(selected) || !"vi".equals(targetLanguage)))) return;
-        if (!models.contextual().installed() || !ContextModelStore.supported()) return;
-        translate("vi", sourceLanguage, selected, null, replace, models.contextual(), glossary, preview, editedSource, playbackPositionMs);
+    ContextTranslationDraft contextDraft() { return contextDraft; }
+
+    private android.content.SharedPreferences contextDraftStore() {
+        return context.getSharedPreferences("context_translation_drafts", Context.MODE_PRIVATE);
     }
 
-    void prioritizeContext(long positionMs) {
-        if (translator != null) translator.prioritizeContext(positionMs);
+    private String contextDraftKey() {
+        return videoIdentity == null ? video.toString() : videoIdentity;
+    }
+
+    private void saveContextDraft() {
+        if (video == null || contextDraft == null) return;
+        try {
+            contextDraftStore().edit().putString(contextDraftKey(), contextDraft.encode()).apply();
+        } catch (org.json.JSONException error) {
+            android.util.Log.w("ContextTranslation", "Cannot save draft", error);
+        }
+    }
+
+    private boolean needsContextReview(TranscriptCue cue, String glossary) {
+        return !cue.hasTranslation() || cue.translationPending || cue.translationNeedsReview
+                || !cue.translatedDirectly
+                || !VietnameseTranslationQuality.accepts(cue.sourceText, cue.targetText, glossary);
+    }
+
+    private boolean eligibleForContext(TranscriptCue cue, boolean replace, String glossary) {
+        return cue.translationOrigin != TranscriptCue.TranslationOrigin.MANUAL
+                && (!"vi".equals(targetLanguage) || (cue.translationOrigin != TranscriptCue.TranslationOrigin.ORIGINAL
+                && (replace || needsContextReview(cue, glossary))));
+    }
+
+    int contextScopeCount(boolean replace, String glossary) {
+        return (int) cues.stream().filter(cue -> eligibleForContext(cue, replace, glossary)).count();
+    }
+
+    boolean canUndoContext() { return contextUndo != null; }
+
+    void discardContextDraft(ContextTranslationDraft draft) {
+        if (busy || draft != contextDraft || video == null) return;
+        contextDraft = null;
+        contextDraftStore().edit().remove(contextDraftKey()).apply();
+        changed.accept("Đã bỏ bản nháp.");
+    }
+
+    private static void restoreCue(TranscriptCue cue, TranscriptCue snapshot) {
+        cue.sourceText = snapshot.sourceText;
+        cue.sourceEdited = snapshot.sourceEdited;
+        cue.wordStarts = snapshot.wordStarts;
+        cue.setTranslation(snapshot.targetText, snapshot.translationOrigin);
+        cue.translationNeedsReview = snapshot.translationNeedsReview;
+        cue.translationPending = snapshot.translationPending;
+        cue.translatedDirectly = snapshot.translatedDirectly;
+    }
+
+    boolean applyContextDraft(ContextTranslationDraft draft,
+                              java.util.Map<ContextTranslationDraft.Row, String> choices) {
+        if (busy || draft != contextDraft || !java.util.Objects.equals(targetLanguage, draft.previousTarget)) {
+            return false;
+        }
+        boolean switchesLanguage = !"vi".equals(targetLanguage);
+        if (targetLanguage != null && switchesLanguage && cues.stream().anyMatch(cue ->
+                cue.translationOrigin == TranscriptCue.TranslationOrigin.MANUAL)) return false;
+        List<ContextTranslationDraft.Row> applicable = new ArrayList<>();
+        for (ContextTranslationDraft.Row row : draft.rows) {
+            String choice = choices.get(row);
+            if (choice != null && !choice.isBlank() && row.matches(cues)) applicable.add(row);
+        }
+        if (applicable.isEmpty()) return false;
+        java.util.Set<Integer> affectedIndices = new java.util.HashSet<>();
+        for (ContextTranslationDraft.Row row : applicable) affectedIndices.add(row.index);
+        java.util.Set<ContextTranslationDraft.Row> validBeforeSwitch = new java.util.HashSet<>();
+        if (switchesLanguage) {
+            for (ContextTranslationDraft.Row row : draft.rows) {
+                if (row.matches(cues)) validBeforeSwitch.add(row);
+            }
+        }
+        List<TranscriptCue> before = new ArrayList<>();
+        List<TranscriptCue> affected = new ArrayList<>();
+        for (int i = 0; i < cues.size(); i++) {
+            TranscriptCue cue = cues.get(i);
+            if (switchesLanguage || affectedIndices.contains(i)) {
+                affected.add(cue);
+                before.add(cue.copy());
+            }
+            if (switchesLanguage) cue.setTranslation(null, TranscriptCue.TranslationOrigin.AUTOMATIC);
+        }
+        String undoTarget = targetLanguage;
+        boolean undoContextual = contextualTranslation;
+        String undoGlossary = translationGlossary;
+        for (ContextTranslationDraft.Row row : applicable) {
+            TranscriptCue cue = cues.get(row.index);
+            if (!cue.sourceText.equals(row.proposedSource)) {
+                cue.sourceText = row.proposedSource;
+                cue.sourceEdited = true;
+                cue.wordStarts = null;
+            }
+            String choice = choices.get(row).trim();
+            cue.setTranslation(choice, row.protectedEdit() || !choice.equals(row.text)
+                    ? TranscriptCue.TranslationOrigin.MANUAL : TranscriptCue.TranslationOrigin.AUTOMATIC);
+            cue.translatedDirectly = row.contextual;
+        }
+        List<org.json.JSONArray> after = new ArrayList<>();
+        for (TranscriptCue cue : affected) after.add(ContextTranslationDraft.snapshot(cue));
+        List<ContextTranslationDraft.Row> priorRows = new ArrayList<>(draft.rows);
+        ContextTranslationDraft[] draftAfterApply = {draft};
+        contextUndo = () -> {
+            if (!"vi".equals(targetLanguage)) return false;
+            if (switchesLanguage && (cues.size() != affected.size() || !cues.equals(affected))) return false;
+            if (switchesLanguage || undoTarget == null) {
+                for (int i = 0; i < affected.size(); i++) {
+                    if (!after.get(i).toString().equals(ContextTranslationDraft.snapshot(affected.get(i)).toString())) {
+                        return false;
+                    }
+                }
+            }
+            boolean restored = false;
+            for (int i = 0; i < affected.size(); i++) {
+                TranscriptCue cue = affected.get(i);
+                if (cues.contains(cue) && after.get(i).toString()
+                        .equals(ContextTranslationDraft.snapshot(cue).toString())) {
+                    restoreCue(cue, before.get(i));
+                    restored = true;
+                }
+            }
+            if (!restored) return false;
+            targetLanguage = undoTarget;
+            contextualTranslation = undoContextual;
+            translationGlossary = undoGlossary;
+            if (contextDraft == draftAfterApply[0]) {
+                draft.rows.clear();
+                draft.rows.addAll(priorRows);
+                contextDraft = draft;
+                saveContextDraft();
+            }
+            return true;
+        };
+        targetLanguage = "vi";
+        contextualTranslation = true;
+        translationGlossary = draft.glossary;
+        if (missingTranslations() == 0 && "vi".equals(failedTarget)) {
+            failedTask = null;
+            failedTarget = null;
+        }
+        if (switchesLanguage) {
+            ContextTranslationDraft remaining = new ContextTranslationDraft("vi", draft.glossary,
+                    draft.model, draft.replace, draft.direct);
+            remaining.unfinished = draft.unfinished;
+            for (ContextTranslationDraft.Row row : draft.rows) {
+                if (!affectedIndices.contains(row.index) && validBeforeSwitch.contains(row)) {
+                    ContextTranslationDraft.Row updated = new ContextTranslationDraft.Row(row.index,
+                            ContextTranslationDraft.snapshot(cues.get(row.index)), row.proposedSource);
+                    updated.text = row.text;
+                    updated.contextual = row.contextual;
+                    remaining.rows.add(updated);
+                }
+            }
+            contextDraft = remaining;
+            draftAfterApply[0] = remaining;
+        } else {
+            draft.rows.removeAll(applicable);
+        }
+        saveContextDraft();
+        transcriptVersion++;
+        changed.accept("Đã áp dụng " + applicable.size() + " câu.");
+        return true;
+    }
+
+    boolean undoContextDraft() {
+        if (busy || contextUndo == null || !contextUndo.getAsBoolean()) return false;
+        contextUndo = null;
+        transcriptVersion++;
+        changed.accept("Đã hoàn tác lần áp dụng bản nháp.");
+        return true;
     }
 
     boolean canEditTranslation(TranscriptCue cue) {
         return !busy && targetLanguage != null && cues.contains(cue);
+    }
+
+    private long improvementUndoVersion = -1;
+    private boolean improvementUndoTranslation;
+    private final java.util.Map<Integer, TranscriptCue> improvementUndo = new java.util.LinkedHashMap<>();
+
+    boolean canUndoImprovements() {
+        return !busy && improvementUndoVersion == transcriptVersion;
+    }
+
+    boolean canUndoImprovements(boolean translation) {
+        return canUndoImprovements() && improvementUndoTranslation == translation;
+    }
+
+    void applyImprovements(long version, boolean translation,
+                           List<TranscriptImprovements.Suggestion> selected) {
+        if (busy || version != transcriptVersion || selected.isEmpty()) return;
+        improvementUndo.clear();
+        for (TranscriptImprovements.Suggestion suggestion : selected) {
+            TranscriptCue cue = cues.get(suggestion.index);
+            improvementUndo.put(suggestion.index, cue.copy());
+            if (translation) {
+                if (suggestion.generatedTranslation) {
+                    cue.setTranslation(suggestion.after, TranscriptCue.TranslationOrigin.AUTOMATIC);
+                    cue.translatedDirectly = true;
+                } else {
+                    cue.targetText = suggestion.after;
+                }
+                if (!suggestion.issue.isEmpty()) cue.translationNeedsReview = true;
+            } else {
+                cue.sourceText = suggestion.after;
+                if (cue.wordStarts != null && !suggestion.before.equals(suggestion.after)) {
+                    cue.wordStarts = TranscriptImprovements.remapWordStarts(cue.wordStarts,
+                            suggestion.before, suggestion.after, suggestion.contentChanged);
+                }
+                if (suggestion.contentChanged || cue.translationOrigin == TranscriptCue.TranslationOrigin.ORIGINAL) {
+                    cue.syncTranslationAfterSourceEdit();
+                }
+            }
+        }
+        improvementUndoTranslation = translation;
+        improvementUndoVersion = ++transcriptVersion;
+        timeline.rebuild();
+        changed.accept("Đã áp dụng " + selected.size() + " câu.");
+    }
+
+    void undoImprovements() {
+        if (!canUndoImprovements()) return;
+        improvementUndo.forEach((index, snapshot) -> restoreCue(cues.get(index), snapshot));
+        improvementUndo.clear();
+        improvementUndoVersion = -1;
+        transcriptVersion++;
+        timeline.rebuild();
+        changed.accept("Đã hoàn tác cải thiện transcript.");
     }
 
     void replaceSentences(List<TranscriptCue> edited) {
@@ -657,32 +1072,32 @@ final class VideoSession {
             cue.syncTranslationAfterSourceEdit();
             transcriptVersion++;
         }
-        translate(targetLanguage, source, cue, null, false, null, null, null, null, 0, useM2m);
+        translate(targetLanguage, source, cue, null, false, null, null, null, 0, useM2m);
     }
 
     private void translate(String target, String configuredSource, TranscriptCue selected, Runnable onFinished) {
-        translate(target, configuredSource, selected, onFinished, false, null, null, null, null, 0);
+        translate(target, configuredSource, selected, onFinished, false, null, null, null, 0);
     }
 
     private void translate(String target, String configuredSource, TranscriptCue selected,
                            Runnable onFinished, boolean retranslate, ContextModelStore contextModel,
-                           String glossary, java.util.function.BiConsumer<List<String>, Consumer<Boolean>> preview,
+                           String glossary,
                            String editedSource, long playbackPositionMs) {
         translate(target, configuredSource, selected, onFinished, retranslate, contextModel, glossary,
-                preview, editedSource, playbackPositionMs, false);
+                editedSource, playbackPositionMs, false);
     }
 
     private void translate(String target, String configuredSource, TranscriptCue selected,
                            Runnable onFinished, boolean retranslate, ContextModelStore contextModel,
-                           String glossary, java.util.function.BiConsumer<List<String>, Consumer<Boolean>> preview,
+                           String glossary,
                            String editedSource, long playbackPositionMs, boolean useM2m) {
-        translate(target, configuredSource, selected, onFinished, retranslate, contextModel, glossary, preview,
+        translate(target, configuredSource, selected, onFinished, retranslate, contextModel, glossary,
                 editedSource, playbackPositionMs, useM2m, false);
     }
 
     private void translate(String target, String configuredSource, TranscriptCue selected,
                            Runnable onFinished, boolean retranslate, ContextModelStore contextModel,
-                           String glossary, java.util.function.BiConsumer<List<String>, Consumer<Boolean>> preview,
+                           String glossary,
                            String editedSource, long playbackPositionMs, boolean useM2m, boolean retrySentences) {
         if (!useM2m && contextModel == null && OfflineModels.pending(models.translation)) {
             changed.accept("Đang quản lý model dịch. Hãy đợi thao tác hoàn tất.");
@@ -701,19 +1116,40 @@ final class VideoSession {
         TranslationBatch batch = new TranslationBatch(cues, targetLanguage, target, selected, retranslate,
                 cue -> target.equals(targetLanguage)
                         && cue.translationOrigin == TranscriptCue.TranslationOrigin.AUTOMATIC
-                        && ((!cue.translatedDirectly
+                        && ((retrySentences && cue.translationNeedsReview) || (!cue.translatedDirectly
                                 && ((useM2m && !retrySentences) || inContext))
                                 || (inContext && !VietnameseTranslationQuality.accepts(cue.sourceText, cue.targetText, glossary))));
         List<TranscriptCue> input = batch.input;
-        if (inContext && selected == null) {
-            if (targetLanguage != null && !target.equals(targetLanguage)
-                    && cues.stream().anyMatch(cue -> cue.translationOrigin == TranscriptCue.TranslationOrigin.MANUAL)) {
-                busy = false;
-                changed.accept("Bản dịch hiện có câu sửa tay thuộc ngôn ngữ khác. Hãy chọn video khác hoặc dùng ML Kit để đổi ngôn ngữ.");
-                return;
+        ContextTranslationDraft draft = !inContext ? null : contextToResume != null ? contextToResume
+                : new ContextTranslationDraft(targetLanguage, glossary, contextModel.sha256, retranslate, useM2m);
+        List<ContextTranslationDraft.Row> runRows = new ArrayList<>();
+        if (inContext) {
+            input.clear();
+            if (contextToResume != null) {
+                for (ContextTranslationDraft.Row row : draft.rows) {
+                    if (!row.contextual && row.matches(cues)) {
+                        runRows.add(row);
+                        input.add(cues.get(row.index));
+                    }
+                }
+            } else {
+                for (int i = 0; i < cues.size(); i++) {
+                    TranscriptCue cue = cues.get(i);
+                    if (selected == null ? eligibleForContext(cue, retranslate, glossary) : cue == selected) {
+                        String source = selected != null && editedSource != null ? editedSource : cue.sourceText;
+                        ContextTranslationDraft.Row row = new ContextTranslationDraft.Row(
+                                i, ContextTranslationDraft.snapshot(cue), source);
+                        runRows.add(row);
+                        draft.rows.add(row);
+                        input.add(cue);
+                    }
+                }
             }
-            input.removeIf(cue -> cue.translationOrigin == TranscriptCue.TranslationOrigin.MANUAL
-                    || (target.equals(targetLanguage) && cue.translationOrigin == TranscriptCue.TranslationOrigin.ORIGINAL));
+            if (!input.isEmpty()) {
+                contextDraft = draft;
+                draft.unfinished = true;
+                saveContextDraft();
+            }
         }
         if (!inContext && selected == null && target.equals(targetLanguage)) {
             input.removeIf(cue -> cue.translationOrigin == TranscriptCue.TranslationOrigin.MANUAL
@@ -724,32 +1160,52 @@ final class VideoSession {
             changed.accept("Bản dịch đã đầy đủ.");
             return;
         }
-        if (selected == null) {
+        if (!inContext && selected == null) {
             if (!target.equals(retryTranslationTarget())) {
                 for (TranscriptCue cue : cues) cue.translationPending = false;
             }
             for (TranscriptCue cue : input) cue.translationPending = true;
-            contextualTranslation = inContext;
-            if (inContext) translationGlossary = glossary;
+            contextualTranslation = false;
             failedTask = Task.TRANSLATION;
             failedTarget = target;
             transcriptVersion++;
         }
         ContextTranslationClient contextual = contextModel == null ? null
                 : new ContextTranslationClient(contextModel, glossary, settings.qwenProcessor);
+        if (contextual != null && contextToResume != null) contextual.retryPendingRows();
         translator = new TranslationClient(contextual);
-        if (useM2m) translator.useM2m(models.m2m);
+        if (!inContext && useM2m) translator.useM2m(models.m2m);
         else if (retrySentences) translator.useInstalledMlKit();
         long startedAt = SystemClock.elapsedRealtime();
         runningTask = Task.TRANSLATION;
+        translationInterruption = "Dịch bị gián đoạn";
+        if (!inContext && retrySentences && target.equals(timedTranslationTarget)) {
+            taskTiming.stage("Chuẩn bị model dịch");
+        } else {
+            taskTiming.start("Chuẩn bị model dịch");
+        }
+        finishedTranslationDiagnostics = "";
+        analysisOutcome = "";
+        finishedQwenResponse = null;
+        taskError = "";
+        String model = inContext ? contextModel.name : useM2m ? "M2M100 INT8" : "ML Kit";
+        startModel(model);
+        taskTiming.identify((inContext ? "Dịch theo ngữ cảnh" : "Dịch theo câu")
+                + " · " + model + "\nNgôn ngữ · "
+                + (settings.sourceLanguage == null ? "Tự động" : settings.sourceLanguage) + " → " + target
+                + (inContext ? "\nƯu tiên xử lý · " + settings.qwenProcessor.name() : ""));
+        timedTranslationTarget = selected == null ? target : null;
         translationTaskTarget = target;
+        activeTranslationCue = null;
         translationProgress = new TaskProgress("Đang chuẩn bị model dịch", 0, 0, "câu");
         changed.accept("Đang chuẩn bị model dịch…");
         if (request != revision) return;
         TranslationClient.Callback callback = new TranslationClient.Callback() {
             @Override
             public void onModelUnavailable() {
-                if (request == revision) translationModelUnavailable = true;
+                if (request != revision) return;
+                translationModelUnavailable = true;
+                taskError = "\nLỗi gần nhất · Model dịch không khả dụng";
             }
 
             @Override
@@ -762,10 +1218,27 @@ final class VideoSession {
             }
 
             @Override
+            public void onModelDownload(boolean downloading) {
+                if (request != revision) return;
+                taskTiming.stage(downloading ? null : "Chuẩn bị model dịch");
+                translationProgress = new TaskProgress(downloading ? "Đang tải model"
+                        : "Đang chuẩn bị model dịch", 0, 0, "câu");
+            }
+
+            @Override
+            public void onInferenceProgress(int processed, long remaining, long elapsedMs) {
+                if (request != revision) return;
+                if (remaining <= 0) taskEstimate.clear();
+                else taskEstimate.update(false, useM2m ? "M2M100" : "ML Kit", processed, remaining, elapsedMs);
+            }
+
+            @Override
             public void onSentence(String engine, int index, int total, long elapsedMs) {
                 if (request != revision) return;
+                taskTiming.stage("Dịch theo câu");
                 String stage = "Dịch theo câu · " + engine + " · Câu " + index;
                 if (elapsedMs > 0) stage += " (đã chờ " + elapsedMs / 1000 + " giây)";
+                activeTranslationCue = input.get(index - 1);
                 translationProgress = new TaskProgress(stage, index - 1, total, "câu");
                 changed.accept(stage);
             }
@@ -773,6 +1246,8 @@ final class VideoSession {
             @Override
             public void onProgress(int completed, int total, int cached, int skipped) {
                 if (request != revision) return;
+                if (!inContext) activeTranslationCue = null;
+                taskTiming.progress();
                 progressCompleted = completed;
                 progressTotal = total;
                 translationProgress = new TaskProgress(
@@ -786,32 +1261,48 @@ final class VideoSession {
             public void onFinished(int count, String status) {
                 if (request != revision) return;
                 contextStep = null;
-                if (preview == null) recordQwenRun(startedAt, count);
+                activeTranslationCue = null;
+                recordQwenRun(startedAt, count);
+                finishedTranslationDiagnostics = translationDiagnostics(false);
+                finishedQwenResponse = translator.liveQwenResponse();
+                activeModel = null;
                 closeDraftTranslator();
                 translator.close();
                 translator = null;
                 busy = false;
                 runningTask = null;
+                if (inContext) {
+                    analysisSavedTranslations = (int) draft.rows.stream().filter(row -> row.text != null).count();
+                    analysisTranslationTotal = draft.rows.size();
+                    draft.unfinished = draft.rows.stream().anyMatch(row -> !row.contextual && row.matches(cues));
+                    saveContextDraft();
+                    timedTranslationTarget = null;
+                    if (draft.unfinished) unsuccessfulTask = Task.TRANSLATION;
+                    else finishedTask = Task.TRANSLATION;
+                    taskTiming.stage(null);
+                    changed.accept(contextDraftSummary());
+                    return;
+                }
                 boolean complete = target.equals(targetLanguage) && missingTranslations() == 0;
                 boolean pending = cues.stream().anyMatch(cue -> cue.translationPending);
                 if (selected == null && count < input.size()) {
-                    if (inContext) {
-                        if (count > 0) status += " Đã xử lý " + count + "/" + input.size() + " câu.";
-                    } else {
-                        String prefix = useM2m && progressCompleted == input.size()
-                                ? ""
-                                : "Dịch bị gián đoạn · ";
-                        status = prefix + "Đã dịch " + count + "/" + input.size()
-                                + " câu trong lần này · " + status;
-                    }
+                    String prefix = useM2m && progressCompleted == input.size()
+                            ? ""
+                            : "Dịch bị gián đoạn · ";
+                    status = prefix + "Đã dịch " + count + "/" + input.size()
+                            + " câu trong lần này · " + status;
                 } else if (complete && !pending && target.equals(failedTarget)) {
                     failedTask = null;
                     failedTarget = null;
                 }
                 transcriptVersion++;
                 if (count == input.size() && complete && !pending) {
+                    timedTranslationTarget = null;
                     finishedTask = Task.TRANSLATION;
+                } else if (selected == null && count < input.size()) {
+                    unsuccessfulTask = Task.TRANSLATION;
                 }
+                taskTiming.stage(null);
                 String remaining = selected == null ? translationWorkSummary() : "";
                 changed.accept(remaining.isEmpty() ? status : status + " · " + remaining);
                 if (onFinished != null) onFinished.run();
@@ -823,62 +1314,73 @@ final class VideoSession {
         }
         java.util.Map<Integer, String> drafts = new java.util.concurrent.ConcurrentHashMap<>();
         java.util.concurrent.CountDownLatch draftReady = new java.util.concurrent.CountDownLatch(1);
-        if (selected == null) {
+        if (!draft.direct) {
             if (target.equals(targetLanguage)) {
                 for (int i = 0; i < input.size(); i++) {
                     TranscriptCue cue = input.get(i);
-                    if (cue.translatedDirectly && !cue.translationNeedsReview && VietnameseTranslationQuality.accepts(
-                            cue.sourceText, cue.targetText, glossary)) {
-                        drafts.put(i, cue.targetText);
+                    if (runRows.get(i).proposedSource.equals(cue.sourceText)
+                            && !cue.translationNeedsReview && VietnameseTranslationQuality.accepts(
+                            cue.sourceText, cue.targetText, glossary)) drafts.put(i, cue.targetText);
+                }
+            }
+            if (contextToResume != null) {
+                for (int i = 0; i < runRows.size(); i++) {
+                    ContextTranslationDraft.Row row = runRows.get(i);
+                    if (VietnameseTranslationQuality.accepts(row.proposedSource, row.text, glossary)) {
+                        drafts.put(i, row.text);
                     }
                 }
             }
-            if ("en".equals(settings.sourceLanguage) && !OfflineModels.pending(models.translation)) {
-                startDraftTranslation(settings, batch, request, playbackPositionMs, drafts, draftReady);
-            } else {
-                draftReady.countDown();
+            if (runRows.stream().allMatch(row -> row.proposedSource.equals(row.baseline.optString(2)))) {
+                startDraftTranslation(settings, batch, request, playbackPositionMs, drafts, draftReady, 0,
+                        draft, runRows);
+            } else draftReady.countDown();
+        } else draftReady.countDown();
+        List<TranscriptCue> contextCues = new ArrayList<>(cues);
+        List<TranscriptCue> contextInput = new ArrayList<>(input.size());
+        for (ContextTranslationDraft.Row row : runRows) {
+            TranscriptCue cue = cues.get(row.index);
+            if (!row.proposedSource.equals(cue.sourceText)) {
+                TranscriptCue copy = cue.copy();
+                copy.sourceText = row.proposedSource;
+                contextCues.set(row.index, copy);
+                cue = copy;
             }
-        } else {
-            draftReady.countDown();
-        }
-        List<TranscriptCue> contextCues = cues;
-        List<TranscriptCue> contextInput = input;
-        if (selected != null && editedSource != null && !editedSource.equals(selected.sourceText)) {
-            TranscriptCue draft = selected.copy();
-            draft.sourceText = editedSource;
-            contextCues = new ArrayList<>(cues);
-            contextCues.set(cues.indexOf(selected), draft);
-            contextInput = java.util.Collections.singletonList(draft);
+            contextInput.add(cue);
         }
         long refinementStartedAt = SystemClock.elapsedRealtime();
         int[] refined = {0};
         boolean[] refining = {false};
-        List<String> appliedRefinements = new ArrayList<>(java.util.Collections.nCopies(input.size(), null));
+        List<TranscriptCue> displayedCues = new ArrayList<>(cues);
         contextual.prioritize(playbackPositionMs);
-        contextual.translate(contextCues, contextInput, retranslate || selected != null, () -> main.post(() -> {
+        contextual.translate(contextCues, contextInput, contextToResume == null, () -> main.post(() -> {
             if (request != revision) return;
+            taskTiming.stage("Nạp model");
             translationProgress = new TaskProgress("Đang nạp mô hình", 0, 0, "câu");
             showContextStep("Đang nạp mô hình");
         }), (completed, total) -> main.post(() -> {
             if (request != revision) return;
-            translationProgress = new TaskProgress("Phân tích ngữ cảnh", completed, total, "nhóm");
-            showContextStep("Ngữ cảnh · Đã phân tích " + completed + "/" + total + " nhóm" + contextual.processorStatus());
+            taskTiming.stage("Phân tích ngữ cảnh");
+            taskTiming.progress();
+            String label = "Phân tích ngữ cảnh · Nhóm " + completed + "/" + total;
+            translationProgress = new TaskProgress(label, completed, total, "");
+            showContextStep(label + contextual.processorStatus());
         }), () -> main.post(() -> {
             if (request != revision) return;
+            taskTiming.stage("Hiệu đính theo ngữ cảnh");
+            taskEstimate.clear();
             refining[0] = true;
             contextStep = null;
             callback.onProgress(refined[0], input.size(), 0, 0);
+        }), (analysis, processor, processed, remaining, elapsedMs) -> main.post(() -> {
+            if (request == revision) taskEstimate.update(analysis, processor, processed, remaining, elapsedMs);
+        }), row -> main.post(() -> {
+            if (request != revision) return;
+            activeTranslationCue = row < 0 ? null : displayedCues.get(row);
+            changed.accept(null);
         }), drafts, draftReady, results -> main.post(() -> {
             if (request != revision) return;
-            List<String> applied = appliedRefinements;
-            int count = 0;
-            for (int i = 0; i < results.size(); i++) {
-                String text = results.get(i);
-                if (text == null) continue;
-                count++;
-                if (preview == null && !text.equals(applied.get(i))) callback.onTranslated(i, text);
-                applied.set(i, text);
-            }
+            int count = storeContextResults(draft, runRows, results, refining[0] || contextual.analysisOutcome() == null);
             if (count == refined[0]) return;
             if (refined[0] == 0) {
                 android.util.Log.i("ContextTranslation", "first_refined elapsed_ms="
@@ -889,49 +1391,81 @@ final class VideoSession {
         }))
                 .addOnSuccessListener(results -> {
                     if (request != revision) return;
-                    android.util.Log.i("ContextTranslation", "refinement_total elapsed_ms="
-                            + (SystemClock.elapsedRealtime() - refinementStartedAt));
-                    if (results.size() == input.size() && results.contains(null)) {
-                        callback.onFinished(refined[0], "Có thể chọn Dịch tiếp.");
-                        return;
-                    }
-                    if (results.size() != input.size()) {
-                        callback.onFinished(0, "Bản dịch theo ngữ cảnh chưa đủ số câu.");
-                        return;
-                    }
-                    if (preview == null) {
-                        for (int i = 0; i < results.size(); i++) {
-                            if (!results.get(i).equals(appliedRefinements.get(i))) callback.onTranslated(i, results.get(i));
-                        }
-                        callback.onFinished(results.size(), "Đã lưu bản dịch theo ngữ cảnh.");
-                        contextual.clearCompleted();
-                        return;
-                    }
-                    recordQwenRun(startedAt, results.size());
-                    preview.accept(results, apply -> {
-                        if (request != revision || !busy) return;
-                        contextual.clearCompleted();
-                        if (!apply) {
-                            cancel();
-                            changed.accept("Đã bỏ bản dịch theo ngữ cảnh.");
-                            return;
-                        }
-                        if (editedSource != null && !editedSource.equals(selected.sourceText)) {
-                            selected.sourceText = editedSource;
-                            selected.wordStarts = null;
-                            selected.sourceEdited = true;
-                        }
-                        for (int i = 0; i < results.size(); i++) callback.onTranslated(i, results.get(i));
-                        callback.onFinished(results.size(), "Đã lưu bản dịch theo ngữ cảnh.");
-                    });
+                    String outcome = contextual.analysisOutcome();
+                    int count = storeContextResults(draft, runRows, results, refining[0] || outcome == null);
+                    if (outcome != null) analysisOutcome = outcome;
+                    callback.onFinished(count, outcome == null ? "Bản nháp đã sẵn sàng để duyệt" : outcome);
                 })
-                .addOnFailureListener(error -> callback.onFinished(refined[0], error instanceof java.io.IOException
-                        ? error.getMessage() : "Không thể xử lý bản dịch theo ngữ cảnh."));
+                .addOnFailureListener(error -> {
+                    if (request != revision) return;
+                    if (error instanceof java.net.SocketTimeoutException) {
+                        if (selected == null) {
+                            translationInterruption = "Qwen phản hồi quá chậm";
+                        }
+                        taskError = "\nLỗi gần nhất · " + error.getMessage();
+                        String status = "Qwen phản hồi quá chậm trên thiết bị.";
+                        callback.onFinished(refined[0], status);
+                        return;
+                    }
+                    if (selected == null) translationInterruption = "Lỗi xử lý bản dịch theo ngữ cảnh";
+                    taskError = "\nLỗi gần nhất · "
+                            + (error instanceof java.io.IOException ? "Lỗi I/O khi dịch theo ngữ cảnh"
+                            : "Lỗi xử lý bản dịch theo ngữ cảnh");
+                    callback.onFinished(refined[0], error instanceof java.io.IOException
+                            ? error.getMessage() : "Không thể xử lý bản dịch theo ngữ cảnh.");
+                });
+    }
+
+    int contextRetryCount() {
+        if (contextDraft == null || !java.util.Objects.equals(targetLanguage, contextDraft.previousTarget)) return 0;
+        return (int) contextDraft.rows.stream().filter(row -> !row.contextual && row.matches(cues)).count();
+    }
+
+    boolean canReviewContextRow(ContextTranslationDraft.Row row) {
+        return row.matches(cues) && (row.changed() || (row.text != null
+                && targetLanguage != null && !"vi".equals(targetLanguage)));
+    }
+
+    String contextDraftSummary() {
+        if (contextDraft == null) return "";
+        long ready = contextDraft.rows.stream().filter(this::canReviewContextRow).count();
+        int retry = contextRetryCount();
+        if (ready > 0) return ready + " gợi ý mới" + (retry > 0 ? " · " + retry + " câu cần thử lại" : "");
+        if (retry > 0) return ("vi".equals(targetLanguage) && cues.stream().anyMatch(TranscriptCue::hasTranslation)
+                ? (contextualTranslation ? "Đang dùng bản dịch hiện tại · " : "Đang dùng bản dịch theo câu · ") : "") + retry + " câu chưa được Qwen hiệu đính";
+        return "Không có gợi ý mới.";
+    }
+
+    private int storeContextResults(ContextTranslationDraft draft, List<ContextTranslationDraft.Row> rows,
+                                    List<String> results, boolean contextual) {
+        if (results.size() != rows.size()) return 0;
+        int completed = 0;
+        boolean updated = false;
+        for (int i = 0; i < rows.size(); i++) {
+            ContextTranslationDraft.Row row = rows.get(i);
+            String text = results.get(i);
+            if (text == null || text.isBlank()) continue;
+            if (contextual) completed++;
+            if ((!row.contextual || contextual)
+                    && (!text.equals(row.text) || contextual != row.contextual)) {
+                row.text = text;
+                row.contextual = contextual;
+                updated = true;
+            }
+        }
+        if (updated) saveContextDraft();
+        return completed;
+    }
+
+    static boolean completeTranslationResults(List<String> results, int expected) {
+        return results != null && results.size() == expected && !results.contains(null)
+                && results.stream().noneMatch(String::isBlank);
     }
 
     private void startDraftTranslation(AppSettings settings, TranslationBatch batch, int request,
                                        long playbackPositionMs, java.util.Map<Integer, String> drafts,
-                                       java.util.concurrent.CountDownLatch draftReady) {
+                                       java.util.concurrent.CountDownLatch draftReady, int attempt,
+                                       ContextTranslationDraft draft, List<ContextTranslationDraft.Row> runRows) {
         List<Integer> order = new ArrayList<>();
         int first = 0;
         while (first < batch.input.size() && batch.input.get(first).endMs <= playbackPositionMs) first++;
@@ -941,6 +1475,12 @@ final class VideoSession {
                 order.add(index);
             }
         }
+        // A sentence timeout stops ML Kit's current pass. Rotate the retry so one
+        // persistently slow sentence cannot prevent every later sentence from being
+        // translated as a fallback.
+        if (attempt > 0 && order.size() > 1) {
+            java.util.Collections.rotate(order, -(attempt % order.size()));
+        }
         if (order.isEmpty()) {
             draftReady.countDown();
             return;
@@ -949,20 +1489,33 @@ final class VideoSession {
         for (int index : order) draftInput.add(batch.input.get(index));
         long started = SystemClock.elapsedRealtime();
         draftTranslator = new TranslationClient(null);
+        if (models.m2m.installed()) draftTranslator.useM2m(models.m2m);
+        else draftTranslator.useInstalledMlKit();
+        taskTiming.startDraft();
+        draftProgress = new TaskProgress("Chuẩn bị model dịch theo câu", 0, 0, "câu");
         draftTranslator.translateCues(settings, draftInput, cues, new TranslationClient.Callback() {
             private boolean published;
+
+            @Override public void onModelDownload(boolean downloading) {
+                if (request != revision || !busy) return;
+                draftProgress = new TaskProgress(downloading ? "Đang tải model"
+                        : "Chuẩn bị model dịch theo câu", 0, 0, "câu");
+            }
+
+            @Override public void onSentence(String engine, int index, int total, long elapsedMs) {
+                if (request != revision || !busy) return;
+                draftProgress = new TaskProgress("Dịch theo câu", index - 1, total, "câu");
+            }
 
             @Override public void onTranslated(int index, String text) {
                 if (request != revision || !busy) return;
                 int targetIndex = order.get(index);
                 if (!VietnameseTranslationQuality.accepts(
-                        batch.input.get(targetIndex).sourceText, text, translationGlossary)) return;
+                        batch.input.get(targetIndex).sourceText, text, draft.glossary)) return;
                 drafts.put(targetIndex, text);
-                if (batch.acceptDraft(targetIndex, text, settings.targetLanguage.equals(targetLanguage))) {
-                    batch.input.get(targetIndex).translatedDirectly = true;
-                    targetLanguage = settings.targetLanguage;
-                    transcriptVersion++;
-                }
+                ContextTranslationDraft.Row row = runRows.get(targetIndex);
+                if (!row.contextual) row.text = text;
+                saveContextDraft();
                 if (!published) {
                     published = true;
                     android.util.Log.i("ContextTranslation", "first_draft elapsed_ms="
@@ -972,14 +1525,23 @@ final class VideoSession {
             }
 
             @Override public void onProgress(int completed, int total, int cached, int skipped) {
-                if (request == revision && busy && published) {
-                    publishDraftProgress(drafts.size(), batch.input.size());
-                }
+                if (request != revision || !busy) return;
+                draftProgress = new TaskProgress("Dịch theo câu", completed, total, "câu");
+                if (published) publishDraftProgress(drafts.size(), batch.input.size());
             }
 
             @Override public void onFinished(int count, String status) {
+                if (request == revision) {
+                    closeDraftTranslator();
+                    if (busy && drafts.size() < batch.input.size() && attempt < 2) {
+                        taskError = "\nBản dịch theo câu · Đang tự thử lại các câu còn thiếu";
+                        startDraftTranslation(settings, batch, request, playbackPositionMs,
+                                drafts, draftReady, attempt + 1, draft, runRows);
+                        return;
+                    }
+                    if (count == 0) taskError = "\nBản dịch dự phòng · " + status;
+                }
                 draftReady.countDown();
-                if (request == revision) closeDraftTranslator();
             }
         });
     }
@@ -988,6 +1550,8 @@ final class VideoSession {
         if (draftTranslator == null) return;
         draftTranslator.close();
         draftTranslator = null;
+        draftProgress = null;
+        taskTiming.finishDraft();
     }
 
     private void publishDraftProgress(int drafted, int total) {
@@ -998,12 +1562,23 @@ final class VideoSession {
 
     private void showContextStep(String label) {
         contextStep = label;
-        contextStepStartedAt = SystemClock.elapsedRealtime();
         changed.accept(label);
     }
 
     void cancel() {
+        if (translator != null) {
+            finishedTranslationDiagnostics = translationDiagnostics(false);
+            String live = translator.liveQwenResponse();
+            finishedQwenResponse = live == null ? null : "Đã hủy · Phản hồi chưa hoàn tất\n\n" + live;
+        }
+        taskEstimate.clear();
+        if (runningTask == Task.TRANSLATION && failedTask == Task.TRANSLATION) {
+            translationInterruption = "Đã dừng dịch";
+        }
+        activeTranslationCue = null;
+        taskTiming.stage(null);
         revision++;
+        activeModel = null;
         transcriptReview = null;
         clearTranscriptPreview();
         closeDraftTranslator();

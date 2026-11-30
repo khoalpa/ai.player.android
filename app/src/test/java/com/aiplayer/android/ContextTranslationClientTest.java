@@ -139,6 +139,59 @@ public class ContextTranslationClientTest {
                 ContextTranslationClient.groupBoundaries(Arrays.asList("oversized", "a", "b"), 4, 5));
     }
 
+    @Test public void cpuAnalysisBudgetScalesWithWorkAndIsCapped() {
+        assertEquals(180_000L, ContextTranslationClient.cpuAnalysisTotalBudgetMs(1));
+        assertEquals(360_000L, ContextTranslationClient.cpuAnalysisTotalBudgetMs(2));
+        assertEquals(600_000L, ContextTranslationClient.cpuAnalysisTotalBudgetMs(10));
+    }
+
+    @Test public void fallbackIsCompleteOnlyWhenEveryRequestedSentenceHasText() {
+        assertTrue(VideoSession.completeTranslationResults(Arrays.asList("Một", "Hai"), 2));
+        assertFalse(VideoSession.completeTranslationResults(Arrays.asList("Một", null), 2));
+        assertFalse(VideoSession.completeTranslationResults(Arrays.asList("Một", " "), 2));
+        assertFalse(VideoSession.completeTranslationResults(List.of("Một"), 2));
+    }
+
+    @Test public void cpuAnalysisStopsWhenTheProbeProducesNoToken() {
+        assertFalse(ContextTranslationClient.shouldSplitAnalysisGroup(false, true, 0, 4, true));
+        assertTrue(ContextTranslationClient.shouldSplitAnalysisGroup(false, true, 1, 4, true));
+        assertTrue(ContextTranslationClient.shouldSplitAnalysisGroup(true, true, 0, 4, true));
+        assertFalse(ContextTranslationClient.shouldSplitAnalysisGroup(false, false, 0, 1, true));
+        assertFalse(ContextTranslationClient.shouldSplitAnalysisGroup(false, false, 0, 4, false));
+    }
+
+    @Test public void cpuCandidateSelectionKeepsSimpleDraftsAndReviewsAmbiguousOnes() {
+        assertTrue(ContextTranslationClient.canKeepCpuDraft("你好", "Xin chào", Set.of(), ""));
+        assertTrue(ContextTranslationClient.canKeepCpuDraft(
+                "今天下雨了", "Hôm nay trời mưa.", Set.of(), ""));
+        assertFalse(ContextTranslationClient.canKeepCpuDraft(
+                "妹夫 一直 陪 着 我 妹", "Em rể luôn đi cùng em gái tôi", Set.of(), ""));
+        assertFalse(ContextTranslationClient.canKeepCpuDraft(
+                "Meet John Smith.", "Gặp John Smith.", Set.of(), ""));
+        assertFalse(ContextTranslationClient.canKeepCpuDraft(
+                "你真的要走吗？", "Bạn thực sự muốn đi sao?", Set.of(), ""));
+    }
+
+    @Test public void cpuRefinementIsLimitedToFivePercentAndTenCues() {
+        assertEquals(0, ContextTranslationClient.cpuRefinementLimit(0));
+        assertEquals(1, ContextTranslationClient.cpuRefinementLimit(1));
+        assertEquals(8, ContextTranslationClient.cpuRefinementLimit(150));
+        assertEquals(10, ContextTranslationClient.cpuRefinementLimit(500));
+    }
+
+    @Test public void cpuPromptIncludesOnlyRelevantGlossaryEntries() {
+        String glossary = "李雨桐 = Li Yutong\n北京 = Bắc Kinh\n天气 = thời tiết\n雨 = mưa";
+        assertEquals("天气 = thời tiết\n雨 = mưa",
+                ContextTranslationClient.relevantGlossary(glossary, "今天的天气有雨", 3));
+        assertEquals("", ContextTranslationClient.relevantGlossary(glossary, "你好", 3));
+    }
+
+    @Test public void cpuPromptTextIsBoundedWithoutBreakingTheLimit() {
+        assertEquals("abc", ContextTranslationClient.compactPromptText("abc", 3));
+        assertEquals("ab…", ContextTranslationClient.compactPromptText("abcdef", 3));
+        assertEquals("", ContextTranslationClient.compactPromptText(null, 3));
+    }
+
     @Test public void translationMustPreserveSelectedCueIdsAndOrder() throws Exception {
         List<Integer> selected = Arrays.asList(4, 72);
         JSONObject response = new JSONObject("{\"translations\":[{\"id\":4,\"text\":\"Mẹ ơi\"},"

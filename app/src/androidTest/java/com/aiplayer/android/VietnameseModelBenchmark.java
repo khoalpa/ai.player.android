@@ -20,6 +20,11 @@ import java.text.Normalizer;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
 public final class VietnameseModelBenchmark extends Instrumentation {
@@ -28,12 +33,16 @@ public final class VietnameseModelBenchmark extends Instrumentation {
     private static final String LARGE = "vosk-model-vn-0.4";
     private String modelName;
     private boolean timingOnly;
+    private boolean chineseTranslation;
+    private boolean improvementReview;
 
     @Override
     public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         modelName = arguments.getString("model", "");
         timingOnly = "true".equals(arguments.getString("timingOnly"));
+        chineseTranslation = "zh-vi".equals(arguments.getString("translation"));
+        improvementReview = "true".equals(arguments.getString("improvementReview"));
         start();
     }
 
@@ -41,11 +50,101 @@ public final class VietnameseModelBenchmark extends Instrumentation {
     public void onStart() {
         Bundle result = new Bundle();
         try {
-            result.putString("benchmark", benchmark().toString());
+            JSONObject report = improvementReview ? checkImprovementReview()
+                    : chineseTranslation ? benchmarkChineseTranslation() : benchmark();
+            result.putString("benchmark", report.toString());
             finish(android.app.Activity.RESULT_OK, result);
         } catch (Exception | LinkageError error) {
             result.putString("error", error.toString());
             finish(android.app.Activity.RESULT_CANCELED, result);
+        }
+    }
+
+    private JSONObject checkImprovementReview() throws Exception {
+        List<TranscriptCue> cues = new java.util.ArrayList<>();
+        for (int index = 0; index < 74; index++) {
+            TranscriptCue cue = new TranscriptCue(index * 1000L, (index + 1L) * 1000, "你 放心");
+            cue.setTranslation("bạn  yên tâm", TranscriptCue.TranslationOrigin.AUTOMATIC);
+            cues.add(cue);
+        }
+        JSONArray runs = new JSONArray();
+        for (boolean translation : new boolean[]{false, true}) {
+            for (boolean customRules : new boolean[]{false, true}) {
+                String rules = customRules ? (translation ? "yên tâm = an tâm" : "放心 = 安心") : "";
+                String expected = translation ? (customRules ? "Bạn an tâm" : "Bạn yên tâm")
+                        : customRules ? "你安心" : "你放心";
+                List<TranscriptImprovements.Suggestion> proposals = TranscriptImprovements.scan(
+                        cues, translation, translation ? "vi" : "zh", rules, "");
+                if (proposals.size() != cues.size() || proposals.stream().anyMatch(row -> !expected.equals(row.after))) {
+                    throw new IOException("Unexpected review results for " + (translation ? "translation" : "source"));
+                }
+                runs.put(new JSONObject().put("translation", translation).put("customRules", customRules)
+                        .put("checked", proposals.size()));
+            }
+        }
+        return new JSONObject().put("improvementReview", runs);
+    }
+
+    private JSONObject benchmarkChineseTranslation() throws Exception {
+        String[][] corpus = {
+                {"你 放心", "Bạn yên tâm."},
+                {"不过 看 在 你 买 演唱会 门票 哄 我 开心 的 份儿 上 今天 犒劳 你 一 次",
+                        "Nể công anh mua vé buổi hòa nhạc để em vui, hôm nay em thưởng anh một lần."},
+                {"他 把 饺子 都 吃 了。 你 再 下 一 盘 吧。", "Cậu ấy ăn hết sủi cảo rồi. Anh luộc thêm một đĩa nhé."},
+                {"老公 演唱会 结束 了 但是 天 很 晚 了 打 不 到 车 我 回 不 去",
+                        "Anh ơi, buổi hòa nhạc kết thúc rồi, nhưng muộn quá, em không gọi được xe về."},
+                {"让 你 嫂子 接 电话", "Để chị dâu cậu nghe máy."},
+                {"大 过年 的 人家 给 你 来 拜年 你 不 招待 人家 吃 顿 饭 就 把 人 送走",
+                        "Ngày Tết người ta đến chúc Tết anh, anh chẳng mời người ta ăn một bữa đã tiễn về."}
+        };
+        M2mModelStore model = new M2mModelStore(getTargetContext());
+        if (!model.installed()) throw new IOException("Install M2M100 INT8 before running this benchmark.");
+        long initialPssKiB = Debug.getPss();
+        JSONArray results = new JSONArray();
+        M2mTranslation engine = new M2mTranslation(model);
+        ScheduledExecutorService memorySampler = Executors.newSingleThreadScheduledExecutor();
+        try {
+            com.google.android.gms.tasks.Tasks.await(engine.prepare(), 120, TimeUnit.SECONDS);
+            for (String[] row : corpus) {
+                for (int mode = 0; mode < 3; mode++) {
+                    JSONObject sample = new JSONObject().put("source", row[0]).put("reference", row[1])
+                            .put("normalized", mode != 0).put("beamWidth", mode == 2 ? 2 : 1);
+                    AtomicLong peakPss = new AtomicLong(Debug.getPss());
+                    ScheduledFuture<?> sampling = memorySampler.scheduleWithFixedDelay(
+                            () -> peakPss.accumulateAndGet(Debug.getPss(), Math::max),
+                            250, 250, TimeUnit.MILLISECONDS);
+                    long start = SystemClock.elapsedRealtime();
+                    try {
+                        String text = com.google.android.gms.tasks.Tasks.await(
+                                engine.translate("zh", "vi", row[0], mode != 0, mode == 2 ? 2 : 1),
+                                120, TimeUnit.SECONDS);
+                        sample.put("output", text);
+                    } catch (java.util.concurrent.ExecutionException error) {
+                        sample.put("error", String.valueOf(error.getCause()));
+                    } finally {
+                        sampling.cancel(false);
+                    }
+                    long elapsedMs = SystemClock.elapsedRealtime() - start;
+                    results.put(sample.put("elapsedMs", elapsedMs)
+                            .put("sampledPeakPssKiB", peakPss.accumulateAndGet(Debug.getPss(), Math::max)));
+                }
+            }
+            com.google.android.gms.tasks.Task<String> pending =
+                    engine.translate("zh", "vi", corpus[5][0], true, 2);
+            SystemClock.sleep(100);
+            long cancelStart = SystemClock.elapsedRealtime();
+            engine.close();
+            boolean cancelled = false;
+            try {
+                com.google.android.gms.tasks.Tasks.await(pending, 30, TimeUnit.SECONDS);
+            } catch (java.util.concurrent.ExecutionException error) {
+                cancelled = true;
+            }
+            return new JSONObject().put("initialPssKiB", initialPssKiB).put("samples", results)
+                    .put("cancelled", cancelled).put("cancelElapsedMs", SystemClock.elapsedRealtime() - cancelStart);
+        } finally {
+            memorySampler.shutdownNow();
+            engine.close();
         }
     }
 

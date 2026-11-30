@@ -26,6 +26,9 @@ final class OriginalAudioCaptionGenerator {
         boolean isCancelled();
 
         void onStatus(String status);
+        default void onModelStage(String stage) {}
+
+        default void onAudioProgress(long positionMs, long durationMs, long processedMs, long elapsedMs) {}
 
         void onCues(List<TranscriptCue> cues);
 
@@ -66,6 +69,7 @@ final class OriginalAudioCaptionGenerator {
             if (callback.isCancelled()) return;
             long deletionVersion = modelStore.deletionVersion();
             if (key.equals(cachedKey) && cachedDeletionVersion == deletionVersion) {
+                callback.onModelStage("Nhận dạng");
                 recognize(videoUri, audioTrack, cachedModel, callback, timing, "memory");
                 return;
             }
@@ -88,6 +92,7 @@ final class OriginalAudioCaptionGenerator {
                             cachedModel = model;
                             cachedKey = key;
                             cachedDeletionVersion = deletionVersion;
+                            callback.onModelStage("Nhận dạng");
                             recognize(videoUri, audioTrack, model, callback, timing, source);
                         });
                     } catch (RejectedExecutionException ex) {
@@ -98,6 +103,11 @@ final class OriginalAudioCaptionGenerator {
                 @Override
                 public void onError(String message) {
                     callback.onFinished(new ArrayList<>(), message);
+                }
+
+                @Override
+                public void onModelStage(String stage) {
+                    callback.onModelStage(stage);
                 }
 
                 @Override
@@ -156,8 +166,10 @@ final class OriginalAudioCaptionGenerator {
             decoder.start();
 
             timing.codec += SystemClock.elapsedRealtimeNanos() - started;
+            long durationMs = audioFormat.containsKey(MediaFormat.KEY_DURATION)
+                    ? audioFormat.getLong(MediaFormat.KEY_DURATION) / 1_000L : 0;
             long endMs = decodeAndRecognize(extractor, decoder, recognition, sentences, cues, callback,
-                    channelCount, timing);
+                    channelCount, durationMs, timing);
             if (callback.isCancelled() || Thread.currentThread().isInterrupted()) {
                 outcome = "cancelled";
                 return;
@@ -203,13 +215,14 @@ final class OriginalAudioCaptionGenerator {
             SpokenSentences sentences,
             List<TranscriptCue> cues,
             Callback callback,
-            int channelCount, Timing timing
+            int channelCount, long durationMs, Timing timing
     ) throws java.io.IOException {
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         boolean inputDone = false;
         boolean outputDone = false;
         long lastTimeMs = 0;
         long lastStatusMs = 0;
+        long lastReportAt = SystemClock.elapsedRealtime();
         long lastPublishMs = 0;
         int published = 0;
 
@@ -265,6 +278,10 @@ final class OriginalAudioCaptionGenerator {
                     lastTimeMs = Math.max(lastTimeMs, info.presentationTimeUs / 1000L
                             + (pcmSize / 2) * 1000L / recognition.sampleRate);
                     if (lastTimeMs - lastStatusMs >= 5000L) {
+                        long now = SystemClock.elapsedRealtime();
+                        callback.onAudioProgress(lastTimeMs, durationMs, lastTimeMs - lastStatusMs,
+                                now - lastReportAt);
+                        lastReportAt = now;
                         lastStatusMs = lastTimeMs;
                         callback.onStatus("Dang nhan dang am goc " + formatTime(lastTimeMs) + "...");
                     }

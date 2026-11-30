@@ -73,19 +73,27 @@ final class M2mTranslation {
     }
 
     Task<String> translate(String source, String target, String text) {
+        return translate(source, target, text, true, 1);
+    }
+
+    Task<String> translate(String source, String target, String text, boolean normalizeChinese, int beamWidth) {
         return ExecutorTasks.submit(worker, () -> {
             Integer sourceId = languages.get("__" + source + "__");
             Integer targetId = languages.get("__" + target + "__");
             if (sourceId == null || targetId == null) throw new IOException("M2M100 chưa hỗ trợ cặp ngôn ngữ này.");
             List<String> results = new ArrayList<>();
-            for (String fragment : ContextTranslationClient.splitCue(text)) {
-                results.add(translateFragment(sourceId, targetId, fragment));
+            List<String> sentences = normalizeChinese && "zh".equals(source)
+                    ? ChineseTranslationInput.sentences(text) : Collections.singletonList(text);
+            for (String sentence : sentences) {
+                for (String fragment : ContextTranslationClient.splitCue(sentence)) {
+                    results.add(translateFragment(sourceId, targetId, fragment, beamWidth));
+                }
             }
             return String.join(" ", results);
         });
     }
 
-    private String translateFragment(int source, int target, String text) throws Exception {
+    private String translateFragment(int source, int target, String text, int beamWidth) throws Exception {
         checkCancelled();
         byte[][] pieces = encode(tokenizer, text.getBytes(StandardCharsets.UTF_8));
         if (pieces == null || pieces.length > 1022) throw new IOException("Câu vượt giới hạn của M2M100.");
@@ -104,7 +112,8 @@ final class M2mTranslation {
             try (OrtSession.Result encoded = encoder.run(inputs, Collections.singleton("last_hidden_state"), options)) {
                 OnnxTensor hidden = (OnnxTensor) encoded.get("last_hidden_state").orElseThrow(
                         () -> new IOException("Encoder M2M100 thiếu đầu ra."));
-                return decode(target, attention, hidden);
+                return beamWidth == 1 ? decode(target, attention, hidden)
+                        : decodeBeam(target, attention, hidden, beamWidth);
             }
         }
     }
@@ -118,34 +127,124 @@ final class M2mTranslation {
         inputs.put("encoder_attention_mask", attention);
         inputs.put("encoder_hidden_states", hidden);
         for (int length = 2; length < generated.length; length++) {
-            checkCancelled();
-            int best = -1;
-            float score = Float.NEGATIVE_INFINITY;
-            try (OnnxTensor tokens = tensor(Arrays.copyOf(generated, length))) {
-                inputs.put("input_ids", tokens);
-                try (OrtSession.Result result = decoder.run(inputs, Collections.singleton("logits"), options)) {
-                    OnnxTensor logits = (OnnxTensor) result.get("logits").orElseThrow(
-                            () -> new IOException("Decoder M2M100 thiếu đầu ra."));
-                    long[] shape = logits.getInfo().getShape();
-                    int width = Math.toIntExact(shape[2]);
-                    java.nio.FloatBuffer values = logits.getFloatBuffer();
-                    int offset = values.limit() - width;
-                    for (int id = 0; id < width; id++) {
-                        if (id != EOS && id != UNKNOWN && !outputPieces.containsKey(id)) continue;
-                        float value = values.get(offset + id);
-                        if (value > score) {
-                            best = id;
-                            score = value;
-                        }
-                    }
-                }
-            }
+            int best = nextTokens(inputs, Arrays.copyOf(generated, length), 1).ids[0];
             if (best == EOS && text.length() > 0) return text.toString().replace('▁', ' ').trim();
             if (best == -1 || best == EOS) break;
             generated[length] = best;
             text.append(outputPieces.getOrDefault(best, "⁇"));
         }
         throw new IOException("M2M100 chưa hoàn tất bản dịch của câu này.");
+    }
+
+    private String decodeBeam(int target, OnnxTensor attention, OnnxTensor hidden, int beamWidth) throws Exception {
+        Map<String, OnnxTensor> inputs = new HashMap<>();
+        inputs.put("encoder_attention_mask", attention);
+        inputs.put("encoder_hidden_states", hidden);
+        List<Beam> beams = Collections.singletonList(new Beam(new long[]{EOS, target}, 0));
+        for (int step = 0; step < MAX_OUTPUT_TOKENS; step++) {
+            List<Beam> candidates = new ArrayList<>();
+            for (Beam beam : beams) {
+                if (beam.finished()) {
+                    candidates.add(beam);
+                    continue;
+                }
+                NextTokens next = nextTokens(inputs, beam.tokens, beamWidth);
+                for (int i = 0; i < next.ids.length; i++) {
+                    int id = next.ids[i];
+                    if (id < 0 || (id == EOS && beam.tokens.length == 2)) continue;
+                    long[] extended = Arrays.copyOf(beam.tokens, beam.tokens.length + 1);
+                    extended[beam.tokens.length] = id;
+                    candidates.add(new Beam(extended, beam.score + next.scores[i]));
+                }
+            }
+            candidates.sort((first, second) -> Double.compare(second.rank(), first.rank()));
+            beams = candidates.subList(0, Math.min(beamWidth, candidates.size()));
+            if (beams.stream().allMatch(Beam::finished)) break;
+        }
+        for (Beam beam : beams) {
+            if (!beam.finished()) continue;
+            StringBuilder text = new StringBuilder();
+            for (int i = 2; i < beam.tokens.length - 1; i++) {
+                text.append(outputPieces.getOrDefault((int) beam.tokens[i], "⁇"));
+            }
+            return text.toString().replace('▁', ' ').trim();
+        }
+        throw new IOException("M2M100 chưa hoàn tất bản dịch của câu này.");
+    }
+
+    private NextTokens nextTokens(Map<String, OnnxTensor> inputs, long[] prefix, int count) throws Exception {
+        checkCancelled();
+        NextTokens next = new NextTokens(count);
+        try (OnnxTensor tokens = tensor(prefix)) {
+            inputs.put("input_ids", tokens);
+            try (OrtSession.Result result = decoder.run(inputs, Collections.singleton("logits"), options)) {
+                OnnxTensor logits = (OnnxTensor) result.get("logits").orElseThrow(
+                        () -> new IOException("Decoder M2M100 thiếu đầu ra."));
+                int width = Math.toIntExact(logits.getInfo().getShape()[2]);
+                java.nio.FloatBuffer values = logits.getFloatBuffer();
+                int offset = values.limit() - width;
+                for (int id = 0; id < width; id++) {
+                    if (id == EOS || id == UNKNOWN || outputPieces.containsKey(id)) {
+                        next.offer(id, values.get(offset + id));
+                    }
+                }
+                if (count > 1 && next.ids[0] != -1) {
+                    double maximum = next.scores[0];
+                    double sum = 0;
+                    for (int id = 0; id < width; id++) {
+                        if (id == EOS || id == UNKNOWN || outputPieces.containsKey(id)) {
+                            float value = values.get(offset + id);
+                            if (Float.isFinite(value)) sum += Math.exp(value - maximum);
+                        }
+                    }
+                    double normalizer = maximum + Math.log(sum);
+                    for (int i = 0; i < count; i++) next.scores[i] -= normalizer;
+                }
+            }
+        }
+        return next;
+    }
+
+    private static final class NextTokens {
+        final int[] ids;
+        final double[] scores;
+
+        NextTokens(int count) {
+            ids = new int[count];
+            scores = new double[count];
+            Arrays.fill(ids, -1);
+            Arrays.fill(scores, Double.NEGATIVE_INFINITY);
+        }
+
+        void offer(int id, float score) {
+            if (!Float.isFinite(score)) return;
+            for (int i = 0; i < ids.length; i++) {
+                if (score <= scores[i]) continue;
+                System.arraycopy(ids, i, ids, i + 1, ids.length - i - 1);
+                System.arraycopy(scores, i, scores, i + 1, scores.length - i - 1);
+                ids[i] = id;
+                scores[i] = score;
+                break;
+            }
+        }
+    }
+
+    private static final class Beam {
+        final long[] tokens;
+        final double score;
+
+        Beam(long[] tokens, double score) {
+            this.tokens = tokens;
+            this.score = score;
+        }
+
+        boolean finished() {
+            return tokens.length > 2 && tokens[tokens.length - 1] == EOS;
+        }
+
+        double rank() {
+            return score / Math.pow((tokens.length + 3) / 6.0, 0.6);
+        }
     }
 
     private OnnxTensor tensor(long[] values) throws OrtException {

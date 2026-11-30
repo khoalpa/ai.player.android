@@ -50,6 +50,10 @@ final class TranslationClient {
 
         default void onModelUnavailable() {}
 
+        default void onInferenceProgress(int processed, long remaining, long elapsedMs) {}
+
+        default void onModelDownload(boolean downloading) {}
+
         default void onSentence(String engine, int index, int total, long elapsedMs) {}
 
         default void onProgress(int completed, int total, int cached, int skipped) {
@@ -105,6 +109,22 @@ final class TranslationClient {
     String processorStatus() {
         String label = processorLabel();
         return label.isEmpty() ? "" : " · " + label;
+    }
+
+    ContextTranslationClient.AnalysisGroup analysisGroup() {
+        return contextual == null ? null : contextual.analysisGroup();
+    }
+
+    int completeAnalysisGroups() {
+        return contextual == null ? 0 : contextual.completeAnalysisGroups();
+    }
+
+    String liveQwenResponse() {
+        return contextual == null ? null : contextual.liveResponseText();
+    }
+
+    String analysisHistory() {
+        return contextual == null ? "" : contextual.analysisHistory();
     }
 
     String processorLabel() {
@@ -167,9 +187,14 @@ final class TranslationClient {
                     DownloadConditions conditions = new DownloadConditions.Builder().build();
                     bounded(() -> requireInstalledMlKit
                             ? requireMlKitLanguages(sourceLanguage, targetLanguage)
-                            : translator.downloadModelIfNeeded(conditions), MODEL_SETUP_MS)
+                            : requireMlKitLanguages(sourceLanguage, targetLanguage).continueWithTask(task -> {
+                                if (closed) return task;
+                                if (!task.isSuccessful()) callback.onModelDownload(true);
+                                return translator.downloadModelIfNeeded(conditions);
+                            }), MODEL_SETUP_MS)
                             .addOnSuccessListener(v -> {
                                 if (closed) return;
+                                callback.onModelDownload(false);
                                 translateNext(translator::translate, languagePair, cues, callback,
                                         new TranslationState(cues.size(), Engine.ML_KIT));
                             })
@@ -305,10 +330,17 @@ final class TranslationClient {
         if (closed) {
             return;
         }
+        boolean chineseM2m = state.engine == Engine.M2M && languagePair.startsWith("zh>");
+        if (state.remainingCharacters < 0) {
+            state.remainingCharacters = cues.stream().map(cue -> chineseM2m
+                            ? ChineseTranslationInput.normalize(cue.sourceText) : normalizeCueText(cue.sourceText))
+                    .filter(this::shouldTranslateText).mapToLong(String::length).sum();
+        }
         while (!closed && state.index < cues.size()) {
             int index = state.index;
             String sourceText = cues.get(index).sourceText;
-            String normalizedText = normalizeCueText(sourceText);
+            String normalizedText = chineseM2m
+                    ? ChineseTranslationInput.normalize(sourceText) : normalizeCueText(sourceText);
             state.index++;
 
             if (normalizedText.isEmpty()) {
@@ -323,10 +355,12 @@ final class TranslationClient {
                 continue;
             }
 
+            state.remainingCharacters -= normalizedText.length();
             String cacheKey = cacheKey(languagePair, normalizedText);
             String cachedTranslation = translationCache.get(cacheKey);
             if (cachedTranslation != null) {
                 state.cached++;
+                callback.onInferenceProgress(0, state.remainingCharacters, 0);
                 callback.onTranslated(index, cachedTranslation);
                 reportProgress(callback, state);
                 continue;
@@ -350,9 +384,12 @@ final class TranslationClient {
                         logSentence(state, index, started, empty ? "empty" : "success");
                         if (empty) {
                             state.failed++;
+                            callback.onInferenceProgress(0, state.remainingCharacters, 0);
                         } else {
                             translationCache.put(cacheKey, text);
                             state.translated++;
+                            callback.onInferenceProgress(normalizedText.length(), state.remainingCharacters,
+                                    SystemClock.elapsedRealtime() - started);
                             callback.onTranslated(index, text);
                         }
                         reportProgress(callback, state);
@@ -364,6 +401,7 @@ final class TranslationClient {
                             if (state.engine == Engine.M2M) {
                                 state.failed++;
                                 state.timedOut++;
+                                callback.onInferenceProgress(0, 0, 0);
                                 Log.w(TAG, "engine=M2M100 sentence=" + (index + 1) + "/" + state.total
                                         + " input_chars=" + normalizedText.length()
                                         + " elapsed_ms=" + (SystemClock.elapsedRealtime() - started)
@@ -392,6 +430,7 @@ final class TranslationClient {
                         }
                         logSentence(state, index, started, ex.getClass().getSimpleName());
                         state.failed++;
+                        callback.onInferenceProgress(0, state.remainingCharacters, 0);
                         reportProgress(callback, state);
                         translateNext(translator, languagePair, cues, callback, state);
                     });
@@ -450,6 +489,7 @@ final class TranslationClient {
     }
 
     private static final class TranslationState {
+        long remainingCharacters = -1;
         final int total;
         final Engine engine;
         int index;

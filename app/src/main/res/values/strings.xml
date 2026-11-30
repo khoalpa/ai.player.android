@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="saved_videos_empty">Chưa có video đã lưu.</string>
+    <string name="saved_videos_largest_first">Lớn nhất trước</string>
     <string name="app_name">AI Player</string>
     <string name="navigation_back">Quay lại</string>
     <string name="transcript_source_accessibility">Transcript gốc, %1$s</string>
     <string name="transcript_translation_accessibility">Bản dịch, %1$s</string>
     <string name="transcript_translation_pending_accessibility">Bản dịch, chờ hiệu đính, %1$s</string>
+    <string name="cancel_task">Hủy tác vụ</string>
 </resources>
