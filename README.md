@@ -116,7 +116,7 @@ Nếu tải năm tệp M2M100 bên dưới trên máy tính rồi chuyển sang 
 
 ## Build và kiểm thử
 
-Bản build chuẩn của cả hai biến thể đóng gói bộ tách token M2M100 và TDLib. Mục **Model từ phiên bản trước** cho phép xóa tệp Qwen đã tải. Workflow thủ công **Qwen Vulkan Android debug** tạo APK có thư viện Qwen/Vulkan để kiểm tra backend cũ.
+Bản build chuẩn của cả hai biến thể đóng gói bộ tách token M2M100, TDLib và bộ chạy Qwen CPU (`libaiplayer_context.so`). Vulkan là backend tùy chọn, không phải điều kiện để đóng gói Qwen. Cấu hình mặc định hiện là `OFF`; dùng `-PaiplayerVulkan=true` khi đã cài đủ công cụ Vulkan. Workflow Android build kiểm tra sự hiện diện của cả ba thư viện trong APK. Việc có thư viện trong APK không thay thế kiểm thử nạp model và chạy suy luận trên thiết bị.
 
 Kịch bản kiểm tra trên Redmi cho cả Play và Standalone nằm trong [tài liệu nghiệm thu model và hiệu đính](docs/model-acceptance-ja-vi.md).
 
