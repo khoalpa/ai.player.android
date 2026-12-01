@@ -8,11 +8,11 @@ Trong ứng dụng, mở **⋮ → Hướng dẫn** để xem các bước sử 
 
 Ảnh chụp AI Player trên Android với video và phụ đề mẫu.
 
-| Màn hình chính                                                                     | Trình phát và phụ đề                                                   |
-| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| ![Màn hình chính với video mẫu trong danh sách gần đây](docs/screenshots/home.png) | ![Trình phát video với phụ đề tiếng Việt](docs/screenshots/player.png) |
+| Màn hình chính | Trình phát và phụ đề | Transcript |
+| --- | --- | --- |
+| <img src="docs/screenshots/home.jpg" width="240" alt="Màn hình chính với video mẫu trong danh sách gần đây"> | <img src="docs/screenshots/player.jpg" width="240" alt="Trình phát video với phụ đề tiếng Việt"> | <img src="docs/screenshots/transcript.jpg" width="240" alt="Transcript với lời gốc, bản dịch và mốc thời gian"> |
 
-Trong trình phát, mở **Transcript** để xem lời gốc và bản dịch cạnh cùng mốc thời gian của từng câu. Chạm vào câu để tua đến mốc đó.
+Trong trình phát, **Transcript** hiển thị lời gốc và bản dịch theo mốc thời gian của từng câu. Chạm vào câu để tua đến mốc đó.
 
 
 ## Cài đặt từ GitHub
@@ -89,6 +89,14 @@ Khi chọn **Tạo transcript** hoặc **Nhận dạng lại**, mục **Model ch
 2. Chọn **Tạo transcript** và chọn track âm thanh nếu video có nhiều track. Vosk dùng mốc thời gian của từng từ để ghép lời thoại thành câu theo dấu câu và khoảng ngắt. Với lời thoại dài, ứng dụng ưu tiên tách ở chỗ ngắt tự nhiên để phụ đề dễ đọc. Nếu đã có phụ đề theo thời gian, dùng **Nhập phụ đề (SRT/VTT)** trong menu **⋯**.
 3. Danh sách transcript trong trình phát hiển thị lời gốc theo câu. Khi có bản dịch, mỗi câu đã dịch hiển thị cả lời gốc và bản dịch. Chạm vào câu để tua đến mốc thời gian tương ứng.
 4. Cả nút **Phụ đề** và **Phát âm** đều hiển thị trạng thái **Tắt**, **Gốc** hoặc **Dịch**. Chạm vào từng nút để đổi chế độ. Cả hai bám theo mốc thời gian của câu. Vào **Cài đặt → Model và giọng đọc → Giọng đọc**, chọn ngôn ngữ rồi dùng **Đổi giọng** hoặc **Nghe thử**.
+
+### Dịch thủ công
+
+Trong thanh công cụ **Transcript**, mở **Dịch thủ công**.
+
+1. Chọn **Sao chép bản gốc** hoặc **Xuất bản gốc (.txt)** để lấy toàn bộ transcript.
+2. Chỉ thay lời thoại bằng bản dịch. Giữ dòng mã `AI-PLAYER`, mã từng câu và mốc thời gian. Nếu dùng tệp, lưu dưới dạng TXT UTF-8.
+3. Chọn **Dán bản dịch** hoặc **Nhập bản dịch (.txt)**. Chọn ngôn ngữ bản dịch, bấm **Kiểm tra**, rồi xem trước và áp dụng.
 
 ### Dịch và cải thiện transcript ngoại tuyến
 
