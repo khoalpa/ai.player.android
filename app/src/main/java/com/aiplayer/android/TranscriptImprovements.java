@@ -8,6 +8,7 @@ import java.util.regex.Pattern;
 
 final class TranscriptImprovements {
     static final String NUMBER_ISSUE = "Kiểm tra số liệu";
+    static final String REPEATED_WORD_ISSUE = "Nghe lại từ lặp";
     private static final Pattern NUMBER = Pattern.compile("\\p{Nd}+(?:[.,]\\p{Nd}+)*");
     private static final Pattern UNIT = Pattern.compile(
             "\\p{Nd}[\\p{Z}\\s\\u0085]*(km/h|m/s|km|cm|mm|kg|mg|ml|kwh|hz|m[²³]?|g|l|%)"
@@ -78,7 +79,7 @@ final class TranscriptImprovements {
 
     private static String sourceIssue(String before, String after, String language) {
         if (hasUnknownCharacter(before)) return "Nghe lại đoạn có ký tự không nhận dạng được";
-        if (REPEATED_WORD.matcher("zh".equals(language) ? before : after).find()) return "Nghe lại từ lặp";
+        if (REPEATED_WORD.matcher("zh".equals(language) ? before : after).find()) return REPEATED_WORD_ISSUE;
         return "";
     }
 
@@ -178,6 +179,11 @@ final class TranscriptImprovements {
             issues.add("Có thể còn sót chữ nguồn");
         }
         return String.join(" · ", issues);
+    }
+
+    static boolean changesNumbersOrUnits(String before, String after) {
+        return !matches(NUMBER, before, 0).equals(matches(NUMBER, after, 0))
+                || !matches(UNIT, before, 1).equals(matches(UNIT, after, 1));
     }
 
     private static List<String> matches(Pattern pattern, String text, int group) {

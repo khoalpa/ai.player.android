@@ -28,11 +28,17 @@ final class OfflineModels {
     private final android.content.SharedPreferences contextPreferences;
     private ContextModelStore contextual;
     final M2mModelStore m2m;
-    boolean m2mDownloading;
-    long m2mBytes;
-    String m2mError;
-    private volatile boolean m2mCancelled;
-    private boolean m2mImporting;
+    final M2mModelStore m2mLarge;
+    private final M2mInstall standardInstall = new M2mInstall();
+    private final M2mInstall largeInstall = new M2mInstall();
+
+    static final class M2mInstall {
+        boolean active;
+        long bytes;
+        String error;
+        volatile boolean cancelled;
+        boolean importing;
+    }
     Operation contextOperation;
     ContextModelStore contextOperationModel;
     long contextBytes;
@@ -63,6 +69,7 @@ final class OfflineModels {
         contextPreferences = context.getSharedPreferences("context_translation_models", Context.MODE_PRIVATE);
         contextual = contextPreferences.getBoolean("light", false) ? lightModel : standardModel;
         m2m = new M2mModelStore(context);
+        m2mLarge = new M2mModelStore(context, true);
         connectivity = context.getSystemService(ConnectivityManager.class);
         this.changed = changed;
     }
@@ -71,10 +78,10 @@ final class OfflineModels {
         return operations.containsValue(Operation.DOWNLOADING) || operations.containsValue(Operation.DELETING);
     }
 
-    boolean pending() { return pending(recognition) || pending(translation) || contextPending() || m2mDownloading; }
+    boolean pending() { return pending(recognition) || pending(translation) || contextPending() || standardInstall.active || largeInstall.active; }
 
-    boolean m2mCancelling() {
-        return m2mDownloading && m2mCancelled;
+    M2mInstall m2mInstall(M2mModelStore model) {
+        return model.large ? largeInstall : standardInstall;
     }
 
     boolean voskImportCancelling() {
@@ -82,65 +89,75 @@ final class OfflineModels {
     }
 
     void toggleM2mDownload() {
-        if (m2mDownloading) {
-            m2mCancelled = true;
+        toggleM2mDownload(m2m);
+    }
+
+    void toggleM2mDownload(M2mModelStore model) {
+        M2mInstall install = m2mInstall(model);
+        if (install.active) {
+            install.cancelled = true;
             changed.run();
             return;
         }
-        if (m2m.installed() || !ContextModelStore.supported()) return;
-        startM2mInstall(null, null);
+        if (model.installed() || !ContextModelStore.supported()) return;
+        startM2mInstall(model, install, null, null);
     }
 
-    void importM2mFiles(android.content.ContentResolver resolver, List<android.net.Uri> files) {
-        if (m2mDownloading || !ContextModelStore.supported() || files.isEmpty()) return;
-        startM2mInstall(resolver, files);
+    void importM2mFiles(M2mModelStore model, android.content.ContentResolver resolver, List<android.net.Uri> files) {
+        M2mInstall install = m2mInstall(model);
+        if (install.active || !ContextModelStore.supported() || files.isEmpty()) return;
+        startM2mInstall(model, install, resolver, files);
     }
 
-    private void startM2mInstall(android.content.ContentResolver resolver, List<android.net.Uri> files) {
-        m2mImporting = files != null;
-        m2mDownloading = true;
-        m2mCancelled = false;
-        m2mError = null;
-        m2mBytes = 0;
+    private void startM2mInstall(M2mModelStore model, M2mInstall install,
+                                 android.content.ContentResolver resolver, List<android.net.Uri> files) {
+        install.importing = files != null;
+        install.active = true;
+        install.cancelled = false;
+        install.error = null;
+        install.bytes = 0;
         changed.run();
         new Thread(() -> {
             String failure = null;
             try {
                 ContextModelStore.Progress progress = (bytes, total) -> main.post(() -> {
-                    m2mBytes = bytes;
+                    install.bytes = bytes;
                     changed.run();
                 });
-                if (files == null) m2m.install(() -> m2mCancelled, progress);
-                else m2m.importFiles(resolver, files, () -> m2mCancelled, progress);
+                if (files == null) model.install(() -> install.cancelled, progress);
+                else model.importFiles(resolver, files, () -> install.cancelled, progress);
             } catch (java.net.UnknownHostException error) {
                 failure = "Mạng hiện tại không phân giải được máy chủ tải model. "
                         + "Hãy thử Wi-Fi khác hoặc chọn Nhập tệp model.";
             } catch (Exception error) {
-                failure = error.getMessage() == null ? "Không tải được M2M100." : error.getMessage();
+                failure = error.getMessage() == null ? "Không tải được " + model.name + "." : error.getMessage();
             }
             String result = failure;
             main.post(() -> {
-                m2mError = m2mCancelled ? null : result;
-                m2mDownloading = false;
+                install.error = install.cancelled ? null : result;
+                install.active = false;
                 changed.run();
             });
-        }, "m2m-model-download").start();
+        }, model.id + "-download").start();
     }
 
-    String m2mStatus() {
-        if (m2mDownloading) return m2mCancelled ? "Đang dừng"
-                : (m2mImporting ? "Đã nhập " : "Đã tải ") + m2mBytes / 1_000_000 + " MB";
-        if (m2m.installed()) return "Đã cài đặt";
-        return m2mError == null ? "Cần tải khoảng 1,15 GB" : m2mError;
+    String m2mStatus(M2mModelStore model) {
+        M2mInstall install = m2mInstall(model);
+        if (install.active) return install.cancelled ? "Đang dừng"
+                : (install.importing ? "Đã nhập " : "Đã tải ") + install.bytes / 1_000_000 + " MB";
+        if (install.error != null) return install.error;
+        if (model.installed()) return "Đã cài đặt";
+        return "Cần tải khoảng " + model.downloadSize;
     }
 
-    void deleteM2mModel() {
-        if (m2mDownloading) return;
+    void deleteM2mModel(M2mModelStore model) {
+        M2mInstall install = m2mInstall(model);
+        if (install.active) return;
         try {
-            m2m.delete();
-            m2mError = null;
+            model.delete();
+            install.error = null;
         } catch (java.io.IOException error) {
-            m2mError = "Không xóa được model M2M100.";
+            install.error = "Không xóa được " + model.name + ".";
         }
         changed.run();
     }

@@ -74,6 +74,36 @@ jobs:
           path: |
             app/build/outputs/bundle/playRelease/app-play-release.aab
             app/build/outputs/apk/standalone/release/app-standalone-release-unsigned.apk
+      - name: Build and verify unsigned Standalone ARM64 APK
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          ./gradlew --no-daemon --stacktrace -PaiplayerStandaloneArm64=true :app:assembleStandaloneRelease
+          source="app/build/outputs/apk/standalone/release/app-standalone-release-unsigned.apk"
+          apk="app/build/outputs/arm64/app-standalone-arm64-release-unsigned.apk"
+          mkdir -p "$(dirname "$apk")"
+          cp "$source" "$apk"
+          python3 - "$apk" <<'PY'
+          import sys
+          from zipfile import ZipFile
+
+          with ZipFile(sys.argv[1]) as apk:
+              libraries = {name for name in apk.namelist() if name.startswith("lib/") and name.endswith(".so")}
+              abis = {name.split("/")[1] for name in libraries}
+              if abis != {"arm64-v8a"}:
+                  raise SystemExit(f"Expected only arm64-v8a native libraries, found {sorted(abis)}")
+              for name in ("libtdjsonjava.so", "libaiplayer_m2m.so", "libonnxruntime.so",
+                           "libvosk.so", "libtranslate_jni.so"):
+                  apk.getinfo(f"lib/arm64-v8a/{name}")
+          PY
+          "${ANDROID_HOME}/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk"
+      - name: Upload unsigned Standalone ARM64 APK
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-player-standalone-arm64-unsigned-${{ github.sha }}
+          if-no-files-found: error
+          retention-days: 14
+          path: app/build/outputs/arm64/app-standalone-arm64-release-unsigned.apk
       - name: Upload reports
         if: always()
         uses: actions/upload-artifact@v4

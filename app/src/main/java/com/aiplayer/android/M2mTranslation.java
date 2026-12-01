@@ -57,9 +57,17 @@ final class M2mTranslation {
                 environment = OrtEnvironment.getEnvironment();
                 try (OrtSession.SessionOptions settings = new OrtSession.SessionOptions()) {
                     settings.setIntraOpNumThreads(Math.min(4, Runtime.getRuntime().availableProcessors()));
-                    encoder = environment.createSession(store.file(M2mModelStore.ENCODER).getAbsolutePath(), settings);
+                    encoder = environment.createSession(store.encoder().getAbsolutePath(), settings);
                     checkCancelled();
-                    decoder = environment.createSession(store.file(M2mModelStore.DECODER).getAbsolutePath(), settings);
+                    decoder = environment.createSession(store.decoder().getAbsolutePath(), settings);
+                    if (store.large && (!encoder.getInputNames().equals(
+                            new java.util.HashSet<>(Arrays.asList("input_ids", "attention_mask")))
+                            || !encoder.getOutputNames().contains("last_hidden_state")
+                            || !decoder.getInputNames().equals(new java.util.HashSet<>(Arrays.asList(
+                                    "input_ids", "encoder_attention_mask", "encoder_hidden_states")))
+                            || !decoder.getOutputNames().contains("logits"))) {
+                        throw new IOException("Gói " + store.name + " có định dạng ONNX không tương thích.");
+                    }
                 }
                 synchronized (this) {
                     checkCancelled();
@@ -259,8 +267,18 @@ final class M2mTranslation {
             vocabulary.put(piece, id);
             if (id > UNKNOWN) outputPieces.put(id, piece);
         }
-        JSONArray codes = readJson(M2mModelStore.TOKENIZER_CONFIG).getJSONArray("additional_special_tokens");
-        for (int i = 0; i < codes.length(); i++) languages.put(codes.getString(i), vocab.length() + i);
+        JSONObject tokens = new JSONObject(new String(
+                Files.readAllBytes(store.languageTokens().toPath()), StandardCharsets.UTF_8));
+        if (store.large) {
+            for (Iterator<String> keys = tokens.keys(); keys.hasNext();) {
+                String code = keys.next();
+                if (code.startsWith("__") && code.endsWith("__")) languages.put(code, tokens.getInt(code));
+            }
+        } else {
+            JSONArray codes = tokens.getJSONArray("additional_special_tokens");
+            for (int i = 0; i < codes.length(); i++) languages.put(codes.getString(i), vocab.length() + i);
+        }
+        if (!languages.containsKey("__vi__")) throw new IOException("Tokenizer thiếu mã tiếng Việt.");
     }
 
     private JSONObject readJson(String file) throws Exception {

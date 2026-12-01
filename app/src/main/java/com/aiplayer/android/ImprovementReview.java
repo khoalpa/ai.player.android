@@ -19,6 +19,7 @@ final class ImprovementReview {
     final Map<Integer, Entry> entries = new LinkedHashMap<>();
     Stage stage = Stage.QUEUED;
     String modelSource = "";
+    String modelLabel = "";
     String error = "";
     int checked;
     int total;
@@ -121,7 +122,7 @@ final class ImprovementReview {
         return new JSONObject().put("video", video).put("identity", identity).put("name", name)
                 .put("translation", translation).put("language", language).put("rules", rules)
                 .put("stage", running() ? Stage.STOPPED.name() : stage.name())
-                .put("modelSource", modelSource).put("error", error).put("checked", checked)
+                .put("modelSource", modelSource).put("modelLabel", modelLabel).put("error", error).put("checked", checked)
                 .put("total", total).put("skipped", skipped).put("manual", manual).put("completed", completed)
                 .put("batchSize", batchSize).put("elapsed", elapsed).put("updatedAt", updatedAt)
                 .put("rows", rows).toString();
@@ -136,6 +137,7 @@ final class ImprovementReview {
                     data.optString("rules"), data.getInt("total"));
             result.stage = Stage.valueOf(data.getString("stage"));
             result.modelSource = data.optString("modelSource");
+            result.modelLabel = data.optString("modelLabel");
             result.error = data.optString("error");
             result.checked = data.optInt("checked");
             result.skipped = data.optInt("skipped");

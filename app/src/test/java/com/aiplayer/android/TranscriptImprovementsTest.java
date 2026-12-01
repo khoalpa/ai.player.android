@@ -1,6 +1,7 @@
 package com.aiplayer.android;
 
 import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Test;
 
 import java.util.Arrays;
@@ -12,6 +13,39 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class TranscriptImprovementsTest {
+    @Test
+    public void modelProposalFlagsChangedUnitsAndPreservesReviewFingerprint() throws Exception {
+        TranscriptCue cue = new TranscriptCue(100, 200, "Khoảng cách là 12 km.");
+        ImprovementReview.Entry entry = new ImprovementReview.Entry(0, cue, false, null);
+        JSONObject result = new JSONObject().put("text", "Khoảng cách là 12 m.")
+                .put("reason", "Kiểm tra đơn vị.");
+
+        TranscriptImprovements.Suggestion suggestion = ModelImprovement.proposal(entry, result);
+        ImprovementReview.Entry updated = new ImprovementReview.Entry(0, cue, false, suggestion);
+
+        assertTrue(suggestion.contentChanged);
+        assertTrue(suggestion.issue.contains(TranscriptImprovements.NUMBER_ISSUE));
+        assertTrue(updated.matches(Collections.singletonList(cue)));
+        assertEquals(100L, updated.time);
+        cue.sourceEdited = true;
+        assertFalse(updated.matches(Collections.singletonList(cue)));
+    }
+
+    @Test
+    public void emptyModelEditKeepsRuleProposal() throws Exception {
+        TranscriptCue cue = new TranscriptCue(100, 200, "xin chào");
+        TranscriptImprovements.Suggestion rule = new TranscriptImprovements.Suggestion(
+                0, cue.sourceText, "Xin chào", "", false);
+        ImprovementReview.Entry entry = new ImprovementReview.Entry(0, cue, false, rule);
+
+        TranscriptImprovements.Suggestion suggestion = ModelImprovement.proposal(
+                entry, new JSONObject().put("text", "").put("reason", "Nghe lại tên riêng."));
+
+        assertEquals("Xin chào", suggestion.after);
+        assertFalse(suggestion.contentChanged);
+        assertEquals("Nghe lại tên riêng.", suggestion.issue);
+    }
+
     @Test
     public void interruptedBatchRetainsResultsAndInvalidatesEditedRowsOnRestore() throws Exception {
         TranscriptCue first = new TranscriptCue(100, 200, "你 放心");

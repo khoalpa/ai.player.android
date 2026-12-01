@@ -78,7 +78,9 @@ final class PlayerAppearance {
             return IconRole.TRANSCRIPT;
         }
         if (icon == R.drawable.ic_control_download) return IconRole.MODEL;
-        if (icon == R.drawable.ic_review_numbers) return IconRole.WARNING;
+        if (icon == R.drawable.ic_review_numbers || icon == R.drawable.ic_review_hearing) {
+            return IconRole.WARNING;
+        }
         if (icon == R.drawable.ic_control_delete) return IconRole.DELETE;
         return IconRole.NEUTRAL;
     }

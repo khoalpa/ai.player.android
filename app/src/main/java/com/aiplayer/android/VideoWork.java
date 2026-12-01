@@ -32,7 +32,7 @@ final class VideoWork {
     private long savedVersion = -1;
     private String lastStatus;
     private boolean checkpointPending;
-    private int pendingStoppedCheckpoints;
+    private int pendingTranslationCheckpoints;
     private Uri transcriptMutation;
     long position;
     boolean playbackHistoryCleared;
@@ -54,6 +54,8 @@ final class VideoWork {
         boolean viewed;
         int completed;
         int total;
+        boolean savingTranslation;
+        Boolean translationSaved;
 
         Result(Uri video, String name, VideoSession.Task task, String identity,
                long finishedAt, boolean stopped, boolean failed, int completed, int total, Map<String, Long> timing,
@@ -81,6 +83,18 @@ final class VideoWork {
             String count = countLabel();
             String title = stopped ? "Đã dừng" : "Đã dịch xong";
             return count == null ? title : title + " · " + count;
+        }
+
+        String translationSaveStatus() {
+            if (savingTranslation) return "● Đang lưu";
+            if (Boolean.FALSE.equals(translationSaved)) return "! Không lưu được kết quả";
+            if (stopped) {
+                return completed > 0 ? "✓ Đã lưu " + completed + "/" + total + " câu"
+                        : "○ Chưa có câu dịch được xác nhận đã lưu";
+            }
+            if (failed) return "○ Chưa hoàn tất";
+            return Boolean.TRUE.equals(translationSaved) ? "✓ Đã hoàn tất"
+                    : "○ Chưa có xác nhận lưu";
         }
     }
 
@@ -119,6 +133,9 @@ final class VideoWork {
                         item.optString("diagnostics"));
                 result.viewed = item.optBoolean("viewed");
                 result.analysisOutcome = item.optString("analysis_outcome");
+                if (item.has("translation_saved")) {
+                    result.translationSaved = item.optBoolean("translation_saved");
+                }
                 taskHistory.add(result);
             }
         } catch (JSONException | IllegalArgumentException ignored) {
@@ -222,6 +239,7 @@ final class VideoWork {
                     timing.put(new JSONArray().put(stage.getKey()).put(stage.getValue()));
                 }
                 saved.put(new JSONObject().put("timing", timing).put("diagnostics", result.diagnostics)
+                        .put("translation_saved", result.translationSaved)
                         .put("analysis_outcome", result.analysisOutcome)
                         .put("video", result.video.toString())
                         .put("name", result.name).put("task", result.task.name()).put("identity", result.identity)
@@ -265,7 +283,7 @@ final class VideoWork {
                 checkpointPending = true;
                 main.postDelayed(checkpoint, 2_000);
             }
-        } else {
+        } else if (session.finishedTask != VideoSession.Task.TRANSLATION) {
             saveCheckpoint();
         }
         if (session.finishedTask != null) {
@@ -274,6 +292,9 @@ final class VideoWork {
                     session.identity(), System.currentTimeMillis(), false, false, count, count,
                     session.taskTiming.snapshot(), session.taskDiagnostics(false));
             session.finishedTask = null;
+            if (result.task == VideoSession.Task.TRANSLATION) {
+                saveTranslationResult(result, session.completedTarget());
+            }
             addResult(result);
             if (result.task == VideoSession.Task.TRANSLATION) message = result.translationStatus();
         }
@@ -326,36 +347,50 @@ final class VideoWork {
         if (task != null && video != null) {
             Result result = new Result(video, session.videoName, task, session.identity(),
                     System.currentTimeMillis(), true, false, 0, 0, session.taskTiming.snapshot(), session.taskDiagnostics(false));
+            if (task == VideoSession.Task.TRANSLATION && target != null) saveTranslationResult(result, target);
             addResult(result);
             if (task == VideoSession.Task.TRANSLATION) message = result.translationStatus();
-            if (task == VideoSession.Task.TRANSLATION && target != null && result.identity != null) {
-                savedVersion = session.transcriptVersion();
-                pendingStoppedCheckpoints++;
-                store.save(video, result.identity, 0, session, false, snapshot -> {
-                    pendingStoppedCheckpoints--;
-                    if (taskHistory.contains(result) && snapshot != null && target.equals(snapshot.target)) {
-                        result.total = snapshot.cues.size();
-                        result.completed = (int) snapshot.cues.stream().filter(TranscriptCue::hasTranslation).count();
-                        saveResults();
-                        if (!session.busy && "Đã dừng".equals(lastStatus)
-                                && taskHistory.get(0) == result
-                                && video.equals(session.videoUri()) && result.completed > 0) {
-                            lastStatus = result.translationStatus();
-                            if (observer != null) observer.accept(lastStatus);
-                        } else if (observer != null) {
-                            observer.accept(null);
-                        }
-                    }
-                    releaseIfIdle();
-                });
-            }
         }
         changed(message);
     }
 
+    private void saveTranslationResult(Result result, String target) {
+        main.removeCallbacks(checkpoint);
+        checkpointPending = false;
+        if (result.identity == null) {
+            result.translationSaved = false;
+            return;
+        }
+        long version = session.transcriptVersion();
+        savedVersion = version;
+        result.savingTranslation = true;
+        pendingTranslationCheckpoints++;
+        store.save(result.video, result.identity, 0, session, false, snapshot -> {
+            pendingTranslationCheckpoints--;
+            result.savingTranslation = false;
+            result.translationSaved = snapshot != null;
+            if (snapshot == null && result.video.equals(session.videoUri()) && savedVersion == version) {
+                savedVersion = -1;
+            }
+            if (taskHistory.contains(result)) {
+                if (result.stopped && snapshot != null && target.equals(snapshot.target)) {
+                    result.total = snapshot.cues.size();
+                    result.completed = (int) snapshot.cues.stream().filter(TranscriptCue::hasTranslation).count();
+                }
+                saveResults();
+                boolean latestStop = result.stopped && result.completed > 0 && !session.busy
+                        && "Đã dừng".equals(lastStatus) && taskHistory.get(0) == result
+                        && result.video.equals(session.videoUri());
+                if (latestStop) lastStatus = result.translationStatus();
+                if (observer != null) observer.accept(latestStop ? lastStatus : null);
+            }
+            releaseIfIdle();
+        });
+    }
+
     private void releaseIfIdle() {
         if (instance != this || observer != null || session.busy || serviceRequested
-                || models.pending() || transcriptMutation != null || pendingStoppedCheckpoints > 0) return;
+                || models.pending() || transcriptMutation != null || pendingTranslationCheckpoints > 0) return;
         main.removeCallbacksAndMessages(null);
         session.close();
         store.close();

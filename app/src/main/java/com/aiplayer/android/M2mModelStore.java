@@ -37,15 +37,62 @@ final class M2mModelStore {
             "", "", ""
     };
     private static final long[] LIMITS = {300_000_000L, 900_000_000L, 3_000_000L, 5_000_000L, 10_000L};
+    // Language tokens supported by the M2M100 checkpoint.
+    private static final java.util.Set<String> LANGUAGES = new java.util.HashSet<>(java.util.Arrays.asList((
+            "af am ar ast az ba be bg bn br bs ca ceb cs cy da de el en es et fa ff fi fr fy ga gd gl gu "
+            + "ha he hi hr ht hu hy id ig ilo is it ja jv ka kk km kn ko lb lg ln lo lt lv mg mk ml mn "
+            + "mr ms my ne nl no ns oc or pa pl ps pt ro ru sd si sk sl so sq sr ss su sv sw ta th tl "
+            + "tn tr uk ur uz vi wo xh yi yo zh zu").split(" ")));
+    static final String LARGE_NAME = "M2M100 1.2B INT8";
+    private static final String LARGE_BASE = "https://huggingface.co/burakaydinofficial/AudioProcessing/"
+            + "resolve/3efcf0e77392fc4e8c44af0add8f5b6762c96607/m2m100-1.2b-int8/";
+    private static final String[] LARGE_FILES = {
+            "encoder_model_quantized.onnx", "decoder_model_quantized.onnx", PIECES, VOCAB, "added_tokens.json"
+    };
+    private static final String[] LARGE_HASHES = {
+            "3c8df2ea8f35464aaeef8e438ea4241288cc2c6968b7b96a5e2724c5c6562a2e",
+            "e034413118c7fcd48b9a42a5e5dd5f629441cb6c7f7538ffcdeb2691c72941c8",
+            "d8f7c76ed2a5e0822be39f0a4f95a55eb19c78f4593ce609e2edbc2aea4d380a", "", ""
+    };
+    private static final long[] LARGE_LIMITS = {642_761_252L, 877_337_095L, 2_423_393L, 5_000_000L, 10_000L};
+    final boolean large;
+    final String name;
+    final String id;
+    final String downloadSize;
     private final File directory;
+    private final String[] paths;
+    private final String[] hashes;
+    private final long[] limits;
+
+    static boolean supportsPair(String source, String target) {
+        return ("auto".equals(source) || LANGUAGES.contains(source)) && LANGUAGES.contains(target);
+    }
 
     M2mModelStore(Context context) {
-        this(new File(context.getNoBackupFilesDir(), "m2m100-int8-9c374f0"));
+        this(context, false);
     }
 
-    private M2mModelStore(File directory) {
-        this.directory = directory;
+    M2mModelStore(Context context, boolean large) {
+        this(new File(context.getNoBackupFilesDir(),
+                large ? "m2m100-1.2b-int8-3efcf0e" : "m2m100-int8-9c374f0"), large);
     }
+
+    private M2mModelStore(File directory, boolean large) {
+        this.directory = directory;
+        this.large = large;
+        name = large ? LARGE_NAME : NAME;
+        id = large ? "m2m100-1.2b" : "m2m100";
+        downloadSize = large ? "1,53 GB" : "1,15 GB";
+        paths = large ? LARGE_FILES : FILES;
+        hashes = large ? LARGE_HASHES : HASHES;
+        limits = large ? LARGE_LIMITS : LIMITS;
+    }
+
+    File encoder() { return file(paths[0]); }
+
+    File decoder() { return file(paths[1]); }
+
+    File languageTokens() { return file(paths[4]); }
 
     File file(String remotePath) {
         File location = !directory.exists() && backup().isDirectory() ? backup() : directory;
@@ -66,33 +113,33 @@ final class M2mModelStore {
     }
 
     boolean installed() {
-        for (String path : FILES) if (!file(path).isFile()) return false;
+        for (String path : paths) if (!file(path).isFile()) return false;
         return true;
     }
 
     long installedBytes() {
         long bytes = 0;
-        for (String path : FILES) bytes += file(path).length();
+        for (String path : paths) bytes += file(path).length();
         return bytes;
     }
 
     ModelExport exportModel() throws IOException {
         if (!installed()) throw new IOException("M2M100 chưa được cài đủ tệp.");
         Map<String, File> files = new java.util.LinkedHashMap<>();
-        for (String path : FILES) {
+        for (String path : paths) {
             File modelFile = file(path);
             files.put(modelFile.getName(), modelFile);
         }
-        return new ModelExport(BACKUP_NAME, "application/zip", files);
+        return new ModelExport(large ? "M2M100-1.2B-INT8.zip" : BACKUP_NAME, "application/zip", files);
     }
 
     synchronized void install(BooleanSupplier cancelled, ContextModelStore.Progress progress) throws Exception {
         restoreBackup();
         Files.createDirectories(directory.toPath());
         long total = 0;
-        for (int i = 0; i < FILES.length; i++) {
+        for (int i = 0; i < paths.length; i++) {
             checkCancelled(cancelled);
-            File destination = file(FILES[i]);
+            File destination = file(paths[i]);
             if (!destination.isFile()) transfer(i, destination, total, cancelled, progress);
             total += destination.length();
         }
@@ -101,7 +148,7 @@ final class M2mModelStore {
 
     private void transfer(int index, File destination, long completed, BooleanSupplier cancelled,
                           ContextModelStore.Progress progress) throws Exception {
-        HttpsURLConnection connection = (HttpsURLConnection) new URL(BASE + FILES[index]).openConnection();
+        HttpsURLConnection connection = (HttpsURLConnection) new URL((large ? LARGE_BASE : BASE) + paths[index]).openConnection();
         try {
             connection.setConnectTimeout(20_000);
             connection.setReadTimeout(15_000);
@@ -135,9 +182,9 @@ final class M2mModelStore {
             selected.put(documentName(resolver, document), document);
         }
         long total = 0;
-        for (int i = 0; i < FILES.length; i++) {
+        for (int i = 0; i < paths.length; i++) {
             checkCancelled(cancelled);
-            File destination = file(FILES[i]);
+            File destination = file(paths[i]);
             Uri document = selected.get(destination.getName());
             if (!destination.isFile() && document != null) {
                 try (InputStream input = resolver.openInputStream(document)) {
@@ -149,7 +196,7 @@ final class M2mModelStore {
         }
         if (!installed()) {
             java.util.ArrayList<String> missing = new java.util.ArrayList<>();
-            for (String path : FILES) if (!file(path).isFile()) missing.add(file(path).getName());
+            for (String path : paths) if (!file(path).isFile()) missing.add(file(path).getName());
             throw new IOException("Còn thiếu: " + String.join(", ", missing));
         }
         progress.update(total, total);
@@ -172,11 +219,11 @@ final class M2mModelStore {
                 while ((entry = zip.getNextEntry()) != null) {
                     checkCancelled(cancelled);
                     int index = 0;
-                    while (index < FILES.length && !file(FILES[index]).getName().equals(entry.getName())) index++;
-                    if (index == FILES.length || entry.isDirectory() || file(FILES[index]).exists()) {
+                    while (index < paths.length && !file(paths[index]).getName().equals(entry.getName())) index++;
+                    if (index == paths.length || entry.isDirectory() || file(paths[index]).exists()) {
                         throw new IOException("ZIP M2M100 chứa mục không hợp lệ hoặc bị trùng.");
                     }
-                    File destination = file(FILES[index]);
+                    File destination = file(paths[index]);
                     copy(index, destination, zip, entry.getSize(), total, cancelled, progress);
                     total += destination.length();
                     zip.closeEntry();
@@ -191,7 +238,7 @@ final class M2mModelStore {
                            ContextModelStore.Progress progress) throws Exception {
         File backup = backup();
         File staging = new File(directory.getParentFile(), directory.getName() + ".import");
-        M2mModelStore replacement = new M2mModelStore(staging);
+        M2mModelStore replacement = new M2mModelStore(staging, large);
         replacement.delete();
         try {
             if (archive) replacement.importArchive(resolver, documents.get(0), cancelled, progress);
@@ -219,7 +266,7 @@ final class M2mModelStore {
                       BooleanSupplier cancelled, ContextModelStore.Progress progress) throws Exception {
         File partial = new File(directory, destination.getName() + ".part");
         try {
-            long limit = LIMITS[index];
+            long limit = limits[index];
             if (size > limit || size == 0) throw new IOException("Kích thước tệp model không hợp lệ.");
             if (directory.getUsableSpace() + partial.length() < (size < 0 ? limit : size)) {
                 throw new IOException("Không đủ bộ nhớ trống để tải M2M100.");
@@ -243,7 +290,7 @@ final class M2mModelStore {
                 }
             }
             if (written == 0 || (size >= 0 && written != size)
-                    || (!HASHES[index].isEmpty() && !HASHES[index].equals(ContextModelStore.hex(digest.digest())))) {
+                    || (!hashes[index].isEmpty() && !hashes[index].equals(ContextModelStore.hex(digest.digest())))) {
                 throw new IOException("Tệp model M2M100 không vượt qua kiểm tra toàn vẹn.");
             }
             checkCancelled(cancelled);
@@ -262,8 +309,8 @@ final class M2mModelStore {
         clearFiles(directory);
     }
 
-    private static void clearFiles(File folder) throws IOException {
-        for (String path : FILES) {
+    private void clearFiles(File folder) throws IOException {
+        for (String path : paths) {
             String name = new File(path).getName();
             Files.deleteIfExists(new File(folder, name).toPath());
             Files.deleteIfExists(new File(folder, name + ".part").toPath());

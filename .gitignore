@@ -8,3 +8,18 @@ app/build/
 
 # Local rollback copies for AI Themes
 .theme-backups/
+
+# Local artifacts and unverified configuration. Keep build outputs, logs, native
+# binaries, model data, and device-specific files out of source commits.
+app/.cxx/
+app/google-services.json
+app/*/debug/
+app/*/release/
+app/src/main/jniLibs/
+workspace*/
+*.apk
+*.aab
+*.bundle
+*.log
+*.gguf
+*.onnx
