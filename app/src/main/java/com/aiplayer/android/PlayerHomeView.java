@@ -35,12 +35,14 @@ import java.util.function.ToLongFunction;
 
 final class PlayerHomeView extends ScrollView {
     static final int RECENT_VIDEO_DISPLAY_LIMIT = 2;
-    private static final long RESUME_LABEL_MIN_MS = 1000;
+    static final int HORIZONTAL_INSET_DP = 16;
+    private static final int SECTION_GAP_DP = 18;
 
     private final AppSettings settings;
     private final LinearLayout recent;
+    private final LinearLayout recentHeader;
     private final LinearLayout taskSection;
-    private final LinearLayout taskSectionHeader;
+    private final TextView recentEmpty;
     private final TextView taskTitle, taskDetail;
     private final TextView taskSummary;
     private final ProgressBar taskProgress;
@@ -68,48 +70,47 @@ final class PlayerHomeView extends ScrollView {
         this.removeRecent = removeRecent;
         setVerticalScrollBarEnabled(false);
         LinearLayout content = column();
-        content.setPadding(dp(PlayerAppearance.HORIZONTAL_INSET_DP), dp(PlayerAppearance.GROUP_GAP_DP), dp(PlayerAppearance.HORIZONTAL_INSET_DP), dp(PlayerAppearance.HORIZONTAL_INSET_DP));
+        content.setPadding(dp(HORIZONTAL_INSET_DP), dp(PlayerAppearance.GROUP_GAP_DP), dp(HORIZONTAL_INSET_DP), dp(HORIZONTAL_INSET_DP));
         int surface = PlayerAppearance.color(context, android.R.attr.colorBackgroundFloating);
         addAction(content, "Mở video", R.drawable.ic_control_open, PlayerAppearance.ButtonRole.PRIMARY, 0, open);
 
         recent = column();
         LinearLayout.LayoutParams section = new LinearLayout.LayoutParams(-1, -2);
-        section.topMargin = dp(PlayerAppearance.GROUP_GAP_DP);
+        section.topMargin = dp(SECTION_GAP_DP);
         content.addView(recent, section);
-        LinearLayout recentHeader = sectionHeader(recent, "Video gần đây");
+        recentHeader = sectionHeader(recent, "Video gần đây");
         videoHistoryAction = historyAction(recentHeader, "Lịch sử video");
 
-        recent.setVisibility(GONE);
+        recentEmpty = label(14, false);
+        recentEmpty.setText("Video đã mở sẽ xuất hiện ở đây");
+        recent.addView(recentEmpty, new LinearLayout.LayoutParams(-1, -2));
 
         taskSection = column();
         LinearLayout.LayoutParams taskParams = new LinearLayout.LayoutParams(-1, -2);
-        taskParams.topMargin = dp(PlayerAppearance.GROUP_GAP_DP);
+        taskParams.topMargin = dp(SECTION_GAP_DP);
         content.addView(taskSection, taskParams);
-        taskSectionHeader = sectionHeader(taskSection, "Tác vụ gần đây");
+        LinearLayout taskSectionHeader = sectionHeader(taskSection, "Tác vụ gần đây");
         taskHistoryAction = historyAction(taskSectionHeader, "Lịch sử tác vụ");
         LinearLayout taskContent = column();
         taskCard = new LinearLayout(context);
         taskCard.setGravity(Gravity.CENTER_VERTICAL);
-        taskCard.setPadding(dp(14), dp(10), dp(14), dp(10));
-        taskCard.setBackground(shape(surface, dp(14)));
+        taskCard.setPadding(dp(12), dp(8), dp(8), dp(8));
+        taskCard.setBackground(ripple(surface, dp(14)));
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, -2);
         cardParams.topMargin = dp(8);
         taskSection.addView(taskCard, cardParams);
         taskCard.addView(taskContent, new LinearLayout.LayoutParams(0, -2, 1));
         taskResultAction = taskIconButton(R.drawable.ic_task_result, PlayerAppearance.IconRole.VIDEO);
         taskCard.addView(taskResultAction, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        LinearLayout taskHeader = new LinearLayout(context);
-        taskHeader.setGravity(Gravity.CENTER_VERTICAL);
-        taskContent.addView(taskHeader, new LinearLayout.LayoutParams(-1, -2));
         taskTitle = label(14, true);
-        taskHeader.addView(taskTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        taskContent.addView(taskTitle, new LinearLayout.LayoutParams(-1, -2));
         taskStatusAction = taskIconButton(R.drawable.ic_task_status, PlayerAppearance.IconRole.VIDEO);
-        taskHeader.addView(taskStatusAction, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        taskCard.addView(taskStatusAction, new LinearLayout.LayoutParams(dp(48), dp(48)));
         taskCancel = PlayerAppearance.taskCancelButton(context);
         taskCancel.setVisibility(GONE);
         LinearLayout.LayoutParams cancelParams = new LinearLayout.LayoutParams(dp(48), dp(48));
         cancelParams.setMarginStart(dp(PlayerAppearance.CONTROL_GAP_DP));
-        taskHeader.addView(taskCancel, cancelParams);
+        taskCard.addView(taskCancel, cancelParams);
         taskDetail = label(12, false);
         taskDetail.setMaxLines(2);
         taskDetail.setEllipsize(TextUtils.TruncateAt.END);
@@ -177,7 +178,9 @@ final class PlayerHomeView extends ScrollView {
                   boolean showResultIcon, String summary, VideoSession.TaskProgress progress, Runnable onCancel) {
         boolean hasHistory = taskHistoryAction.getVisibility() == VISIBLE;
         taskSection.setVisibility(title == null && !hasHistory ? GONE : VISIBLE);
-        taskSectionHeader.setVisibility(onClick == null && onCancel == null && !hasHistory ? GONE : VISIBLE);
+        taskCard.setOnClickListener(onClick == null ? null : view -> onClick.run());
+        taskCard.setClickable(onClick != null);
+        taskCard.setFocusable(onClick != null);
         taskCard.setVisibility(title == null ? GONE : VISIBLE);
         taskTitle.setText(title);
         taskDetail.setText(detail);
@@ -212,10 +215,11 @@ final class PlayerHomeView extends ScrollView {
                     Function<Uri, RecentVideoStatus> activeStatus) {
         cancelPreviews();
         recentStatusUpdates.clear();
-        recent.removeViews(1, recent.getChildCount() - 1);
+        recent.removeViews(2, recent.getChildCount() - 2);
         videoHistoryAction.setOnClickListener(openHistory == null ? null : view -> openHistory.run());
         videoHistoryAction.setVisibility(openHistory == null ? GONE : VISIBLE);
-        recent.setVisibility(videos.isEmpty() && openHistory == null ? GONE : VISIBLE);
+        recentHeader.setVisibility(videos.isEmpty() && openHistory == null ? GONE : VISIBLE);
+        recentEmpty.setVisibility(videos.isEmpty() ? VISIBLE : GONE);
         int visibleCount = Math.min(videos.size(), RECENT_VIDEO_DISPLAY_LIMIT);
         for (int index = 0; index < visibleCount; index++) {
             PlaybackSessionStore.RecentVideo video = videos.get(index);
@@ -325,12 +329,9 @@ final class PlayerHomeView extends ScrollView {
         card.addView(actions, new LinearLayout.LayoutParams(dp(48), dp(48)));
         details.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
 
-        boolean canResume = position >= RESUME_LABEL_MIN_MS;
-        String progress = !canResume ? "Chưa phát"
-                : "Tiếp tục từ " + SavedVideosDialog.formatPosition(position);
         String name = video.name != null ? video.name : PlaybackSessionStore.fallbackName(video.uri);
         filename.setText(recentTitle(name));
-        timestamp.setText(progress);
+        timestamp.setText(playbackLabel(position, 0));
         int muted = processing.getCurrentTextColor();
         int warning = PlayerAppearance.color(context, R.attr.playerIconWarning);
         int error = PlayerAppearance.color(context, R.attr.playerButtonDangerInk);
@@ -370,9 +371,8 @@ final class PlayerHomeView extends ScrollView {
             if (durationMs <= 0) return;
             ((android.app.Activity) context).runOnUiThread(() -> {
                 if (closed || generation != previewGeneration) return;
-                timestamp.setText(progress + (canResume ? " / " : " · ")
-                        + SavedVideosDialog.formatPosition(durationMs));
-                if (canResume) {
+                timestamp.setText(playbackLabel(position, durationMs));
+                if (position > 0) {
                     watched.setMax(1000);
                     watched.setProgress((int) Math.round(1000.0 * Math.min(position, durationMs) / durationMs));
                     watched.setVisibility(VISIBLE);
@@ -405,6 +405,14 @@ final class PlayerHomeView extends ScrollView {
                 }
             });
         }));
+    }
+
+    private static String playbackLabel(long position, long duration) {
+        String total = duration > 0 ? SavedVideosDialog.formatPosition(duration) : "";
+        if (PlaybackSessionStore.isAtEnd(position, duration)) return "Đã xem hết · " + total;
+        if (position <= 0) return total.isEmpty() ? "Chưa phát" : total;
+        String resume = "Tiếp tục từ " + SavedVideosDialog.formatPosition(position);
+        return total.isEmpty() ? resume : resume + " · " + total;
     }
 
     private static String recentTitle(String name) {
@@ -468,7 +476,7 @@ final class PlayerHomeView extends ScrollView {
         PlayerAppearance.IconRole iconRole = PlayerAppearance.iconRole(icon);
         PlayerAppearance.setLeadingIcon(button, icon, role == PlayerAppearance.ButtonRole.PRIMARY
                 ? PlayerAppearance.primaryIconTint(context, iconRole, settings) : iconRole.tint(context),
-                R.drawable.ic_home_chevron);
+                0);
         button.setCompoundDrawablePadding(dp(14));
         button.setOnClickListener(view -> action.run());
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);

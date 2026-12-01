@@ -38,6 +38,7 @@ final class PlaybackSessionStore {
     static final class Snapshot {
         final Uri uri;
         String durationRevision;
+        long duration;
         final String identity;
         final long position;
         final String source;
@@ -101,6 +102,14 @@ final class PlaybackSessionStore {
     }
 
     void load(Uri uri, Consumer<Snapshot> callback) {
+        load(uri, false, callback);
+    }
+
+    void loadRecent(Uri uri, Consumer<Snapshot> callback) {
+        load(uri, true, callback);
+    }
+
+    private void load(Uri uri, boolean readDuration, Consumer<Snapshot> callback) {
         cancelLoad();
         ReadCancellation request = new ReadCancellation();
         cancellation = request;
@@ -129,6 +138,9 @@ final class PlaybackSessionStore {
                         : new Snapshot(uri, identity, 0, null, null, new ArrayList<>());
                 restored.name = displayName(context, uri, request.signal);
                 restored.durationRevision = revision;
+                if (readDuration && restored.position > 0 && !request.isCancelled()) {
+                    restored.duration = recentDuration(uri, revision);
+                }
             }
             Snapshot result = restored;
             main.post(() -> { if (!request.isCancelled()) callback.accept(result); });
@@ -499,9 +511,17 @@ final class PlaybackSessionStore {
                 .putLong("duration_ms", duration).apply();
     }
 
+    static boolean isAtEnd(long position, long duration) {
+        return duration > 0 && position >= duration;
+    }
+
     long recentDuration(Uri uri) {
         String revision = "file".equals(uri.getScheme()) ? fileDurationRevision(uri)
                 : TranscriptCache.metadataIdentity(context, uri, null);
+        return recentDuration(uri, revision);
+    }
+
+    private long recentDuration(Uri uri, String revision) {
         if (revision != null) {
             Map<String, ?> saved = videoPreferences(uri).getAll();
             Object duration = saved.get("duration_ms");
