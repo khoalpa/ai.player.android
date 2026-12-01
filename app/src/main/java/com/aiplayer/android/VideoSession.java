@@ -248,20 +248,20 @@ final class VideoSession {
         } else {
             text.append(running ? "● Đang xử lý" : "✓ Đã kết thúc");
         }
-        text.append("\n\nCải thiện theo ngữ cảnh\n");
-        ContextTranslationClient.AnalysisGroup group = translator == null ? null : translator.analysisGroup();
-        if (!analysisOutcome.isEmpty()) {
-            text.append("! ").append(analysisOutcome);
-        } else if (group != null) {
-            text.append("● Đang kiểm tra nhóm ").append(group.number()).append("/").append(group.total());
-        } else if (running && draftProgress != null) {
-            text.append("○ Chờ bản dịch theo câu hoàn tất");
-        } else if (running) {
-            text.append("● Đang kiểm tra các câu cần ngữ cảnh");
-        } else {
-            text.append("✓ Đã kết thúc");
+        if (isContextTranslationRunning()) {
+            text.append("\n\nCải thiện theo ngữ cảnh\n");
+            ContextTranslationClient.AnalysisGroup group = translator.analysisGroup();
+            if (!analysisOutcome.isEmpty()) {
+                text.append("! ").append(analysisOutcome);
+            } else if (group != null) {
+                text.append("● Đang kiểm tra nhóm ").append(group.number()).append("/").append(group.total());
+            } else if (draftProgress != null) {
+                text.append("○ Chờ bản dịch theo câu hoàn tất");
+            } else {
+                text.append("● Đang kiểm tra các câu cần ngữ cảnh");
+            }
         }
-        text.append("\n\nLưu kết quả\n").append(running ? "○ Chưa hoàn tất" : "✓ Đã hoàn tất");
+        text.append("\n\nLưu kết quả\n○ Chưa hoàn tất");
         return text.toString();
     }
     private String timedTranslationTarget;
@@ -773,12 +773,12 @@ final class VideoSession {
         translate(target, configuredSource, null, null, replace, null, null, null, 0);
     }
 
-    void retrySentenceTranslation(String target, boolean useM2m) {
-        translate(target, sourceLanguage, null, null, false, null, null, null, 0, useM2m, true);
+    void retrySentenceTranslation(String target, M2mModelStore model) {
+        translate(target, sourceLanguage, null, null, false, null, null, null, 0, model, true);
     }
 
-    void translateWithM2m(String target, String configuredSource, boolean replace) {
-        translate(target, configuredSource, null, null, replace, null, null, null, 0, true);
+    void translateWithM2m(String target, String configuredSource, boolean replace, M2mModelStore model) {
+        translate(target, configuredSource, null, null, replace, null, null, null, 0, model, false);
     }
 
     ContextTranslationDraft contextDraft() { return contextDraft; }
@@ -1041,6 +1041,31 @@ final class VideoSession {
         changed.accept("Đã lưu phụ đề.");
     }
 
+    boolean applyManualTranslation(long version, String target, List<String> translations) {
+        if (busy || transcriptPreview || transcriptReview != null || version != transcriptVersion
+                || cues.isEmpty() || translations.size() != cues.size()
+                || target == null || target.isEmpty()
+                || translations.stream().anyMatch(text -> text == null || text.trim().isEmpty())) return false;
+        for (int index = 0; index < cues.size(); index++) {
+            cues.get(index).setTranslation(translations.get(index), TranscriptCue.TranslationOrigin.MANUAL);
+        }
+        targetLanguage = target;
+        contextualTranslation = false;
+        translationGlossary = null;
+        translationModelUnavailable = false;
+        if (failedTask == Task.TRANSLATION) {
+            failedTask = null;
+            failedTarget = null;
+        }
+        contextUndo = null;
+        improvementUndoVersion = -1;
+        transcriptVersion++;
+        timeline.rebuild();
+        changed.accept("Đã áp dụng bản dịch thủ công cho " + cues.size() + " câu.");
+        return true;
+    }
+
+
     boolean saveTranslation(TranscriptCue cue, String source, String text, TranscriptCue.TranslationOrigin origin) {
         if (!canEditTranslation(cue) || text.trim().isEmpty()) return false;
         if (!source.trim().isEmpty() && !source.trim().equals(cue.sourceText)) {
@@ -1092,13 +1117,18 @@ final class VideoSession {
                            String glossary,
                            String editedSource, long playbackPositionMs, boolean useM2m) {
         translate(target, configuredSource, selected, onFinished, retranslate, contextModel, glossary,
-                editedSource, playbackPositionMs, useM2m, false);
+                editedSource, playbackPositionMs, useM2m ? models.m2m : null, false);
     }
 
     private void translate(String target, String configuredSource, TranscriptCue selected,
                            Runnable onFinished, boolean retranslate, ContextModelStore contextModel,
                            String glossary,
-                           String editedSource, long playbackPositionMs, boolean useM2m, boolean retrySentences) {
+                           String editedSource, long playbackPositionMs, M2mModelStore sentenceModel, boolean retrySentences) {
+        boolean useM2m = sentenceModel != null;
+        if (useM2m && models.m2mInstall(sentenceModel).active) {
+            changed.accept("Đang quản lý " + sentenceModel.name + ". Hãy đợi thao tác hoàn tất.");
+            return;
+        }
         if (!useM2m && contextModel == null && OfflineModels.pending(models.translation)) {
             changed.accept("Đang quản lý model dịch. Hãy đợi thao tác hoàn tất.");
             return;
@@ -1174,7 +1204,7 @@ final class VideoSession {
                 : new ContextTranslationClient(contextModel, glossary, settings.qwenProcessor);
         if (contextual != null && contextToResume != null) contextual.retryPendingRows();
         translator = new TranslationClient(contextual);
-        if (!inContext && useM2m) translator.useM2m(models.m2m);
+        if (!inContext && useM2m) translator.useM2m(sentenceModel);
         else if (retrySentences) translator.useInstalledMlKit();
         long startedAt = SystemClock.elapsedRealtime();
         runningTask = Task.TRANSLATION;
@@ -1188,7 +1218,7 @@ final class VideoSession {
         analysisOutcome = "";
         finishedQwenResponse = null;
         taskError = "";
-        String model = inContext ? contextModel.name : useM2m ? "M2M100 INT8" : "ML Kit";
+        String model = inContext ? contextModel.name : useM2m ? sentenceModel.name : "ML Kit";
         startModel(model);
         taskTiming.identify((inContext ? "Dịch theo ngữ cảnh" : "Dịch theo câu")
                 + " · " + model + "\nNgôn ngữ · "
@@ -1229,7 +1259,7 @@ final class VideoSession {
             public void onInferenceProgress(int processed, long remaining, long elapsedMs) {
                 if (request != revision) return;
                 if (remaining <= 0) taskEstimate.clear();
-                else taskEstimate.update(false, useM2m ? "M2M100" : "ML Kit", processed, remaining, elapsedMs);
+                else taskEstimate.update(false, model, processed, remaining, elapsedMs);
             }
 
             @Override

@@ -21,7 +21,11 @@ jbyteArray failure(JNIEnv *env, const char *message) {
 }
 
 void initializeBackend() {
-    static const bool initialized = [] { llama_backend_init(); return true; }();
+    static const bool initialized = [] {
+        __android_log_print(ANDROID_LOG_INFO, "ContextTranslation", "Initializing Qwen CPU runtime");
+        llama_backend_init();
+        return true;
+    }();
     (void) initialized;
 }
 
@@ -129,15 +133,23 @@ Java_com_aiplayer_android_ContextTranslationClient_openModel(JNIEnv *env, jclass
     env->ReleaseStringUTFChars(path, file);
     try {
         initializeBackend();
+        __android_log_print(ANDROID_LOG_INFO, "ContextTranslation", "Opening Qwen model with %s backend",
+                            gpu ? "Vulkan" : "CPU");
         auto *device = gpu ? vulkanDevice() : nullptr;
-        if (gpu && !device) return 0;
+        if (gpu && !device) {
+            __android_log_print(ANDROID_LOG_INFO, "ContextTranslation", "backend=Vulkan unavailable; CPU remains available");
+            return 0;
+        }
         ggml_backend_dev_t devices[] = {device, nullptr};
         auto engine = std::make_unique<Engine>();
         auto params = llama_model_default_params();
         params.devices = devices;
         params.n_gpu_layers = gpu ? 999 : 0;
         engine->model.reset(llama_model_load_from_file(model_path.c_str(), params));
-        if (!engine->model) return 0;
+        if (!engine->model) {
+            __android_log_print(ANDROID_LOG_WARN, "ContextTranslation", "model_open_failed backend=%s", gpu ? "Vulkan" : "CPU");
+            return 0;
+        }
         if (gpu) {
             // Check that the full context fits before reporting GPU or translating any cues.
             InferenceControl control{engine.get(), std::chrono::steady_clock::time_point::max()};

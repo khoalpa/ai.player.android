@@ -31,7 +31,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
 
 final class PlayerHomeView extends ScrollView {
@@ -40,7 +39,6 @@ final class PlayerHomeView extends ScrollView {
 
     private final AppSettings settings;
     private final LinearLayout recent;
-    private final DevicePerformanceView performance;
     private final LinearLayout taskSection;
     private final LinearLayout taskSectionHeader;
     private final TextView taskTitle, taskDetail;
@@ -63,8 +61,7 @@ final class PlayerHomeView extends ScrollView {
     private boolean closed;
 
     PlayerHomeView(Context context, AppSettings settings, Runnable open,
-                   Runnable telegram, Consumer<Uri> playRecent, Consumer<Uri> removeRecent,
-                   Supplier<VideoSession.QwenRun> lastQwenRun) {
+                   Consumer<Uri> playRecent, Consumer<Uri> removeRecent) {
         super(context);
         this.settings = settings;
         this.playRecent = playRecent;
@@ -74,7 +71,6 @@ final class PlayerHomeView extends ScrollView {
         content.setPadding(dp(PlayerAppearance.HORIZONTAL_INSET_DP), dp(PlayerAppearance.GROUP_GAP_DP), dp(PlayerAppearance.HORIZONTAL_INSET_DP), dp(PlayerAppearance.HORIZONTAL_INSET_DP));
         int surface = PlayerAppearance.color(context, android.R.attr.colorBackgroundFloating);
         addAction(content, "Mở video", R.drawable.ic_control_open, PlayerAppearance.ButtonRole.PRIMARY, 0, open);
-        addAction(content, "Telegram", R.drawable.ic_control_telegram, PlayerAppearance.ButtonRole.SECONDARY, PlayerAppearance.CONTROL_GAP_DP, telegram);
 
         recent = column();
         LinearLayout.LayoutParams section = new LinearLayout.LayoutParams(-1, -2);
@@ -141,10 +137,6 @@ final class PlayerHomeView extends ScrollView {
         actionParams.topMargin = dp(PlayerAppearance.CONTROL_GAP_DP);
         taskContent.addView(taskAction, actionParams);
         taskSection.setVisibility(GONE);
-        performance = new DevicePerformanceView(context, settings, lastQwenRun);
-        LinearLayout.LayoutParams performanceParams = new LinearLayout.LayoutParams(-1, -2);
-        performanceParams.topMargin = dp(PlayerAppearance.GROUP_GAP_DP);
-        content.addView(performance, performanceParams);
         addView(content, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_HORIZONTAL));
     }
 
@@ -454,13 +446,8 @@ final class PlayerHomeView extends ScrollView {
         }
     }
 
-    void setPerformanceSamplingAllowed(boolean allowed) {
-        performance.setSamplingAllowed(allowed);
-    }
-
     void close() {
         closed = true;
-        performance.close();
         cancelPreviews();
         previews.shutdownNow();
         durations.shutdownNow();

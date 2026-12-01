@@ -167,9 +167,13 @@ final class TranslationClient {
                     }
                     String languagePair = sourceLanguage + ">" + targetLanguage;
                     if (m2mModel != null) {
+                        if (!M2mModelStore.supportsPair(sourceLanguage, targetLanguage)) {
+                            callback.onFinished(0, "M2M100 chưa hỗ trợ cặp ngôn ngữ này. Hãy chọn lại model dịch.");
+                            return;
+                        }
                         if (!ContextModelStore.supported() || !m2mModel.installed()) {
                             callback.onModelUnavailable();
-                            callback.onFinished(0, "Hãy tải M2M100 INT8 trong Quản lý model trên Android ARM64.");
+                            callback.onFinished(0, "Hãy tải " + m2mModel.name + " trong Quản lý model trên Android ARM64.");
                             return;
                         }
                         m2mEngine = new M2mTranslation(m2mModel);
@@ -178,7 +182,7 @@ final class TranslationClient {
                             translateNext(text -> m2mEngine.translate(sourceLanguage, targetLanguage, text),
                                     languagePair, cues, callback, new TranslationState(cues.size(), Engine.M2M));
                         }).addOnFailureListener(error -> {
-                            if (!closed) callback.onFinished(0, "Không mở được M2M100 INT8. " + error.getMessage());
+                            if (!closed) callback.onFinished(0, "Không mở được " + m2mModel.name + ". " + error.getMessage());
                         });
                         return;
                     }

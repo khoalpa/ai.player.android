@@ -1095,7 +1095,7 @@ final class TelegramContentScreen {
             View button = view.findViewById(id);
             if (button != null && button.getParent() instanceof LinearLayout) {
                 PlayerAppearance.styleVideoControl(activity.addRotateButton(view, id, () -> rotateVideo(inline)),
-                        settings.hasRaisedControls());
+                        settings);
             }
         }
     }
@@ -1315,7 +1315,7 @@ final class TelegramContentScreen {
                 android.widget.ImageButton rotate = new android.widget.ImageButton(activity);
                 rotate.setImageResource(R.drawable.ic_control_rotate);
                 rotate.setContentDescription("Xoay ngang/dọc");
-                PlayerAppearance.styleVideoControl(rotate, settings.hasRaisedControls());
+                PlayerAppearance.styleVideoControl(rotate, settings);
                 rotate.setOnClickListener(button -> rotateVideo(inline));
                 container.addView(rotate, new android.widget.FrameLayout.LayoutParams(dp(48), dp(48),
                         android.view.Gravity.TOP | android.view.Gravity.END));
@@ -1729,10 +1729,14 @@ final class TelegramContentScreen {
             button.setImageResource(android.R.drawable.ic_media_play);
             button.setColorFilter(android.graphics.Color.WHITE);
             button.setContentDescription("Phát video");
-            android.graphics.drawable.GradientDrawable background = new android.graphics.drawable.GradientDrawable();
-            background.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-            background.setColor(0xB0000000);
-            button.setBackground(background);
+            if (settings.buttonStyle == AppSettings.BUTTON_FLAT) {
+                PlayerAppearance.styleVideoControl(button, settings);
+            } else {
+                android.graphics.drawable.GradientDrawable background = new android.graphics.drawable.GradientDrawable();
+                background.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                background.setColor(0xB0000000);
+                button.setBackground(background);
+            }
             button.setPadding(dp(12), dp(12), dp(12), dp(12));
             button.setOnClickListener(view -> mediaAction.accept(preview));
             cover.addView(button, new android.widget.FrameLayout.LayoutParams(dp(48), dp(48),

@@ -8,9 +8,9 @@ Trong ứng dụng, mở **⋮ → Hướng dẫn** để xem các bước sử 
 
 Ảnh chụp AI Player trên Android với video và phụ đề mẫu.
 
-| Màn hình chính | Trình phát và phụ đề |
-| --- | --- |
-| <img src="docs/screenshots/home.png" width="220" alt="Màn hình chính với video mẫu trong danh sách gần đây"> | <img src="docs/screenshots/player.png" width="220" alt="Trình phát video với phụ đề tiếng Việt"> |
+| Màn hình chính                                                                     | Trình phát và phụ đề                                                   |
+| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| ![Màn hình chính với video mẫu trong danh sách gần đây](docs/screenshots/home.png) | ![Trình phát video với phụ đề tiếng Việt](docs/screenshots/player.png) |
 
 Trong trình phát, mở **Transcript** để xem lời gốc và bản dịch cạnh cùng mốc thời gian của từng câu. Chạm vào câu để tua đến mốc đó.
 
@@ -20,6 +20,24 @@ Trong trình phát, mở **Transcript** để xem lời gốc và bản dịch c
 Cần thiết bị chạy **Android 8.0 (API 26) trở lên** và hỗ trợ **ARM64 (`arm64-v8a`)**. Yêu cầu này áp dụng cho cả APK Standalone và bản Google Play.
 
 Để kiểm tra ABI qua ADB, chạy `adb shell getprop ro.product.cpu.abilist` và tìm `arm64-v8a` trong kết quả.
+
+### Cập nhật ứng dụng
+
+Trong **Cài đặt → Thông tin ứng dụng**, xem phiên bản đang cài và kênh phát hành, rồi chọn **Kiểm tra cập nhật**. Kết quả hiển thị trạng thái và thời điểm kiểm tra. Bản Standalone hiển thị thêm phiên bản và mã bản dựng trên GitHub khi tìm được bản phát hành, kèm nút **Xem bản phát hành**. Mở **Chi tiết bản dựng** để tra thông tin kỹ thuật và dùng biểu tượng **Sao chép bản dựng** khi cần gửi hỗ trợ.
+
+Khi bật **Tự động kiểm tra cập nhật**, AI Player kiểm tra tối đa một lần mỗi 24 giờ trong lúc ứng dụng đang mở. **Để sau** hoãn thông báo cùng phiên bản trong 7 ngày. Nút kiểm tra thủ công luôn có sẵn.
+
+- **Google Play** tải bản cập nhật nền sau khi người dùng đồng ý. Chọn **Khởi động lại để cập nhật** khi đã hoàn tất phát video và các tác vụ.
+- **Standalone release** kiểm tra bản ổn định mới nhất từ GitHub Releases. Chọn **Tải APK**, sau đó **Cài đặt** và xác nhận trong trình cài đặt Android. Nếu Android yêu cầu cho phép cài từ AI Player, bật quyền rồi quay lại cài đặt.
+- **Standalone debug** có thể kiểm tra phiên bản và đọc ghi chú phát hành. Để nâng cấp tại chỗ, dùng APK debug mới hơn có cùng chữ ký.
+
+Khi phát hành Standalone, ký APK bằng khóa tương thích với bản đã phân phối và tăng `versionCode`. Sau khi đặt tên tệp là `app-standalone-release.apk`, tạo metadata từ chính APK đã ký:
+
+```powershell
+.\scripts\new-standalone-update-manifest.ps1 -ApkPath .\app-standalone-release.apk -BuildToolsPath 'C:\path\to\Android\Sdk\build-tools\36.0.0'
+```
+
+Đính kèm APK và `update.json` vào cùng một GitHub Release ổn định trước khi công bố. AI Player kiểm tra mã phiên bản, SHA-256, package và chữ ký trước khi mở trình cài đặt.
 
 ### Cài bản standalone release đã ký
 
@@ -59,7 +77,7 @@ Nếu gặp `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, APK đang cài và APK mới c
 - **Mở video → Chọn tệp trên thiết bị** để phát tệp cục bộ. Màn hình khởi động hiển thị tối đa hai video gần đây và cho phép mở lại tại vị trí đã lưu.
 - **Mở video → Tải video từ URL** để tải video từ liên kết được hỗ trợ. Nếu liên kết dẫn đến một trang web, thử **Tìm video trên trang**. Video tải thành công xuất hiện trong **Video đã lưu**.
 - Có thể chia sẻ tệp video từ Telegram sang AI Player bằng menu chia sẻ Android. Với liên kết bài đăng Telegram, ứng dụng có thể thử tải từ bài đăng công khai hoặc dùng tài khoản Telegram qua TDLib. Khả năng tải phụ thuộc vào quyền truy cập và quyền lưu của bài đăng. Xem [luồng nhập Telegram](docs/telegram-import.md) và [tích hợp TDLib](docs/telegram-tdlib-integration.md).
-- Có thể mở liên kết `t.me`, `www.t.me` và `telegram.me` qua AI Player khi Android chuyển liên kết cho ứng dụng. Nếu thiết bị mở bằng Telegram hoặc trình duyệt theo mặc định, có thể dùng **Chia sẻ → AI Player** hoặc dán liên kết vào **Mở Telegram**.
+- Có thể mở liên kết `t.me`, `www.t.me` và `telegram.me` qua AI Player khi Android chuyển liên kết cho ứng dụng. Bạn cũng có thể dùng **Chia sẻ → AI Player** hoặc chọn **Mở video → Mở liên kết Telegram** rồi dán liên kết bài đăng hoặc kênh. Quản lý đăng nhập tại **Cài đặt → Tài khoản Telegram**.
 
 **Cài đặt → Dữ liệu và bộ nhớ → Xóa lịch sử hoạt động** cho phép xóa video gần đây cùng vị trí phát đã lưu, lịch sử liên kết Telegram hoặc cả hai. Video đã lưu, transcript, bản dịch và phiên đăng nhập Telegram vẫn được giữ.
 
@@ -74,33 +92,33 @@ Khi chọn **Tạo transcript** hoặc **Nhận dạng lại**, mục **Model ch
 
 ### Dịch và cải thiện transcript ngoại tuyến
 
-Chọn **Model dịch** trong hộp thoại **Dịch transcript**. **ML Kit** dùng tiếng Anh làm trung gian khi cả hai ngôn ngữ đều khác tiếng Anh. **M2M100 418M INT8** dịch trực tiếp trên Android ARM64 và cần khoảng 1,15 GB.
+Chọn **Dịch**, rồi chọn **Model dịch** và **Ngôn ngữ đích** trong hộp thoại. **ML Kit** dùng tiếng Anh làm trung gian khi cả hai ngôn ngữ đều khác tiếng Anh. **M2M100 418M INT8** dịch trực tiếp trên Android ARM64 và cần khoảng 1,15 GB. Có thể chọn **M2M100 1.2B INT8** (khoảng 1,53 GB) cho từng lượt dịch khi cả nguồn và đích được M2M100 hỗ trợ. Bản 1.2B tải, nhập và xuất riêng. Ứng dụng tiếp tục ưu tiên 418M khi chọn M2M100 mặc định. Model 1.2B của Meta dùng giấy phép MIT, với bản ONNX INT8 từ [gói NoBuds tại commit 3efcf0e](https://huggingface.co/burakaydinofficial/AudioProcessing/commit/3efcf0e77392fc4e8c44af0add8f5b6762c96607).
 
-Trong thanh công cụ transcript, mở **⋯ → Cải thiện bản gốc** để chuẩn hóa trình bày và rà soát từ lặp, hoặc **⋯ → Cải thiện bản dịch** để rà soát số liệu, đơn vị, thuật ngữ và chữ nguồn có thể bị sót. Có thể lưu quy ước cho từng video và ngôn ngữ theo mẫu `cách viết cũ = cách viết chuẩn`.
+Trong thanh công cụ **Transcript**, chạm biểu tượng **Cải thiện bản gốc** để chuẩn hóa trình bày và rà soát từ lặp, hoặc **Cải thiện bản dịch** để rà soát số liệu, đơn vị, thuật ngữ và chữ nguồn có thể bị sót. Có thể lưu quy ước cho từng video và ngôn ngữ theo mẫu `cách viết cũ = cách viết chuẩn`.
 
-Xem trước và chọn các câu cần áp dụng. Ứng dụng giữ mốc tua của từng câu và bỏ qua câu đã sửa tay. Dùng **Hoàn tác cải thiện** trong menu **⋯** ngay sau khi áp dụng nếu cần khôi phục.
+Mở **Xem kết quả**, xem trước và chọn các câu cần áp dụng. Ứng dụng giữ mốc tua của từng câu và bỏ qua câu đã sửa tay. Chọn **Hoàn tác** trong màn rà soát ngay sau khi áp dụng nếu cần khôi phục.
 
 Trong màn hình sửa lời gốc, chọn **Tách câu**, chạm vào điểm tách trên lời gốc rồi chọn **Tiếp tục** để chỉnh và nghe thử mốc tách trước khi lưu. Khi sửa văn bản, dùng **Ẩn bàn phím** để thu bàn phím mà vẫn giữ nội dung đang nhập.
 
 Nếu còn câu chưa dịch, dùng **Dịch tiếp** để xem các lựa chọn xử lý.
 
-Trong menu **⋯** của trình phát, dùng **Xuất tệp** hoặc **Chia sẻ** để lưu hay gửi transcript gốc, bản dịch hoặc nội dung song ngữ dưới dạng TXT hoặc SRT.
+Vào **Cài đặt → Dữ liệu và bộ nhớ → Transcript và bản dịch**, rồi mở menu **⋯** cạnh video. Dùng **Xuất tệp** hoặc **Chia sẻ** để lưu hay gửi transcript gốc, bản dịch hoặc nội dung song ngữ dưới dạng TXT hoặc SRT.
 
 Có thể đóng gói model nhận dạng Vosk vào APK theo [hướng dẫn model Vosk](app/src/main/assets/README-vosk-models.txt).
 
-## Hiệu năng thiết bị
+## Dữ liệu và bộ nhớ
 
-Ở cuối màn hình chính, **Hiệu năng thiết bị** hiển thị mức sử dụng CPU của AI Player, tên GPU và RAM khả dụng. Mở **Chi tiết** để xem biểu đồ CPU và RAM.
+Trong **Cài đặt → Dữ liệu và bộ nhớ**, xem dung lượng còn trống, RAM khả dụng và thông tin lượt chạy Qwen gần nhất trong phiên nếu có.
 
 ## Tải, cài lại và xuất model
 
-Trong tab **Dịch offline**, mục **Dịch theo câu** chứa M2M100 và **Gói ngôn ngữ ML Kit**. Mở phần ML Kit để xem gói theo từng ngôn ngữ. Nếu còn tệp Qwen từ phiên bản trước, mục **Model từ phiên bản trước** hiển thị dung lượng và nút xóa.
+Trong tab **Dịch offline**, mở **Dịch đa ngôn ngữ → ML Kit** để xem các gói ngôn ngữ. Quản lý M2M100 trong mục **Dịch trực tiếp**. Nếu còn tệp Qwen từ phiên bản trước, mục **Model từ phiên bản trước** hiển thị dung lượng và nút xóa.
 
 Mở **Cài đặt → Model và giọng đọc**. Các thao tác dưới đây áp dụng cho cả `standalone` và `play`.
 
-| Model | Cài lần đầu từ tệp | Menu **⋮** sau khi đã cài |
-| --- | --- | --- |
-| **Vosk** | Trong **Nhận dạng**, chọn **Nhập tệp model** tại dòng ngôn ngữ tương ứng và chọn gói ZIP. | **Cài lại từ tệp** hoặc **Xuất model** (ZIP). |
+| Model      | Cài lần đầu từ tệp                                                                        | Menu **⋮** sau khi đã cài                     |
+| ---------- | ----------------------------------------------------------------------------------------- | --------------------------------------------- |
+| **Vosk**   | Trong **Nhận dạng**, chọn **Nhập tệp model** tại dòng ngôn ngữ tương ứng và chọn gói ZIP. | **Cài lại từ tệp** hoặc **Xuất model** (ZIP). |
 | **M2M100** | Trong **Dịch offline**, chọn **⋮ → Nhập tệp model** và chọn ZIP đã xuất hoặc các tệp rời. | **Cài lại từ tệp** hoặc **Xuất model** (ZIP). |
 
 Sau khi chọn **Xuất model**, chọn nơi lưu tệp. Dùng tệp đã xuất để cài trên thiết bị khác hoặc cài lại trên thiết bị hiện tại. Các gói ML Kit được tải lại từ tab **Dịch offline**.
@@ -127,12 +145,12 @@ git clone https://github.com/khoalpa/ai.player.android.git
 cd ai.player.android
 ```
 
-Cần JDK 21, Android SDK Platform 36, Build Tools 36.0.0, NDK 28.2.13676358 và CMake 3.22.1. Lần build native đầu tiên cần kết nối mạng để tải mã nguồn llama.cpp. Để chạy APK, dùng thiết bị hoặc máy ảo ARM64 chạy Android 8.0 (API 26) trở lên. Trong Android Studio, chọn JDK 21 cho Gradle, mở thư mục gốc dự án, chọn `standaloneDebug` hoặc `playDebug` trong **Build Variants**, rồi chọn thiết bị và bấm **Run**.
+Cần JDK 21, Android SDK Platform 36, Build Tools 36.0.0, NDK 28.2.13676358 và CMake 3.22.1. Lần build native đầu tiên cần kết nối mạng để tải mã nguồn SentencePiece. Workflow Qwen Vulkan tải thêm llama.cpp. Để chạy APK, dùng thiết bị hoặc máy ảo ARM64 chạy Android 8.0 (API 26) trở lên. Trong Android Studio, chọn JDK 21 cho Gradle, mở thư mục gốc dự án, chọn `standaloneDebug` hoặc `playDebug` trong **Build Variants**, rồi chọn thiết bị và bấm **Run**.
 
-| Biến thể | Mục đích |
-|---|---|
-| `standalone` | Cài đặt riêng bằng APK |
-| `play` | Bản build dành cho Google Play |
+| Biến thể     | Mục đích                       |
+| ------------ | ------------------------------ |
+| `standalone` | Cài đặt riêng bằng APK         |
+| `play`       | Bản build dành cho Google Play |
 
 Để kiểm tra đăng nhập Telegram qua TDLib trên thiết bị `arm64-v8a`, cần đóng gói thư viện native tương ứng. Trên Linux hoặc WSL2 có Docker, chạy `bash scripts/build-tdlib-jsonjava.sh` trước khi build. Xem [hướng dẫn TDLib](docs/telegram-tdlib-integration.md).
 
@@ -161,27 +179,33 @@ Hai biến thể dùng chung mã nguồn, package `com.aiplayer.android` và c�
 .\gradlew.bat :app:bundlePlayRelease :app:assembleStandaloneRelease
 ```
 
-| Biến thể | Gói phát hành | Khóa ký |
-|---|---|---|
-| `playRelease` | `app/build/outputs/bundle/playRelease/app-play-release.aab` | Upload key đăng ký trong Play Console. Google Play ký APK phân phối bằng app signing key. |
-| `standaloneRelease` | `app/build/outputs/apk/standalone/release/app-standalone-release-unsigned.apk` | Khóa phát hành APK cài trực tiếp. Giữ khóa tương thích với APK đã phân phối. |
+| Biến thể            | Gói phát hành                                                                  | Khóa ký                                                                                   |
+| ------------------- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| `playRelease`       | `app/build/outputs/bundle/playRelease/app-play-release.aab`                    | Upload key đăng ký trong Play Console. Google Play ký APK phân phối bằng app signing key. |
+| `standaloneRelease` | `app/build/outputs/apk/standalone/release/app-standalone-release-unsigned.apk` | Khóa phát hành APK cài trực tiếp. Giữ khóa tương thích với APK đã phân phối.              |
 
 Dùng **Build → Generate Signed Bundle / APK** trong Android Studio để tạo bản đã ký từ cùng commit. Kiểm tra `versionCode` với lịch sử phát hành trước khi tải lên. Chuyển kênh tại chỗ cần chữ ký tương thích và `versionCode` phù hợp. So sánh chứng thư của APK phân phối qua Play với APK cài trực tiếp và thử cập nhật trên thiết bị có dữ liệu trước khi công bố khả năng chuyển kênh.
 
+Workflow **Android build** khi chạy thủ công cũng xuất APK Standalone riêng cho thiết bị ARM64. Để tạo gói này cục bộ, lưu bản APK đa kiến trúc sang vị trí khác trước khi chạy lệnh dưới đây vì hai lần build ghi cùng tên tệp. Ký APK ARM64 bằng khóa phát hành Standalone hiện tại. Kiểm tra cập nhật trên thiết bị đang dùng bản trước với `versionCode` thấp hơn, rồi đối chiếu video đã lưu, transcript và model.
+
+```powershell
+.\gradlew.bat -PaiplayerStandaloneArm64=true :app:assembleStandaloneRelease
+```
+
 ## Mã nguồn
 
-| Thành phần | Trách nhiệm |
-|---|---|
-| `MainActivity`, Media3 | Giao diện, điều khiển video và cung cấp vị trí phát |
-| `VideoSession` | Track âm thanh, transcript, tác vụ dịch và hủy kết quả cũ |
+| Thành phần                                                           | Trách nhiệm                                                               |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `MainActivity`, Media3                                               | Giao diện, điều khiển video và cung cấp vị trí phát                       |
+| `VideoSession`                                                       | Track âm thanh, transcript, tác vụ dịch và hủy kết quả cũ                 |
 | `OriginalAudioCaptionGenerator`, `VoskModelStore`, `SpokenSentences` | Giải mã âm thanh, nhận dạng lời nói và ghép từ thành câu có mốc thời gian |
-| `TranscriptParser`, `TranslationClient` | Nhập phụ đề và dịch từng câu |
-| `CueTimeline`, `CueSpeech` | Chọn đoạn theo vị trí phát và điều khiển giọng đọc |
-| `VideoWork`, `VideoWorkService` | Giữ tác vụ ngoài Activity, thông báo nền, hủy và checkpoint bản dịch |
+| `TranscriptParser`, `TranslationClient`                              | Nhập phụ đề và dịch từng câu                                              |
+| `CueTimeline`, `CueSpeech`                                           | Chọn đoạn theo vị trí phát và điều khiển giọng đọc                        |
+| `VideoWork`, `VideoWorkService`                                      | Giữ tác vụ ngoài Activity, thông báo nền, hủy và checkpoint bản dịch      |
 
 ## Tác vụ nền và khôi phục phiên
 
-Trên màn hình chính, theo dõi tiến độ tạo transcript hoặc dịch trong **Tác vụ gần đây**. Chạm biểu tượng **Xem trạng thái** khi có để mở chi tiết, hoặc chọn **Hủy** để dừng. Khi tác vụ hoàn tất, dùng **Xem kết quả** để mở lại video cùng kết quả đã lưu.
+Trên màn hình chính, theo dõi tiến độ tạo transcript, dịch và cải thiện trong **Tác vụ gần đây**. Chạm biểu tượng **Xem trạng thái** để mở chi tiết hoặc biểu tượng **Hủy** để dừng khi có. Khi tác vụ hoàn tất, chạm biểu tượng **Xem kết quả** để mở lại video hoặc xem đề xuất cải thiện.
 
 - Định danh video được tính một lần khi mở rồi dùng lại cho cache trong phiên. Khi chọn/mở lại video, ứng dụng xác minh lại định danh để phát hiện thay đổi nội dung; không hỗ trợ thay nội dung tệp trong lúc tác vụ đang đọc chính tệp đó.
 - Truy vấn tên, metadata và hash chạy ở luồng nền. Đổi lựa chọn video hủy yêu cầu trước, gửi tín hiệu hủy tới provider và đóng luồng đọc đang mở. Provider cần hỗ trợ hủy/đóng luồng để ngắt được thao tác I/O đang bị chặn.

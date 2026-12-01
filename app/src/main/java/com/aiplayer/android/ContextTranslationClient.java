@@ -198,13 +198,27 @@ final class ContextTranslationClient implements AutoCloseable {
         this.processor = processor;
     }
 
-    static boolean isGpuAvailable() {
-        try {
+    private static final class NativeBackend {
+        static final QwenRuntime.Status STATUS = QwenRuntime.probe(() -> {
             System.loadLibrary("aiplayer_context");
-            return hasVulkanDevice();
-        } catch (LinkageError error) {
-            return false;
+        }, ContextTranslationClient::hasVulkanDevice);
+
+        static {
+            Log.i(TAG, "Qwen runtime cpu=" + STATUS.cpuAvailable() + " vulkan=" + STATUS.vulkan
+                    + " failure=" + STATUS.failure);
         }
+    }
+
+    static boolean isBackendAvailable() {
+        return NativeBackend.STATUS.cpuAvailable();
+    }
+
+    static QwenRuntime.Failure runtimeFailure() {
+        return NativeBackend.STATUS.failure;
+    }
+
+    static boolean isGpuAvailable() {
+        return NativeBackend.STATUS.vulkan;
     }
 
     String processorStatus() {
@@ -258,7 +272,9 @@ final class ContextTranslationClient implements AutoCloseable {
         }
         return ExecutorTasks.submit(executor, () -> {
             try {
-                System.loadLibrary("aiplayer_context");
+                if (!isBackendAvailable()) {
+                    throw new LinkageError("Qwen runtime " + runtimeFailure());
+                }
                 liveFragmentRows = fragmentRows;
                 return joinCues(run(sources, ends, targets, cueEnds, restartRefinement, modelLoading,
                         analysisProgress, refinementStarting, inferenceProgress,
@@ -267,7 +283,7 @@ final class ContextTranslationClient implements AutoCloseable {
                         partial -> progress.accept(joinCues(partial, cueEnds))), cueEnds);
             } catch (LinkageError error) {
                 logFailure(error);
-                throw new IOException("Bản cài đặt này chưa có bộ dịch theo ngữ cảnh ARM64.", error);
+                throw new IOException(runtimeFailureMessage(), error);
             } catch (Exception error) {
                 logFailure(error);
                 String reason = error instanceof ModelWindowException ? error.getMessage()
@@ -1054,7 +1070,10 @@ final class ContextTranslationClient implements AutoCloseable {
                     ? "CPU (lỗi khởi tạo GPU Vulkan)" : "CPU (GPU Vulkan không khả dụng)";
             engine = openModel(path, false);
         }
-        if (engine == 0) throw new IOException("Không mở được model Qwen trên thiết bị.");
+        if (engine == 0) {
+            Log.w(TAG, "Qwen model could not be opened on CPU; model=" + path);
+            throw new IOException("Không mở được model Qwen trên CPU. Kiểm tra lại tệp model.");
+        }
         synchronized (this) {
             if (closed) {
                 freeModel(engine);
@@ -1064,6 +1083,15 @@ final class ContextTranslationClient implements AutoCloseable {
             gpuActive = openedOnGpu;
             processorStatus = status;
         }
+    }
+
+    synchronized com.google.android.gms.tasks.Task<JSONObject> reviewCue(String instructions, JSONObject input) {
+        return ExecutorTasks.submit(executor, () -> {
+            System.loadLibrary("aiplayer_context");
+            if (modelHandle() == 0) loadModel();
+            String grammar = "root ::= \"{\\\"text\\\":\" string \",\\\"reason\\\":\" string \"}\"\n" + STRING_RULE;
+            return request(instructions, input, grammar, 384, SystemClock.elapsedRealtime() + 60_000);
+        });
     }
 
     private JSONObject request(String instructions, JSONObject input, String grammar, int maxTokens) throws Exception {
@@ -1150,6 +1178,17 @@ final class ContextTranslationClient implements AutoCloseable {
         active = openModel(store.file.getAbsolutePath(), false);
         if (active == 0) throw new IOException("Không mở được model Qwen trên CPU sau lỗi Vulkan.", failure);
         processorStatus = "CPU (lỗi xử lý Vulkan)";
+    }
+
+    private static String runtimeFailureMessage() {
+        switch (runtimeFailure()) {
+            case NATIVE_LIBRARY:
+                return "Bản cài đặt này thiếu bộ chạy Qwen ARM64.";
+            case JNI:
+                return "Bộ chạy Qwen không tương thích với JNI của ứng dụng.";
+            default:
+                return "Không khởi tạo được bộ chạy Qwen.";
+        }
     }
 
     private synchronized long modelHandle() throws IOException {

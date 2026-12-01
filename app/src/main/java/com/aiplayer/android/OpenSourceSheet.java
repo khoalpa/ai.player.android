@@ -104,10 +104,13 @@ final class OpenSourceSheet extends Dialog {
         button.setAllCaps(false);
         button.setMinHeight(dp(48));
         button.setPadding(dp(12), dp(8), dp(12), dp(8));
-        int style = settings.buttonStyle == AppSettings.BUTTON_OUTLINED
-                ? AppSettings.BUTTON_OUTLINED : AppSettings.BUTTON_FLAT;
-        PlayerAppearance.styleButton(button, primary ? PlayerAppearance.ButtonRole.PRIMARY
-                : PlayerAppearance.ButtonRole.SECONDARY, settings, style);
+        PlayerAppearance.ButtonRole role = primary ? PlayerAppearance.ButtonRole.PRIMARY
+                : PlayerAppearance.ButtonRole.SECONDARY;
+        if (settings.hasRaisedControls()) {
+            PlayerAppearance.styleFilledButton(button, role, settings);
+        } else {
+            PlayerAppearance.styleButton(button, role, settings);
+        }
         return button;
     }
 

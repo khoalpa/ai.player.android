@@ -4,6 +4,7 @@ import android.app.AlertDialog;
 import android.net.Uri;
 import android.view.View;
 import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
@@ -11,6 +12,7 @@ import android.widget.Spinner;
 import android.widget.TextView;
 
 import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.List;
 
 final class TranslationOptionsDialog {
@@ -34,12 +36,20 @@ final class TranslationOptionsDialog {
         LinearLayout sentenceFields = activity.column();
         form.addView(sentenceFields);
         List<String> codes = activity.targetLanguages();
-        TextView sentenceModelStatus = activity.processingLabel(sentenceFields, "");
-        activity.processingLabel(sentenceFields, "Dịch từng câu sang ngôn ngữ bạn chọn.");
-        Spinner sentenceEngine = activity.selection(sentenceFields, "Model dịch",
-                Arrays.asList("ML Kit", M2mModelStore.NAME),
-                activity.getPreferences(android.content.Context.MODE_PRIVATE).getBoolean("sentence_engine_m2m", false) ? 1 : 0);
+        if (retry && !codes.contains(retryTarget)) return;
         Spinner target = activity.languages(sentenceFields, "Ngôn ngữ đích", codes, settings.targetLanguage);
+        boolean m2mSupported = ContextModelStore.supported();
+        String source = LanguageUtils.normalizeLanguage(session.sourceLanguage, "auto");
+        String initialTarget = retry ? retryTarget : settings.targetLanguage;
+        boolean directToVietnamese = "vi".equals(initialTarget)
+                && Arrays.asList("en", "zh", "ja", "ko").contains(source);
+        boolean preferM2m = activity.getPreferences(android.content.Context.MODE_PRIVATE)
+                .getBoolean("sentence_engine_m2m", directToVietnamese && models.m2m.installed());
+        List<String> engines = availableEngines(m2mSupported, source, initialTarget);
+        Spinner sentenceEngine = activity.selection(sentenceFields, "Model dịch", engines,
+                preferM2m && engines.contains(M2mModelStore.NAME) ? 1 : 0);
+        ArrayAdapter<?> engineAdapter = (ArrayAdapter<?>) sentenceEngine.getAdapter();
+        TextView sentenceModelStatus = activity.processingLabel(sentenceFields, "");
         if (retry) {
             target.setSelection(codes.indexOf(retryTarget));
             target.setEnabled(false);
@@ -50,7 +60,6 @@ final class TranslationOptionsDialog {
             sentenceFields.addView(replaceSentences);
         }
 
-        boolean supported = ContextModelStore.supported();
         AlertDialog dialog = activity.sheet(retry ? "Dịch tiếp" : "Dịch transcript", form)
                 .setNegativeButton("Đóng", null).setPositiveButton("Dịch", null).create();
         activity.showSheet(dialog);
@@ -62,16 +71,41 @@ final class TranslationOptionsDialog {
         buttonBar.addView(cancelInstall, buttonBar.indexOfChild(submit) + 1,
                 new LinearLayout.LayoutParams(touchSize, touchSize));
         Runnable refresh = () -> {
-            boolean useM2m = sentenceEngine.getSelectedItemPosition() == 1;
-            sentenceModelStatus.setText(useM2m
-                    ? (supported ? models.m2mStatus() : "M2M100 cần Android ARM64.")
-                    : "ML Kit · Hai ngôn ngữ khác tiếng Anh được dịch qua tiếng Anh.");
-            boolean installing = useM2m && models.m2mDownloading;
+            int targetPosition = target.getSelectedItemPosition();
+            if (targetPosition == AdapterView.INVALID_POSITION) {
+                submit.setEnabled(false);
+                return;
+            }
+            String destination = codes.get(targetPosition);
+            List<String> available = availableEngines(m2mSupported, source, destination);
+            if (!engines.equals(available)) {
+                Object selected = sentenceEngine.getSelectedItem();
+                engines.clear();
+                engines.addAll(available);
+                engineAdapter.notifyDataSetChanged();
+                sentenceEngine.setSelection(Math.max(0, engines.indexOf(selected)));
+            }
+            M2mModelStore model = selectedModel(sentenceEngine, models);
+            String pair = ("auto".equals(source) ? "Tự động" : MainActivity.languageName(source))
+                    + " → " + MainActivity.languageName(destination);
+            String route;
+            if (source.equals(destination)) {
+                route = "Cùng ngôn ngữ";
+            } else if (model != null || (!"auto".equals(source) && !TranslationClient.usesEnglishPivot(source, destination))
+                    || "en".equals(destination)) {
+                route = "Dịch trực tiếp";
+            } else {
+                route = "auto".equals(source) ? "Có thể qua tiếng Anh" : "Qua tiếng Anh";
+            }
+            sentenceModelStatus.setText(pair + " · " + route
+                    + (model == null ? "" : "\n" + models.m2mStatus(model)));
+            OfflineModels.M2mInstall install = model == null ? null : models.m2mInstall(model);
+            boolean installing = install != null && install.active;
             submit.setVisibility(installing ? View.GONE : View.VISIBLE);
             cancelInstall.setVisibility(installing ? View.VISIBLE : View.GONE);
-            cancelInstall.setEnabled(!session.busy && !models.m2mCancelling());
-            submit.setText(useM2m && !models.m2m.installed() ? "Tải M2M100" : "Dịch");
-            submit.setEnabled(!session.busy && (!useM2m || supported));
+            cancelInstall.setEnabled(!session.busy && installing && !install.cancelled);
+            submit.setText(model != null && !model.installed() ? "Tải model" : "Dịch");
+            submit.setEnabled(!session.busy);
         };
         AdapterView.OnItemSelectedListener refreshSelection = new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
@@ -87,29 +121,59 @@ final class TranslationOptionsDialog {
             if (translationModelFeedback == refresh) translationModelFeedback = null;
         });
         refresh.run();
-        cancelInstall.setOnClickListener(view -> models.toggleM2mDownload());
+        cancelInstall.setOnClickListener(view -> {
+            M2mModelStore model = selectedModel(sentenceEngine, models);
+            if (model != null && models.m2mInstall(model).active) models.toggleM2mDownload(model);
+        });
         submit.setOnClickListener(view -> {
-            boolean useM2m = sentenceEngine.getSelectedItemPosition() == 1;
-            if (session.busy || session.cues.isEmpty() || !activity.isCurrentTranslationVideo(video)) return;
-            if (useM2m && !models.m2m.installed()) {
-                models.toggleM2mDownload();
-                return;
+            int targetPosition = target.getSelectedItemPosition();
+            if (targetPosition == AdapterView.INVALID_POSITION || session.busy || session.cues.isEmpty()
+                    || !activity.isCurrentTranslationVideo(video)) return;
+            String destination = codes.get(targetPosition);
+            M2mModelStore model = selectedModel(sentenceEngine, models);
+            List<String> available = availableEngines(m2mSupported, source, destination);
+            if (model != null) {
+                if (!available.contains(model.name) || models.m2mInstall(model).active) {
+                    refresh.run();
+                    return;
+                }
+                if (!model.installed()) {
+                    models.toggleM2mDownload(model);
+                    return;
+                }
             }
-            if (!retry) {
+            if (!retry && available.contains(M2mModelStore.NAME)) {
                 activity.getPreferences(android.content.Context.MODE_PRIVATE).edit()
-                        .putBoolean("sentence_engine_m2m", useM2m).apply();
+                        .putBoolean("sentence_engine_m2m", model != null).apply();
             }
-            settings.targetLanguage = retry ? retryTarget : codes.get(target.getSelectedItemPosition());
+            settings.targetLanguage = destination;
             settings.save(activity);
             dialog.dismiss();
             activity.showCueTranscript();
             if (retry) {
-                session.retrySentenceTranslation(retryTarget, useM2m);
-            } else if (useM2m) {
-                session.translateWithM2m(settings.targetLanguage, session.sourceLanguage, replaceSentences.isChecked());
+                session.retrySentenceTranslation(retryTarget, model);
+            } else if (model != null) {
+                session.translateWithM2m(destination, session.sourceLanguage, replaceSentences.isChecked(), model);
             } else {
                 session.retranslate(settings.targetLanguage, session.sourceLanguage, replaceSentences.isChecked());
             }
         });
+    }
+
+    private static List<String> availableEngines(boolean supported, String source, String target) {
+        List<String> engines = new ArrayList<>();
+        engines.add("ML Kit");
+        if (supported && M2mModelStore.supportsPair(source, target)) {
+            engines.add(M2mModelStore.NAME);
+            engines.add(M2mModelStore.LARGE_NAME);
+        }
+        return engines;
+    }
+
+    private static M2mModelStore selectedModel(Spinner engine, OfflineModels models) {
+        Object selected = engine.getSelectedItem();
+        if (M2mModelStore.NAME.equals(selected)) return models.m2m;
+        if (M2mModelStore.LARGE_NAME.equals(selected)) return models.m2mLarge;
+        return null;
     }
 }

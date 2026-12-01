@@ -78,7 +78,9 @@ final class PlayerAppearance {
             return IconRole.TRANSCRIPT;
         }
         if (icon == R.drawable.ic_control_download) return IconRole.MODEL;
-        if (icon == R.drawable.ic_review_numbers) return IconRole.WARNING;
+        if (icon == R.drawable.ic_review_numbers || icon == R.drawable.ic_review_hearing) {
+            return IconRole.WARNING;
+        }
         if (icon == R.drawable.ic_control_delete) return IconRole.DELETE;
         return IconRole.NEUTRAL;
     }
@@ -128,7 +130,7 @@ final class PlayerAppearance {
     }
 
     static ColorStateList primaryIconTint(Context context, IconRole role, AppSettings settings) {
-        if (settings.buttonStyle == AppSettings.BUTTON_OUTLINED) {
+        if (!settings.hasRaisedControls()) {
             return role == IconRole.VIDEO || role == IconRole.TRANSCRIPT
                     ? role.tint(context) : iconTint(context, color(context, R.attr.playerButtonAccentInk));
         }
@@ -246,6 +248,15 @@ final class PlayerAppearance {
     }
 
     static void styleButton(Button button, ButtonRole role, AppSettings settings, int style) {
+        styleButton(button, role, settings, style, style == AppSettings.BUTTON_RAISED);
+    }
+
+    static void styleFilledButton(Button button, ButtonRole role, AppSettings settings) {
+        styleButton(button, role, settings, AppSettings.BUTTON_RAISED, false);
+    }
+
+    private static void styleButton(Button button, ButtonRole role, AppSettings settings,
+                                    int style, boolean raised) {
         Context context = button.getContext();
         int target = Math.round(MIN_TOUCH_DP * context.getResources().getDisplayMetrics().density);
         button.setMinimumHeight(Math.max(target, button.getMinimumHeight()));
@@ -255,10 +266,11 @@ final class PlayerAppearance {
         int normal = color(context, android.R.attr.textColorPrimary);
         int active = color(context, R.attr.playerButtonAccentInk);
         boolean outlined = style == AppSettings.BUTTON_OUTLINED;
+        boolean flat = style == AppSettings.BUTTON_FLAT;
         int ink;
         switch (role) {
             case PRIMARY:
-                ink = outlined ? active : color(context, R.attr.playerAccentText);
+                ink = outlined || flat ? active : color(context, R.attr.playerAccentText);
                 break;
             case ACCENT:
                 ink = active;
@@ -275,7 +287,7 @@ final class PlayerAppearance {
                 new int[]{color(context, R.attr.playerButtonDisabledInk), active, active, ink});
         int outline = role == ButtonRole.DANGER || role == ButtonRole.CONFIRM_DELETE
                 || role == ButtonRole.PRIMARY || role == ButtonRole.ACCENT ? ink : IconRole.NEUTRAL.color(context);
-        styleButtonBackground(button, role, style == AppSettings.BUTTON_RAISED, outlined ? outline : null);
+        styleButtonBackground(button, role, raised, flat, outlined ? outline : null);
         button.setTextColor(colors);
         button.setCompoundDrawableTintList(usesNeutralIcon(role) ? controlIconTint(context) : colors);
         if (button instanceof android.widget.CompoundButton) {
@@ -303,8 +315,9 @@ final class PlayerAppearance {
         return text;
     }
 
-    static void styleVideoControl(View view, boolean raised) {
-        styleButtonBackground(view, ButtonRole.VIDEO, raised, null);
+    static void styleVideoControl(View view, AppSettings settings) {
+        styleButtonBackground(view, ButtonRole.VIDEO, settings.hasRaisedControls(),
+                settings.buttonStyle == AppSettings.BUTTON_FLAT, null);
         if (view instanceof android.widget.ImageButton) {
             Context context = view.getContext();
             ((android.widget.ImageButton) view).setImageTintList(
@@ -313,7 +326,8 @@ final class PlayerAppearance {
         }
     }
 
-    private static void styleButtonBackground(View view, ButtonRole role, boolean raised, Integer outline) {
+    private static void styleButtonBackground(View view, ButtonRole role, boolean raised,
+                                              boolean flat, Integer outline) {
         Context context = view.getContext();
         float density = view.getResources().getDisplayMetrics().density;
         int selected = color(context, R.attr.playerSelection);
@@ -340,7 +354,9 @@ final class PlayerAppearance {
         }
         boolean filled = fill != Color.TRANSPARENT;
         StateListDrawable states = new StateListDrawable();
-        if (outline != null) {
+        if (flat) {
+            states.addState(DEFAULT, surface(Color.TRANSPARENT, false, density));
+        } else if (outline != null) {
             int active = color(context, R.attr.playerButtonAccentInk);
             states.addState(DISABLED, outlinedSurface(color(context, R.attr.playerButtonDisabledInk), density));
             states.addState(CHECKED, outlinedSurface(active, density));
