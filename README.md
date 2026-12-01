@@ -77,7 +77,7 @@ Nếu gặp `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, APK đang cài và APK mới c
 - **Mở video → Chọn tệp trên thiết bị** để phát tệp cục bộ. Màn hình khởi động hiển thị tối đa hai video gần đây và cho phép mở lại tại vị trí đã lưu.
 - **Mở video → Tải video từ URL** để tải video từ liên kết được hỗ trợ. Nếu liên kết dẫn đến một trang web, thử **Tìm video trên trang**. Video tải thành công xuất hiện trong **Video đã lưu**.
 - Có thể chia sẻ tệp video từ Telegram sang AI Player bằng menu chia sẻ Android. Với liên kết bài đăng Telegram, ứng dụng có thể thử tải từ bài đăng công khai hoặc dùng tài khoản Telegram qua TDLib. Khả năng tải phụ thuộc vào quyền truy cập và quyền lưu của bài đăng. Xem [luồng nhập Telegram](docs/telegram-import.md) và [tích hợp TDLib](docs/telegram-tdlib-integration.md).
-- Có thể mở liên kết `t.me`, `www.t.me` và `telegram.me` qua AI Player khi Android chuyển liên kết cho ứng dụng. Bạn cũng có thể dùng **Chia sẻ → AI Player** hoặc chọn **Telegram** trên màn hình chính rồi dán liên kết bài đăng hoặc kênh.
+- Có thể mở liên kết `t.me`, `www.t.me` và `telegram.me` qua AI Player khi Android chuyển liên kết cho ứng dụng. Bạn cũng có thể dùng **Chia sẻ → AI Player** hoặc chọn **Mở video → Mở liên kết Telegram** rồi dán liên kết bài đăng hoặc kênh. Quản lý đăng nhập tại **Cài đặt → Tài khoản Telegram**.
 
 **Cài đặt → Dữ liệu và bộ nhớ → Xóa lịch sử hoạt động** cho phép xóa video gần đây cùng vị trí phát đã lưu, lịch sử liên kết Telegram hoặc cả hai. Video đã lưu, transcript, bản dịch và phiên đăng nhập Telegram vẫn được giữ.
 
@@ -106,9 +106,9 @@ Vào **Cài đặt → Dữ liệu và bộ nhớ → Transcript và bản dịc
 
 Có thể đóng gói model nhận dạng Vosk vào APK theo [hướng dẫn model Vosk](app/src/main/assets/README-vosk-models.txt).
 
-## Hiệu năng thiết bị
+## Dữ liệu và bộ nhớ
 
-Ở cuối màn hình chính, **Hiệu năng thiết bị** hiển thị mức sử dụng CPU của AI Player, tên GPU và RAM khả dụng. Mở **Chi tiết** để xem biểu đồ CPU và RAM.
+Trong **Cài đặt → Dữ liệu và bộ nhớ**, xem dung lượng còn trống, RAM khả dụng và thông tin lượt chạy Qwen gần nhất trong phiên nếu có.
 
 ## Tải, cài lại và xuất model
 

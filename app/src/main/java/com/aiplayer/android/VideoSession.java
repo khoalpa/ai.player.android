@@ -1041,6 +1041,31 @@ final class VideoSession {
         changed.accept("Đã lưu phụ đề.");
     }
 
+    boolean applyManualTranslation(long version, String target, List<String> translations) {
+        if (busy || transcriptPreview || transcriptReview != null || version != transcriptVersion
+                || cues.isEmpty() || translations.size() != cues.size()
+                || target == null || target.isEmpty()
+                || translations.stream().anyMatch(text -> text == null || text.trim().isEmpty())) return false;
+        for (int index = 0; index < cues.size(); index++) {
+            cues.get(index).setTranslation(translations.get(index), TranscriptCue.TranslationOrigin.MANUAL);
+        }
+        targetLanguage = target;
+        contextualTranslation = false;
+        translationGlossary = null;
+        translationModelUnavailable = false;
+        if (failedTask == Task.TRANSLATION) {
+            failedTask = null;
+            failedTarget = null;
+        }
+        contextUndo = null;
+        improvementUndoVersion = -1;
+        transcriptVersion++;
+        timeline.rebuild();
+        changed.accept("Đã áp dụng bản dịch thủ công cho " + cues.size() + " câu.");
+        return true;
+    }
+
+
     boolean saveTranslation(TranscriptCue cue, String source, String text, TranscriptCue.TranslationOrigin origin) {
         if (!canEditTranslation(cue) || text.trim().isEmpty()) return false;
         if (!source.trim().isEmpty() && !source.trim().equals(cue.sourceText)) {

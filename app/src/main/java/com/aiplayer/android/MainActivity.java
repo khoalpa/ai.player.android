@@ -67,6 +67,7 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.OptIn;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.common.C;
@@ -245,7 +246,6 @@ public final class MainActivity extends ComponentActivity {
     private TextView title;
     private Button openSource;
     private PlayerHomeView home;
-    private Button optionsMenu;
     private android.graphics.drawable.Drawable homeLogo;
     private boolean restoringTelegram;
     private static final String TELEGRAM_AUTHENTICATED = "Đã xác thực Telegram qua TDLib";
@@ -268,6 +268,7 @@ public final class MainActivity extends ComponentActivity {
     private LinearLayout transcriptToolbar;
     private Button improveSource;
     private Button improveTranslation;
+    private Button manualTranslation;
     private ListView cueList;
     private CueAdapter cueAdapter;
     private boolean follow = true, fullscreen;
@@ -351,7 +352,7 @@ public final class MainActivity extends ComponentActivity {
         applyVideoVolume();
         player.addListener(new Player.Listener() {
             @Override
-            public void onVideoSizeChanged(androidx.media3.common.VideoSize size) {
+            public void onVideoSizeChanged(@NonNull androidx.media3.common.VideoSize size) {
                 fitPortraitVideo();
             }
 
@@ -362,14 +363,14 @@ public final class MainActivity extends ComponentActivity {
             }
 
             @Override
-            public void onPositionDiscontinuity(Player.PositionInfo oldPosition,
-                                                Player.PositionInfo newPosition, int reason) {
+            public void onPositionDiscontinuity(@NonNull Player.PositionInfo oldPosition,
+                                                @NonNull Player.PositionInfo newPosition, int reason) {
                 speech.stop();
                 sync();
             }
 
             @Override
-            public void onPlayerError(PlaybackException error) {
+            public void onPlayerError(@NonNull PlaybackException error) {
                 if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED) {
                     recoverReclaimedDecoder(error);
                     return;
@@ -413,27 +414,29 @@ public final class MainActivity extends ComponentActivity {
         if (telegramState != null) {
             telegramContent().restoreState(telegramState);
         } else if (state == null) {
-            if (!handleTelegramViewIntent(getIntent())) handleSharedVideoIntent(getIntent());
+            handleIncomingIntent(getIntent());
         } else if (getIntent().getType() != null && getIntent().getType().startsWith("video/")) {
             handleSharedVideoIntent(getIntent());
         }
     }
 
     @Override
-    protected void onNewIntent(Intent intent) {
+    protected void onNewIntent(@NonNull Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (!handleTelegramViewIntent(intent)) handleSharedVideoIntent(intent);
+        handleIncomingIntent(intent);
     }
 
-    private boolean handleTelegramViewIntent(Intent intent) {
-        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return false;
+    private void handleIncomingIntent(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) {
+            handleSharedVideoIntent(intent);
+            return;
+        }
         Uri link = intent.getData();
         intent.setAction(null);
         if (link != null && ("https".equals(link.getScheme()) || "http".equals(link.getScheme()))) {
             telegramContent().openAddress(link.toString());
         }
-        return true;
     }
 
     private void handleSharedVideoIntent(Intent intent) {
@@ -484,7 +487,7 @@ public final class MainActivity extends ComponentActivity {
         chrome.setPaddingRelative(controlInset, 0, controlInset, 0);
         chrome.setGravity(Gravity.CENTER_VERTICAL);
         title = new TextView(this);
-        title.setText("AI Player");
+        title.setText(R.string.app_name);
         title.setTextColor(PlayerAppearance.color(this, android.R.attr.textColorPrimary));
         title.setTextSize(settings.textSize(16));
         title.setSingleLine();
@@ -497,17 +500,11 @@ public final class MainActivity extends ComponentActivity {
         homeLogo = getDrawable(R.mipmap.ic_launcher).mutate();
         homeLogo.setBounds(0, 0, dp(28), dp(28));
         title.setCompoundDrawablePadding(dp(10));
-        optionsMenu = iconButton(chrome, R.drawable.ic_control_more, "Tùy chọn", false, null);
+        Button optionsMenu = iconButton(chrome, R.drawable.ic_control_more, "Tùy chọn", false, null);
         optionsMenu.setOnClickListener(anchor -> {
             PlayerPopupMenu popup = new PlayerPopupMenu(anchor, settings);
             int applicationGroup = hasVideo ? 1 : 0;
-            int exitGroup = applicationGroup + 1;
-            if (!hasVideo) {
-                popup.add("Telegram").setOnMenuItemClickListener(item -> {
-                    showTelegramSettings();
-                    return true;
-                });
-            } else {
+            if (hasVideo) {
                 popup.add("Tùy chọn xử lý").setOnMenuItemClickListener(item -> {
                     showVideoProcessing();
                     return true;
@@ -533,10 +530,6 @@ public final class MainActivity extends ComponentActivity {
                 showGuide(false);
                 return true;
             });
-            popup.add(exitGroup, "Thoát").setOnMenuItemClickListener(item -> {
-                requestExit();
-                return true;
-            });
             popup.show();
         });
 
@@ -555,9 +548,7 @@ public final class MainActivity extends ComponentActivity {
 
         if (home != null) home.close();
         home = new PlayerHomeView(this, settings, this::showVideoSources,
-                () -> telegramContent().input(), this::resumeRecentVideo, this::removeRecentHistory,
-                session::lastQwenRun);
-        home.setPerformanceSamplingAllowed(started);
+                this::resumeRecentVideo, this::removeRecentHistory);
         empty = home;
         surface.addView(empty, new FrameLayout.LayoutParams(-1, -1));
 
@@ -596,6 +587,17 @@ public final class MainActivity extends ComponentActivity {
         }
         View bottomBar = view.findViewById(androidx.media3.ui.R.id.exo_bottom_bar);
         View progressBar = view.findViewById(androidx.media3.ui.R.id.exo_progress);
+        if (progressBar != null
+                && progressBar.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams progressLayout = (FrameLayout.LayoutParams) progressBar.getLayoutParams();
+            // Media3 reserves half the dragged thumb width at each end of the track.
+            int thumbSize = getResources().getDimensionPixelSize(
+                    androidx.media3.ui.R.dimen.exo_styled_progress_dragged_thumb_size);
+            int trackMargin = controlInset - (thumbSize + 1) / 2;
+            progressLayout.setMarginStart(trackMargin);
+            progressLayout.setMarginEnd(trackMargin);
+            progressBar.setLayoutParams(progressLayout);
+        }
         TextView captionView = subtitle;
         Runnable positionSubtitle = () -> {
             int margin = dp(8);
@@ -713,7 +715,7 @@ public final class MainActivity extends ComponentActivity {
             }
             view.setLayoutParams(params);
             int bottomPadding = view.getPaddingBottom();
-            PlayerAppearance.styleVideoControl(view, settings.hasRaisedControls());
+            PlayerAppearance.styleVideoControl(view, settings);
             if (view instanceof ImageButton) {
                 view.setPadding(dp(10), dp(10), dp(10), dp(10));
             } else {
@@ -754,13 +756,23 @@ public final class MainActivity extends ComponentActivity {
     }
 
 
+    private static final int TRANSCRIPT_INSET_DP = 16;
+
+    private LinearLayout.LayoutParams transcriptPanelLayout(boolean wide) {
+        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(wide ? 0 : -1, wide ? -1 : 0, 1);
+        int inset = dp(TRANSCRIPT_INSET_DP);
+        layout.setMarginStart(inset);
+        layout.setMarginEnd(inset);
+        return layout;
+    }
+
     private void updatePlaybackLayout() {
         boolean wide = getResources().getConfiguration().screenWidthDp >= 600;
         boolean landscape = orientation == Configuration.ORIENTATION_LANDSCAPE;
         boolean compactFooter = landscape && wide;
         playbackArea.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         fitPortraitVideo();
-        transcriptPanel.setLayoutParams(new LinearLayout.LayoutParams(wide ? 0 : -1, wide ? -1 : 0, 1));
+        transcriptPanel.setLayoutParams(transcriptPanelLayout(wide));
         playbackFooter.setOrientation(compactFooter ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         playbackFooter.setGravity(Gravity.CENTER_VERTICAL);
         feedback.setLayoutParams(new LinearLayout.LayoutParams(compactFooter ? 0 : -1, -2, compactFooter ? 1 : 0));
@@ -947,6 +959,8 @@ public final class MainActivity extends ComponentActivity {
         OpenSourceSheet sheet = new OpenSourceSheet(this, settings, "Mở video");
         addVideoSource(sheet, "Chọn tệp trên thiết bị", R.drawable.ic_control_open, this::openPicker);
         addVideoSource(sheet, "Tải video từ URL", R.drawable.ic_control_download, this::showDownloadDialog);
+        addVideoSource(sheet, "Mở liên kết Telegram", R.drawable.ic_control_telegram,
+                () -> telegramContent().input());
         addVideoSource(sheet, "Video đã lưu", R.drawable.ic_control_library, this::showSavedVideos);
         sheet.show();
     }
@@ -1764,27 +1778,6 @@ public final class MainActivity extends ComponentActivity {
         return true;
     }
 
-    private void requestExit() {
-        boolean downloading = videoDownloads.isDownloading();
-        if (!session.busy && !downloading) {
-            finishAndRemoveTask();
-            return;
-        }
-        String message = downloading
-                ? "Đang tải “" + videoDownloads.activeTitle() + "”. Thoát sẽ hủy tải video này."
-                : "Tác vụ đang chạy. Bạn có muốn dừng và thoát?";
-        if (downloading && session.busy) message += "\nTác vụ xử lý video cũng sẽ dừng.";
-        new PlayerAppearance.DialogBuilder(this, settings)
-                .positiveRole(PlayerAppearance.ButtonRole.SECONDARY).setTitle("Thoát ứng dụng")
-                .setMessage(message)
-                .setNegativeButton("Ở lại", null)
-                .setPositiveButton("Dừng và thoát", (dialog, which) -> {
-                    if (session.busy) work.cancelWork("Đã dừng tác vụ.");
-                    finishAndRemoveTask();
-                })
-                .show();
-    }
-
     private ActivityResultLauncher<Intent> documentLauncher(DocumentRequest request) {
         return getActivityResultRegistry().register("document:" + request.name(), this,
                 new ActivityResultContracts.StartActivityForResult(),
@@ -2576,18 +2569,28 @@ public final class MainActivity extends ComponentActivity {
             refreshAppearance();
         });
         save.setGravity(Gravity.CENTER);
-        stylePrimaryButton(save);
+        List<RadioGroup> groups = new ArrayList<>();
         Runnable update = () -> {
             updateAppearancePreview(preview, draft);
+            if (draft.buttonStyle == AppSettings.BUTTON_FLAT) {
+                PlayerAppearance.styleFilledButton(save, PlayerAppearance.ButtonRole.PRIMARY, draft);
+            } else {
+                PlayerAppearance.styleButton(save, true, draft);
+            }
+            for (RadioGroup group : groups) {
+                for (int i = 0; i < group.getChildCount(); i++) {
+                    styleAppearanceChoice((RadioButton) group.getChildAt(i), draft);
+                }
+            }
             save.setEnabled(hasAppearanceChanges());
         };
-        appearanceChoices(form, "Chủ đề", APPEARANCE_THEMES,
+        groups.add(appearanceChoices(form, "Chủ đề", APPEARANCE_THEMES,
                 new int[]{R.drawable.ic_theme_dark, R.drawable.ic_theme_light, R.drawable.ic_theme_system},
-                draft.colorMode, index -> { draft.colorMode = index; update.run(); });
-        appearanceChoices(form, "Giao diện", APPEARANCE_SIZES,
-                null, draft.fontSize, index -> { draft.fontSize = index; update.run(); });
-        appearanceChoices(form, "Kiểu nút", APPEARANCE_BUTTONS,
-                null, draft.buttonStyle, index -> { draft.buttonStyle = index; update.run(); });
+                draft.colorMode, index -> { draft.colorMode = index; update.run(); }));
+        groups.add(appearanceChoices(form, "Giao diện", APPEARANCE_SIZES,
+                null, draft.fontSize, index -> { draft.fontSize = index; update.run(); }));
+        groups.add(appearanceChoices(form, "Kiểu nút", APPEARANCE_BUTTONS,
+                null, draft.buttonStyle, index -> { draft.buttonStyle = index; update.run(); }));
         update.run();
     }
 
@@ -2601,7 +2604,7 @@ public final class MainActivity extends ComponentActivity {
         form.addView(heading);
     }
 
-    private void appearanceChoices(LinearLayout form, String label, String[] choices, int[] icons,
+    private RadioGroup appearanceChoices(LinearLayout form, String label, String[] choices, int[] icons,
                                    int selection, java.util.function.IntConsumer onSelection) {
         settingsHeading(form, label);
         int gap = dp(PlayerAppearance.CONTROL_GAP_DP);
@@ -2616,7 +2619,7 @@ public final class MainActivity extends ComponentActivity {
                     android.text.TextPaint paint = new android.text.TextPaint(choice.getPaint());
                     paint.setTypeface(Typeface.DEFAULT_BOLD);
                     float labelWidth = android.text.Layout.getDesiredWidth(choice.getText(), paint)
-                            + choice.getPaddingLeft() + choice.getPaddingRight();
+                            + choice.getCompoundPaddingLeft() + choice.getCompoundPaddingRight();
                     if (cellWidth < Math.max(dp(48), labelWidth)) {
                         fitsInOneRow = false;
                         break;
@@ -2638,8 +2641,6 @@ public final class MainActivity extends ComponentActivity {
             RadioButton choice = new RadioButton(this);
             choice.setId(View.generateViewId());
             choice.setText(choices[i]);
-            PlayerAppearance.styleButton(choice, PlayerAppearance.ButtonRole.SECONDARY,
-                    settings, AppSettings.BUTTON_FLAT);
             choice.setButtonDrawable((android.graphics.drawable.Drawable) null);
             choice.setGravity(Gravity.CENTER);
             choice.setAllCaps(false);
@@ -2649,18 +2650,25 @@ public final class MainActivity extends ComponentActivity {
                 choice.setCompoundDrawablesRelativeWithIntrinsicBounds(0, icons[i], 0, 0);
                 choice.setCompoundDrawablePadding(dp(4));
             }
-            choice.setTypeface(i == selection ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             group.addView(choice, new RadioGroup.LayoutParams(-1, -2));
         }
         group.check(group.getChildAt(selection).getId());
         group.setOnCheckedChangeListener((view, id) -> {
             for (int i = 0; i < view.getChildCount(); i++) {
                 RadioButton choice = (RadioButton) view.getChildAt(i);
-                choice.setTypeface(choice.getId() == id ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-                if (choice.getId() == id) onSelection.accept(i);
+                if (choice.getId() == id) {
+                    onSelection.accept(i);
+                    break;
+                }
             }
         });
         form.addView(group, new LinearLayout.LayoutParams(-1, -2));
+        return group;
+    }
+
+    private void styleAppearanceChoice(RadioButton choice, AppSettings draft) {
+        PlayerAppearance.styleButton(choice, PlayerAppearance.ButtonRole.SECONDARY, draft);
+        choice.setTypeface(choice.isChecked() ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
     }
 
     private void updateAppearancePreview(LinearLayout preview, AppSettings draft) {
@@ -2755,7 +2763,6 @@ public final class MainActivity extends ComponentActivity {
         measureStorage = null;
         screenHost.removeView(settingsScreen);
         settingsScreen = null;
-        home.setPerformanceSamplingAllowed(started);
         languageSettingsChanged = null;
         modelForm = null;
         telegramSettingsStatus = null;
@@ -2804,7 +2811,6 @@ public final class MainActivity extends ComponentActivity {
             page.addView(form, new LinearLayout.LayoutParams(-1, -2));
         }
         settingsScreen = page;
-        home.setPerformanceSamplingAllowed(false);
         screenHost.getChildAt(0).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         ((ViewGroup) screenHost.getChildAt(0)).setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         screenHost.addView(page, new FrameLayout.LayoutParams(-1, -1));
@@ -2871,7 +2877,7 @@ public final class MainActivity extends ComponentActivity {
         guideSection(form, "Mở và lưu video",
                 "Mở video → Chọn tệp trên thiết bị để phát tệp có sẵn. Dùng Tải video từ URL để nhập liên kết. "
                         + "Nếu liên kết dẫn đến trang web, thử Tìm video trên trang.\n\n"
-                        + "Chọn Telegram trên màn hình chính rồi dán liên kết bài đăng hoặc kênh. Bạn cũng có thể dùng Chia sẻ → AI Player "
+                        + "Chọn Mở video → Mở liên kết Telegram rồi dán liên kết bài đăng hoặc kênh. Bạn cũng có thể dùng Chia sẻ → AI Player "
                         + "từ Telegram. Đăng nhập nếu cần quyền truy cập bài đăng.\n\n"
                         + "Mở lại video từ danh sách gần đây trên màn hình chính hoặc tìm video đã tải trong Video đã lưu.", false);
         guideSection(form, "Phụ đề và phát âm",
@@ -2916,9 +2922,9 @@ public final class MainActivity extends ComponentActivity {
                         + "Với bản Google Play, làm theo hướng dẫn tải và khởi động lại để cập nhật. "
                         + "Với bản Standalone phát hành, tải APK khi có bản mới và xác nhận trong trình cài đặt Android.\n\n"
                         + "Mở Chi tiết bản dựng để xem thông tin kỹ thuật hoặc chạm biểu tượng Sao chép bản dựng khi cần gửi hỗ trợ.", false);
-        guideSection(form, "Hiệu năng thiết bị",
-                "Ở cuối màn hình chính, Hiệu năng thiết bị hiển thị mức dùng CPU của AI Player, tên GPU "
-                        + "và RAM khả dụng. Mở Chi tiết để xem biểu đồ CPU và RAM.", false);
+        guideSection(form, "Dữ liệu và bộ nhớ",
+                "Mở Cài đặt → Dữ liệu và bộ nhớ để xem dung lượng còn trống, RAM khả dụng "
+                        + "và thông tin lượt chạy Qwen gần nhất trong phiên nếu có.", false);
         guideSection(form, "Xử lý sự cố",
                 "Không mở được video? Thử mở lại tệp từ thiết bị, hoặc kiểm tra kết nối và quyền truy cập liên kết.\n\n"
                         + "Không thấy phụ đề? Kiểm tra video đã có transcript hoặc phụ đề nhập, "
@@ -2969,6 +2975,8 @@ public final class MainActivity extends ComponentActivity {
         settingsEntry(form, R.drawable.ic_control_voice, "Âm thanh",
                 "Video " + settings.sourceVolume + "% · Giọng đọc " + settings.dubbingVolume + "%",
                 this::showAudioSettings);
+        settingsEntry(form, R.drawable.ic_control_telegram, "Tài khoản Telegram",
+                "Đăng nhập và quản lý kết nối", this::showTelegramSettings);
         AppBuildInfo build = new AppBuildInfo(this);
         settingsEntry(form, R.drawable.ic_control_info, "Thông tin ứng dụng", build.summary,
                 () -> showBuildSettings(build));
@@ -2986,6 +2994,7 @@ public final class MainActivity extends ComponentActivity {
         long cacheBytes;
         long deviceTotal;
         long deviceFree;
+        long availableRam = -1;
         long measuredAt;
 
         long total() {
@@ -3011,6 +3020,12 @@ public final class MainActivity extends ComponentActivity {
                     usage.deviceFree = Math.min(usage.deviceTotal, volume.getAvailableBytes());
                 } catch (IllegalArgumentException | SecurityException ignored) {
                     // The device volume can be unavailable independently of the app's measurements.
+                }
+                android.app.ActivityManager activityManager = getSystemService(android.app.ActivityManager.class);
+                if (activityManager != null) {
+                    android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+                    activityManager.getMemoryInfo(memory);
+                    if (memory.totalMem > 0) usage.availableRam = memory.availMem;
                 }
                 usage.measuredAt = System.currentTimeMillis();
                 runOnUiThread(() -> { if (!destroyed) ready.accept(usage, entries); });
@@ -3040,28 +3055,47 @@ public final class MainActivity extends ComponentActivity {
                 "Video gần đây · Liên kết Telegram đã mở", this::showClearActivityHistory);
         LinearLayout content = column();
         form.addView(content, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout measurementRow = new LinearLayout(this);
+        measurementRow.setGravity(Gravity.CENTER_VERTICAL);
+        form.addView(measurementRow, new LinearLayout.LayoutParams(-1, -2));
         TextView measurement = new TextView(this);
         measurement.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        measurement.setVisibility(View.GONE);
-        form.addView(measurement);
-        String refreshLabel = "Đo lại";
-        Button refresh = settingsActionButton(form, refreshLabel, () -> {
+        measurementRow.addView(measurement, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        FrameLayout refreshSlot = new FrameLayout(this);
+        measurementRow.addView(refreshSlot, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        ImageButton refresh = new ImageButton(this);
+        refresh.setImageResource(R.drawable.ic_control_refresh);
+        refresh.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        refresh.setImageTintList(android.content.res.ColorStateList.valueOf(
+                PlayerAppearance.color(this, android.R.attr.textColorPrimary)));
+        android.util.TypedValue selectable = new android.util.TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, selectable, true)) {
+            refresh.setBackgroundResource(selectable.resourceId);
+        }
+        refresh.setContentDescription("Đo lại dung lượng");
+        refresh.setTooltipText("Đo lại dung lượng");
+        refreshSlot.addView(refresh, new FrameLayout.LayoutParams(-1, -1));
+        ProgressBar measuring = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+        measuring.setContentDescription("Đang đo dung lượng");
+        measuring.setVisibility(View.GONE);
+        refreshSlot.addView(measuring, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
+        refresh.setOnClickListener(view -> {
             refreshVisibleStorage();
             work.models.refreshTranslations();
         });
         measureStorage = () -> {
             int request = ++storageMeasurement;
-            refresh.setEnabled(false);
-            refresh.setText("Đang đo…");
+            refresh.setVisibility(View.INVISIBLE);
+            measuring.setVisibility(View.VISIBLE);
             loadStorage((usage, entries) -> {
                 if (settingsScreen != page || request != storageMeasurement) return;
                 content.removeAllViews();
                 renderStorage(content, usage, entries.size(), page);
                 String time = android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date(usage.measuredAt));
                 measurement.setText("Cập nhật lúc " + time);
-                measurement.setVisibility(View.VISIBLE);
-                refresh.setText(refreshLabel);
-                refresh.setEnabled(true);
+                measuring.setVisibility(View.GONE);
+                refresh.setVisibility(View.VISIBLE);
             });
         };
         refreshVisibleStorage();
@@ -3129,6 +3163,17 @@ public final class MainActivity extends ComponentActivity {
                     new int[]{0xff527ff2, 0xff6c727f});
         } else {
             settingsHeading(form, "Chưa đo được dung lượng");
+        }
+        TextView ram = new TextView(this);
+        ram.setText(usage.availableRam >= 0 ? "RAM khả dụng · " + storageSize(usage.availableRam)
+                : "Chưa đo được RAM khả dụng");
+        form.addView(ram);
+        VideoSession.QwenRun run = session.lastQwenRun();
+        if (run != null) {
+            TextView qwen = new TextView(this);
+            qwen.setText("Lượt chạy Qwen gần nhất · " + run.processor + " · "
+                    + SavedVideosDialog.formatPosition(run.elapsedMs) + " · " + run.cues + " câu");
+            form.addView(qwen);
         }
         settingsEntry(form, R.drawable.ic_control_info, "Mở cài đặt bộ nhớ", "Android", () -> {
             try {
@@ -4667,7 +4712,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void showTelegramSettings() {
         LinearLayout form = form();
-        LinearLayout page = settingsPage("Tài khoản Telegram", form, false);
+        LinearLayout page = settingsPage("Tài khoản Telegram", form, true);
         form.setPadding(dp(20), dp(12), dp(20), dp(20));
         LinearLayout card = column();
         card.setPadding(dp(16), dp(16), dp(16), dp(16));
@@ -5062,16 +5107,31 @@ public final class MainActivity extends ComponentActivity {
         previewStatus.setTextSize(settings.textSize(12));
         previewStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         previewStatus.setVisibility(View.GONE);
-        Button preview = audioTextButton(voiceGroup, "Nghe thử", () -> {
+        LinearLayout actions = row(voiceGroup);
+        actions.setBaselineAligned(false);
+        Button preview = button(actions, "Nghe thử", null);
+        preview.setOnClickListener(view -> {
             previewStatus.setVisibility(View.GONE);
-            audioPreview.preview("Đây là giọng đọc mẫu của AI Player.", "vi",
-                    voice.getProgress() / 100f, AppSettings.voice(this, "vi"));
+            if (audioPreview.hasActiveUtterance()) {
+                audioPreview.stop();
+            } else {
+                audioPreview.preview("Đây là giọng đọc mẫu của AI Player.", "vi",
+                        voice.getProgress() / 100f, AppSettings.voice(this, "vi"));
+            }
+            updateAudioPreviewButton(preview);
         });
-        voiceGroup.addView(previewStatus);
-        Button reset = settingsActionButton(form, "Khôi phục mặc định", () -> {
+        PlayerAppearance.styleButton(preview, PlayerAppearance.ButtonRole.ACCENT, settings);
+        Button reset = button(actions, "Khôi phục mặc định", () -> {
             video.setProgress(AppSettings.DEFAULT_SOURCE_VOLUME);
             voice.setProgress(AppSettings.DEFAULT_DUBBING_VOLUME);
         });
+        for (Button action : new Button[]{preview, reset}) {
+            action.getLayoutParams().height = LinearLayout.LayoutParams.MATCH_PARENT;
+            action.setCompoundDrawablePadding(dp(4));
+        }
+        ((LinearLayout.LayoutParams) reset.getLayoutParams()).weight = 1.25f;
+        PlayerAppearance.setLeadingIcon(reset, R.drawable.ic_control_refresh, reset.getTextColors(), 0);
+        voiceGroup.addView(previewStatus);
 
         LinearLayout footer = row(settingsPage("Âm thanh", form, true));
         footer.setPadding(dp(PlayerAppearance.HORIZONTAL_INSET_DP), dp(PlayerAppearance.GROUP_GAP_DP), dp(PlayerAppearance.HORIZONTAL_INSET_DP), dp(PlayerAppearance.CONTROL_GAP_DP));
@@ -5090,7 +5150,9 @@ public final class MainActivity extends ComponentActivity {
         audioPreview = new CueSpeech(this, message -> {
             previewStatus.setText(message);
             previewStatus.setVisibility(View.VISIBLE);
-        });
+            updateAudioPreviewButton(preview);
+        }, () -> updateAudioPreviewButton(preview));
+        updateAudioPreviewButton(preview);
         Runnable refresh = () -> {
             save.setEnabled(audioSettingsChanged.getAsBoolean());
             reset.setEnabled(video.getProgress() != AppSettings.DEFAULT_SOURCE_VOLUME
@@ -5099,17 +5161,18 @@ public final class MainActivity extends ComponentActivity {
         video.setTag(refresh);
         voice.setTag((Runnable) () -> {
             audioPreview.stop();
+            updateAudioPreviewButton(preview);
             previewStatus.setVisibility(View.GONE);
             refresh.run();
         });
         refresh.run();
     }
 
-    private Button audioTextButton(LinearLayout form, String label, Runnable action) {
-        Button control = compactButton(form, label, action);
-        control.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
-        PlayerAppearance.styleButton(control, PlayerAppearance.ButtonRole.UTILITY, settings);
-        return control;
+    private void updateAudioPreviewButton(Button button) {
+        boolean active = audioPreview != null && audioPreview.hasActiveUtterance();
+        button.setText(active ? "Dừng nghe" : "Nghe thử");
+        PlayerAppearance.setLeadingIcon(button, active ? R.drawable.ic_control_stop : R.drawable.ic_home_play,
+                button.getTextColors(), 0);
     }
 
     private void clearAudioSettings() {
@@ -5175,10 +5238,10 @@ public final class MainActivity extends ComponentActivity {
     private void buildTranscript(LinearLayout root) {
         transcriptPanel = column();
         transcriptPanel.setBackgroundColor(PlayerAppearance.color(this, android.R.attr.colorBackgroundFloating));
-        root.addView(transcriptPanel, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(transcriptPanel, transcriptPanelLayout(false));
         transcriptPanel.setVisibility(View.GONE);
         transcriptToolbar = row(transcriptPanel);
-        int inset = dp(PlayerAppearance.HORIZONTAL_INSET_DP);
+        int inset = dp(PlayerAppearance.HORIZONTAL_INSET_DP) - dp(TRANSCRIPT_INSET_DP);
         transcriptToolbar.setPaddingRelative(inset, 0, inset, 0);
         transcriptToolbar.setGravity(Gravity.CENTER_VERTICAL);
         transcriptToolbar.setBaselineAligned(false);
@@ -5189,6 +5252,8 @@ public final class MainActivity extends ComponentActivity {
         improveTranslation = iconButton(transcriptToolbar, R.drawable.ic_control_improve_translation,
                 "Cải thiện bản dịch", false, () -> openImprovement(true));
         updateImprovementButtons();
+        manualTranslation = iconButton(transcriptToolbar, R.drawable.ic_control_copy,
+                "Dịch thủ công", false, this::showManualTranslationMenu);
         transcriptTranslationStatus = new TextView(this);
         transcriptTranslationStatus.setTextSize(settings.textSize(12));
         transcriptTranslationStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -5207,6 +5272,8 @@ public final class MainActivity extends ComponentActivity {
         });
         updateTranscriptToolbarVisibility();
         cueList = new ListView(this);
+        int listPadding = dp(PlayerAppearance.CONTROL_GAP_DP);
+        cueList.setPaddingRelative(listPadding, listPadding, listPadding, listPadding);
         cueAdapter = new CueAdapter();
         cueList.setAdapter(cueAdapter);
         cueList.setOnScrollListener(new AbsListView.OnScrollListener() {
@@ -5264,10 +5331,139 @@ public final class MainActivity extends ComponentActivity {
 
     private void updateTranscriptToolbarVisibility() {
         followButton.setVisibility(follow ? View.GONE : View.VISIBLE);
+        manualTranslation.setEnabled(canUseManualTranslation());
         transcriptToolbar.setVisibility(!session.cues.isEmpty() || !follow
                 || transcriptMissing.getVisibility() == View.VISIBLE
                 ? View.VISIBLE : View.GONE);
     }
+
+    private boolean canUseManualTranslation() {
+        return hasVideo && currentVideo != null && currentVideo.equals(session.videoUri())
+                && session.transcriptReview == null && !session.completedCues().isEmpty()
+                && canStartImprovement(false);
+    }
+
+    private void showManualTranslationMenu() {
+        if (!canUseManualTranslation()) return;
+        PlayerPopupMenu menu = new PlayerPopupMenu(manualTranslation, settings);
+        menu.add("Sao chép bản gốc").setOnMenuItemClickListener(item -> {
+            copyManualTranscript();
+            return true;
+        });
+        menu.add("Dán bản dịch").setOnMenuItemClickListener(item -> {
+            showManualTranslationInput();
+            return true;
+        });
+        menu.show();
+    }
+
+    private void copyManualTranscript() {
+        if (!canUseManualTranslation()) return;
+        android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
+        if (clipboard == null) return;
+        List<TranscriptCue> cues = session.completedCues();
+        String text = ManualTranscriptTranslation.export(currentVideo.toString(), cues);
+        try {
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Transcript AI Player", text));
+            showStatus("Đã sao chép " + cues.size() + " câu để dịch thủ công.");
+        } catch (RuntimeException error) {
+            showStatus("Không thể sao chép toàn bộ transcript vào bộ nhớ tạm.");
+        }
+    }
+
+    private void showManualTranslationInput() {
+        if (!canUseManualTranslation()) return;
+        Uri video = currentVideo;
+        long version = session.transcriptVersion();
+        String defaultTarget = session.targetLanguage == null ? settings.targetLanguage : session.targetLanguage;
+        LinearLayout fields = form();
+        List<String> codes = targetLanguages();
+        if (!codes.contains(defaultTarget)) codes.add(defaultTarget);
+        Spinner language = languages(fields, "Ngôn ngữ bản dịch", codes, defaultTarget);
+        styleLanguagePicker(language);
+        TextView instruction = new TextView(this);
+        instruction.setText("Dán toàn bộ bản dịch, gồm dòng mã AI-PLAYER, mã từng câu và mốc thời gian.");
+        fields.addView(instruction);
+        EditText input = new EditText(this);
+        input.setHint("Bản dịch đầy đủ");
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setMinLines(5);
+        input.setMaxLines(8);
+        fields.addView(input);
+        AlertDialog dialog = sheet("Dán bản dịch thủ công", fields)
+                .setNegativeButton("Hủy", null)
+                .setNeutralButton("Dán", null)
+                .setPositiveButton("Kiểm tra", null).create();
+        dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        showSheet(dialog);
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
+            android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
+            android.content.ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
+            CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
+            if (TextUtils.isEmpty(text)) {
+                input.setError("Bộ nhớ tạm chưa có bản dịch dạng văn bản.");
+            } else {
+                input.setText(text);
+            }
+        });
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            if (!isCurrentManualTranslation(video, version)) {
+                input.setError("Video hoặc transcript đã thay đổi. Hãy mở lại mục Dịch thủ công.");
+                return;
+            }
+            List<TranscriptCue> cues = session.completedCues();
+            ManualTranscriptTranslation.Validation result =
+                    ManualTranscriptTranslation.validate(input.getText().toString(), video.toString(), cues);
+            String summary = result.validCount + "/" + cues.size() + " câu hợp lệ";
+            if (!result.errors.isEmpty()) {
+                PlayerAppearance.showDialog(new PlayerAppearance.DialogBuilder(this, settings)
+                        .setTitle(summary)
+                        .setItems(result.errors.toArray(new String[0]), null)
+                        .setPositiveButton("Sửa bản dán", null).create(), settings);
+                return;
+            }
+            String target = codes.get(language.getSelectedItemPosition());
+            showManualTranslationPreview(dialog, video, version, target, cues, result.translations, summary);
+        });
+    }
+
+    private boolean isCurrentManualTranslation(Uri video, long version) {
+        return canUseManualTranslation() && video.equals(currentVideo) && version == session.transcriptVersion();
+    }
+
+    private void showManualTranslationPreview(AlertDialog input, Uri video, long version, String target,
+                                              List<TranscriptCue> cues, List<String> translations, String summary) {
+        List<TranscriptCue> previewCues = new ArrayList<>(cues);
+        String[] rows = new String[cues.size()];
+        int replaced = 0;
+        for (int index = 0; index < cues.size(); index++) {
+            TranscriptCue cue = cues.get(index);
+            if (cue.hasTranslation()) replaced++;
+            rows[index] = ManualTranscriptTranslation.range(cue)
+                    + "\nGốc: " + cue.sourceText + "\nDịch: " + translations.get(index);
+        }
+        String title = summary + (replaced == 0 ? "" : " · Thay thế " + replaced + " câu đã dịch");
+        AlertDialog preview = new PlayerAppearance.DialogBuilder(this, settings)
+                .setTitle(title)
+                .setItems(rows, null)
+                .setNegativeButton("Quay lại", null)
+                .setPositiveButton("Áp dụng", null).create();
+        PlayerAppearance.showDialog(preview, settings);
+        preview.getListView().setOnItemClickListener((list, view, index, id) -> {
+            if (isCurrentManualTranslation(video, version)) playImprovementCue(preview, previewCues.get(index));
+        });
+        preview.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            if (!isCurrentManualTranslation(video, version)
+                    || !session.applyManualTranslation(version, target, translations)) {
+                preview.dismiss();
+                showStatus("Không thể áp dụng vì video hoặc transcript đã thay đổi.");
+                return;
+            }
+            preview.dismiss();
+            input.dismiss();
+        });
+    }
+
 
     private boolean improvementRunning(boolean translation) {
         return activeImprovement != null && activeImprovement.translation == translation
@@ -6547,7 +6743,7 @@ public final class MainActivity extends ComponentActivity {
             setGravity(Gravity.CENTER_VERTICAL);
             content = new LinearLayout(MainActivity.this);
             content.setOrientation(VERTICAL);
-            content.setPadding(dp(8), dp(8), dp(8), dp(8));
+            content.setPadding(0, dp(8), 0, dp(8));
             addView(content, new LinearLayout.LayoutParams(0, -2, 1));
 
             timestamp = new TextView(MainActivity.this);
@@ -6556,7 +6752,9 @@ public final class MainActivity extends ComponentActivity {
             source = new TextView(MainActivity.this);
             ImageView sourceIcon = new ImageView(MainActivity.this);
             sourceIcon.setImageResource(R.drawable.ic_control_transcript);
-            sourceIcon.setColorFilter(PlayerAppearance.color(MainActivity.this, R.attr.playerIconVideo));
+            int sourceColor = PlayerAppearance.IconRole.VIDEO.color(MainActivity.this);
+            sourceIcon.setColorFilter(sourceColor);
+            source.setTextColor(sourceColor);
             addLine(source, sourceIcon);
             translation = new TextView(MainActivity.this);
             translationIcon = new ImageView(MainActivity.this);
@@ -6595,8 +6793,10 @@ public final class MainActivity extends ComponentActivity {
                     : R.string.transcript_translation_accessibility, cue.targetText) : null);
             translationIcon.setImageResource(pendingReview
                     ? R.drawable.ic_transcript_pending : R.drawable.ic_control_translate);
-            translationIcon.setColorFilter(PlayerAppearance.color(MainActivity.this,
-                    pendingReview ? R.attr.playerIconWarning : R.attr.playerIconTranscript));
+            int translationColor = (pendingReview ? PlayerAppearance.IconRole.WARNING
+                    : PlayerAppearance.IconRole.TRANSCRIPT).color(MainActivity.this);
+            translationIcon.setColorFilter(translationColor);
+            translation.setTextColor(translationColor);
             for (TextView text : new TextView[]{timestamp, source, translation}) {
                 text.setTextSize(settings.textSize(12));
                 text.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
@@ -7029,21 +7229,17 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void updateVideoTitleFrame() {
-        if (hasVideo == (title.getBackground() != null)) return;
         LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) title.getLayoutParams();
+        int height = hasVideo ? dp(48) : ViewGroup.LayoutParams.WRAP_CONTENT;
+        if (params.height == height) return;
         if (hasVideo) {
-            PlayerAppearance.styleSurface(title,
-                    PlayerAppearance.color(this, android.R.attr.colorBackgroundFloating), settings.hasRaisedControls());
-            title.setElevation(0);
             title.setPaddingRelative(dp(12), 0, dp(12), 0);
             title.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-            params.height = dp(48);
         } else {
-            title.setBackground(null);
             title.setPaddingRelative(dp(8), 0, dp(4), 0);
             title.setEllipsize(TextUtils.TruncateAt.END);
-            params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
         }
+        params.height = height;
         title.setLayoutParams(params);
     }
 
@@ -7236,7 +7432,6 @@ public final class MainActivity extends ComponentActivity {
     protected void onStart() {
         super.onStart();
         started = true;
-        home.setPerformanceSamplingAllowed(settingsScreen == null);
         if (hasVideo) updateControls(work.status());
         else updateHomeTask();
         showTranscriptReview();
@@ -7254,7 +7449,6 @@ public final class MainActivity extends ComponentActivity {
         if (videoDownloads != null) videoDownloads.closeWebSearch();
         if (telegramContent != null) telegramContent.stopInlinePlayback();
         started = false;
-        home.setPerformanceSamplingAllowed(false);
         cancelDecoderRetry();
         main.removeCallbacks(tick);
         main.removeCallbacks(taskClock);
