@@ -2897,8 +2897,8 @@ public final class MainActivity extends ComponentActivity {
                 "1. Chọn Mở video và chọn nguồn video.\n"
                         + "2. Chọn Tạo transcript và chọn ngôn ngữ lời thoại. Chọn track âm thanh nếu video có nhiều track. "
                         + "Nếu đã có phụ đề, chọn ⋮ → Nhập phụ đề (SRT/VTT).\n"
-                        + "3. Chọn Dịch, rồi chọn ngôn ngữ đích và Model dịch trong hộp thoại.\n"
-                        + "4. Chạm nút Phụ đề đến khi hiện Dịch. Chạm vào một câu trong transcript để tua đến câu đó.", !modelsExpanded);
+                        + "3. Chọn Dịch để dịch ngoại tuyến hoặc mở Dịch thủ công trong thanh công cụ Transcript.\n"
+                        + "4. Chạm nút Phụ đề để chọn Gốc hoặc Dịch. Chạm vào một câu trong transcript để tua đến câu đó.", !modelsExpanded);
         guideSection(form, "Mở và lưu video",
                 "Mở video → Chọn tệp trên thiết bị để phát tệp có sẵn. Dùng Tải video từ URL để nhập liên kết. "
                         + "Nếu liên kết dẫn đến trang web, thử Tìm video trên trang.\n\n"
@@ -2918,6 +2918,12 @@ public final class MainActivity extends ComponentActivity {
                         + "Trong Model và giọng đọc → Dịch offline, mở Dịch đa ngôn ngữ để quản lý gói ML Kit "
                         + "hoặc Dịch trực tiếp để quản lý M2M100. Sau khi cài model hoặc tải các gói cần thiết, "
                         + "có thể dịch ngoại tuyến. Nếu còn câu chưa dịch, chọn Dịch tiếp.", false);
+        guideSection(form, "Dịch thủ công",
+                "Trong thanh công cụ Transcript, mở Dịch thủ công. Chọn Sao chép bản gốc hoặc Xuất bản gốc (.txt).\n\n"
+                        + "Chỉ thay lời thoại bằng bản dịch. Giữ dòng mã AI-PLAYER, mã từng câu và mốc thời gian. "
+                        + "Nếu dùng tệp, lưu dưới dạng TXT UTF-8.\n\n"
+                        + "Chọn Dán bản dịch hoặc Nhập bản dịch (.txt). Chọn ngôn ngữ bản dịch, "
+                        + "bấm Kiểm tra, rồi xem trước và áp dụng.", false);
         guideSection(form, "Sửa và cải thiện transcript",
                 "Trong thanh công cụ Transcript, chạm biểu tượng Cải thiện bản gốc để rà soát cách trình bày và từ lặp, "
                         + "hoặc Cải thiện bản dịch để kiểm tra số liệu, đơn vị, thuật ngữ và chữ nguồn còn sót.\n\n"
