@@ -4943,7 +4943,72 @@ public final class MainActivity extends ComponentActivity {
         copyParams.topMargin = dp(PlayerAppearance.GROUP_GAP_DP);
         details.addView(copy, copyParams);
 
+        if ("standalone".equals(BuildConfig.DISTRIBUTION_FLAVOR)) {
+            addAuthorSupportEntry(form, build);
+        }
         settingsPage("Thông tin ứng dụng", form, true);
+    }
+
+    private void addAuthorSupportEntry(LinearLayout form, AppBuildInfo build) {
+        java.util.Properties recipient = new java.util.Properties();
+        try (java.io.Reader input = new java.io.InputStreamReader(
+                getAssets().open("author-support/recipient.properties"),
+                java.nio.charset.StandardCharsets.UTF_8)) {
+            recipient.load(input);
+        } catch (java.io.IOException | IllegalArgumentException error) {
+            return;
+        }
+        String bank = recipient.getProperty("bank", "").trim();
+        String name = recipient.getProperty("name", "").trim();
+        String account = recipient.getProperty("account", "").trim();
+        if (bank.isEmpty() || name.isEmpty() || !account.matches("[0-9]+")) return;
+        settingsEntry(form, R.drawable.ic_control_info, "Ủng hộ tác giả",
+                "Chuyển khoản tự nguyện",
+                () -> showAuthorSupport(build, bank, name, account));
+    }
+
+    private void showAuthorSupport(AppBuildInfo build, String bank, String name, String account) {
+        LinearLayout form = column();
+        int inset = dp(PlayerAppearance.HORIZONTAL_INSET_DP);
+        form.setPadding(inset, inset, inset, inset);
+        TextView intro = new TextView(this);
+        intro.setTextSize(settings.textSize(15));
+        intro.setText("Nếu AI Player hữu ích với bạn, bạn có thể ủng hộ để giúp duy trì và phát triển ứng dụng. "
+                + "Mọi tính năng vẫn miễn phí. Cảm ơn bạn!");
+        form.addView(intro);
+
+        try (java.io.InputStream input = getAssets().open("author-support/vietqr.jpg")) {
+            android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeStream(input);
+            if (bitmap != null) {
+                ImageView qr = new ImageView(this);
+                qr.setImageBitmap(bitmap);
+                qr.setAdjustViewBounds(true);
+                qr.setMaxWidth(dp(260));
+                qr.setMaxHeight(dp(260));
+                qr.setContentDescription("Mã VietQR để ủng hộ tác giả");
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+                params.gravity = Gravity.CENTER_HORIZONTAL;
+                params.topMargin = dp(PlayerAppearance.GROUP_GAP_DP);
+                form.addView(qr, params);
+            }
+        } catch (java.io.IOException ignored) {
+            // The recipient details also support manual bank transfers.
+        }
+
+        addBuildDetail(form, "Ngân hàng", bank, false);
+        addBuildDetail(form, "Người nhận", name, false);
+        addBuildDetail(form, "Số tài khoản", account, true);
+        compactButton(form, "Sao chép số tài khoản", () -> {
+            android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
+            if (clipboard == null) return;
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Số tài khoản", account));
+            if (android.os.Build.VERSION.SDK_INT < 33) {
+                android.widget.Toast.makeText(this, "Đã sao chép số tài khoản",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            }
+        });
+        settingsPage("Ủng hộ tác giả", form, true);
+        settingsParent = () -> showBuildSettings(build);
     }
 
     private void addBuildDetail(LinearLayout card, String label, String value, boolean monospace) {

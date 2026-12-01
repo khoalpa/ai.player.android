@@ -4,6 +4,8 @@ AI Player phát video trên Android, tạo transcript theo câu bằng Vosk và 
 
 Trong ứng dụng, mở **⋮ → Hướng dẫn** để xem các bước sử dụng và xử lý sự cố.
 
+[Ủng hộ tác giả](#ủng-hộ-tác-giả)
+
 ## Giao diện ứng dụng
 
 Ảnh chụp AI Player trên Android với video và phụ đề mẫu.
@@ -14,6 +16,19 @@ Trong ứng dụng, mở **⋮ → Hướng dẫn** để xem các bước sử 
 
 Trong trình phát, **Transcript** hiển thị lời gốc và bản dịch theo mốc thời gian của từng câu. Chạm vào câu để tua đến mốc đó.
 
+
+## Ủng hộ tác giả
+
+Trên bản APK GitHub đã cấu hình VietQR, mở **Cài đặt → Thông tin ứng dụng → Ủng hộ tác giả**. Bạn có thể quét mã hoặc sao chép số tài khoản để chuyển khoản trong ứng dụng ngân hàng và tự chọn số tiền. Mọi tính năng AI Player vẫn miễn phí.
+
+<img src="docs/VietQR.jpg" width="240" alt="Mã VietQR ủng hộ tác giả AI Player qua ngân hàng MB">
+
+<details>
+<summary>Cấu hình bản APK phát hành</summary>
+
+Trong `app/src/standalone/assets/author-support/`, sao chép `docs/VietQR.jpg` thành `vietqr.jpg` và tạo tệp `recipient.properties` (UTF-8) có ba dòng `bank=<ngân hàng>`, `name=<tên người nhận>`, `account=<số tài khoản>`. Dùng thông tin trùng với mã QR và kiểm tra người nhận trong ứng dụng ngân hàng trước khi phát hành. Các tệp cấu hình cục bộ được đóng gói vào APK GitHub. Bản Google Play không đóng gói các tệp này.
+
+</details>
 
 ## Cài đặt từ GitHub
 

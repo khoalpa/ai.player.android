@@ -16,6 +16,7 @@ app/google-services.json
 app/*/debug/
 app/*/release/
 app/src/main/jniLibs/
+app/src/standalone/assets/author-support/
 workspace*/
 *.apk
 *.aab
