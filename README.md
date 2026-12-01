@@ -10,7 +10,7 @@ Trong ứng dụng, mở **⋮ → Hướng dẫn** để xem các bước sử 
 
 | Màn hình chính | Trình phát và phụ đề | Transcript |
 | --- | --- | --- |
-| ![Màn hình chính với video mẫu trong danh sách gần đây](docs/screenshots/home.jpg) | ![Trình phát video với phụ đề tiếng Việt](docs/screenshots/player.jpg) | ![Transcript với lời gốc, bản dịch và mốc thời gian](docs/screenshots/transcript.jpg) |
+| <img src="docs/screenshots/home.jpg" width="240" alt="Màn hình chính với video mẫu trong danh sách gần đây"> | <img src="docs/screenshots/player.jpg" width="240" alt="Trình phát video với phụ đề tiếng Việt"> | <img src="docs/screenshots/transcript.jpg" width="240" alt="Transcript với lời gốc, bản dịch và mốc thời gian"> |
 
 Trong trình phát, **Transcript** hiển thị lời gốc và bản dịch theo mốc thời gian của từng câu. Chạm vào câu để tua đến mốc đó.
 
