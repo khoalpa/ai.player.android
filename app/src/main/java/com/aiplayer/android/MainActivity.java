@@ -4983,10 +4983,12 @@ public final class MainActivity extends ComponentActivity {
                 ImageView qr = new ImageView(this);
                 qr.setImageBitmap(bitmap);
                 qr.setAdjustViewBounds(true);
-                qr.setMaxWidth(dp(260));
-                qr.setMaxHeight(dp(260));
+                qr.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 qr.setContentDescription("Mã VietQR để ủng hộ tác giả");
-                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+                int availableWidth = dp(getResources().getConfiguration().screenWidthDp) - 2 * inset;
+                int qrWidth = Math.min(dp(224), availableWidth);
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                        qrWidth, ViewGroup.LayoutParams.WRAP_CONTENT);
                 params.gravity = Gravity.CENTER_HORIZONTAL;
                 params.topMargin = dp(PlayerAppearance.GROUP_GAP_DP);
                 form.addView(qr, params);
