@@ -247,6 +247,16 @@ final class PlayerAppearance {
         styleButton(button, role, settings, settings.buttonStyle);
     }
 
+    static void styleHomeOpenButton(Button button, AppSettings settings) {
+        styleButton(button, ButtonRole.PRIMARY, settings);
+        if (settings.buttonStyle == AppSettings.BUTTON_FLAT) {
+            int accent = color(button.getContext(), R.attr.playerButtonAccentInk);
+            int stroke = (accent & 0x00ffffff) | 0x99000000;
+            float density = button.getResources().getDisplayMetrics().density;
+            button.setBackground(outlinedSurface(stroke, density));
+        }
+    }
+
     static void styleButton(Button button, ButtonRole role, AppSettings settings, int style) {
         styleButton(button, role, settings, style, style == AppSettings.BUTTON_RAISED);
     }
@@ -372,7 +382,8 @@ final class PlayerAppearance {
         view.setBackgroundTintList(null);
         view.setBackground(states);
         view.setStateListAnimator(null);
-        view.setElevation(raised && filled && role != ButtonRole.VIDEO ? 3 * density : 0);
+        // Keep the raised treatment inside the rounded background in tightly packed rows.
+        view.setElevation(0);
         view.setTranslationZ(0);
     }
 

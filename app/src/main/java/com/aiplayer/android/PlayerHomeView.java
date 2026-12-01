@@ -72,7 +72,7 @@ final class PlayerHomeView extends ScrollView {
         LinearLayout content = column();
         content.setPadding(dp(HORIZONTAL_INSET_DP), dp(PlayerAppearance.GROUP_GAP_DP), dp(HORIZONTAL_INSET_DP), dp(HORIZONTAL_INSET_DP));
         int surface = PlayerAppearance.color(context, android.R.attr.colorBackgroundFloating);
-        addAction(content, "Mở video", R.drawable.ic_control_open, PlayerAppearance.ButtonRole.PRIMARY, 0, open);
+        addOpenButton(content, open);
 
         recent = column();
         LinearLayout.LayoutParams section = new LinearLayout.LayoutParams(-1, -2);
@@ -461,27 +461,24 @@ final class PlayerHomeView extends ScrollView {
         durations.shutdownNow();
     }
 
-    private void addAction(LinearLayout parent, String text, int icon, PlayerAppearance.ButtonRole role,
-                           int gap, Runnable action) {
+    private void addOpenButton(LinearLayout parent, Runnable open) {
         Button button = new Button(getContext());
         button.setAllCaps(false);
-        button.setText(text);
-        PlayerAppearance.styleButton(button, role, settings);
+        button.setText("Mở video");
+        PlayerAppearance.styleHomeOpenButton(button, settings);
         button.setTextSize(settings.textSize(16));
         button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         button.setMinimumHeight(dp(52));
         button.setMinHeight(dp(52));
         button.setPaddingRelative(dp(16), dp(8), dp(16), dp(8));
         Context context = button.getContext();
+        int icon = R.drawable.ic_control_open;
         PlayerAppearance.IconRole iconRole = PlayerAppearance.iconRole(icon);
-        PlayerAppearance.setLeadingIcon(button, icon, role == PlayerAppearance.ButtonRole.PRIMARY
-                ? PlayerAppearance.primaryIconTint(context, iconRole, settings) : iconRole.tint(context),
-                0);
+        PlayerAppearance.setLeadingIcon(button, icon,
+                PlayerAppearance.primaryIconTint(context, iconRole, settings), 0);
         button.setCompoundDrawablePadding(dp(14));
-        button.setOnClickListener(view -> action.run());
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.topMargin = dp(gap);
-        parent.addView(button, params);
+        button.setOnClickListener(view -> open.run());
+        parent.addView(button, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private LinearLayout column() {
