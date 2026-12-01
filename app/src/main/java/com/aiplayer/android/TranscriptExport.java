@@ -38,6 +38,10 @@ final class TranscriptExport {
 
     static File stage(File cache, String videoName, List<TranscriptCue> cues,
                       Content content, Format format) throws IOException {
+        return stage(cache, videoName, content.suffix + "." + format.extension, render(cues, content, format));
+    }
+
+    static File stage(File cache, String videoName, String suffix, String text) throws IOException {
         File directory = directory(cache);
         Files.createDirectories(directory.toPath());
         removeExpiredExports(directory);
@@ -48,9 +52,9 @@ final class TranscriptExport {
         if (stem.codePointCount(0, stem.length()) > 50) {
             stem = stem.substring(0, stem.offsetByCodePoints(0, 50));
         }
-        File file = new File(batch, stem + "_" + content.suffix + "." + format.extension);
+        File file = new File(batch, stem + "_" + suffix);
         try {
-            Files.write(file.toPath(), render(cues, content, format).getBytes(StandardCharsets.UTF_8));
+            Files.write(file.toPath(), text.getBytes(StandardCharsets.UTF_8));
             return file;
         } catch (IOException | RuntimeException error) {
             file.delete();

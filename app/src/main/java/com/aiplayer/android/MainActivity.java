@@ -85,7 +85,7 @@ import androidx.media3.ui.PlayerView;
 public final class MainActivity extends ComponentActivity {
     private enum DocumentRequest {
         OPEN_VIDEO, OPEN_SUBTITLES, EXPORT_TRANSCRIPT, EXPORT_MODEL, IMPORT_M2M_MODEL, IMPORT_VOSK_MODEL,
-        IMPORT_M2M_LARGE_MODEL, IMPORT_QWEN_LIGHT, IMPORT_QWEN
+        IMPORT_M2M_LARGE_MODEL, IMPORT_QWEN_LIGHT, IMPORT_QWEN, IMPORT_MANUAL_TRANSLATION
     }
 
     private final ActivityResultLauncher<Intent> videoPicker = documentLauncher(DocumentRequest.OPEN_VIDEO);
@@ -97,6 +97,8 @@ public final class MainActivity extends ComponentActivity {
     private final ActivityResultLauncher<Intent> m2mLargePicker = documentLauncher(DocumentRequest.IMPORT_M2M_LARGE_MODEL);
     private final ActivityResultLauncher<Intent> qwenLightPicker = documentLauncher(DocumentRequest.IMPORT_QWEN_LIGHT);
     private final ActivityResultLauncher<Intent> qwenPicker = documentLauncher(DocumentRequest.IMPORT_QWEN);
+    private final ActivityResultLauncher<Intent> manualTranslationPicker =
+            documentLauncher(DocumentRequest.IMPORT_MANUAL_TRANSLATION);
     private String pendingTranscriptExport;
     private String pendingVoskImport;
     private String pendingModelExport;
@@ -1925,6 +1927,8 @@ public final class MainActivity extends ComponentActivity {
                 savePlaybackSession();
                 openVideo(uri, restored, true, data.getFlags());
             });
+        } else if (request == DocumentRequest.IMPORT_MANUAL_TRANSLATION) {
+            showManualTranslationInput(uri);
         } else if (request == DocumentRequest.OPEN_SUBTITLES && hasVideo) {
             LinearLayout form = form();
             List<String> codes = targetLanguages();
@@ -3649,12 +3653,7 @@ public final class MainActivity extends ComponentActivity {
                             send.setClipData(android.content.ClipData.newRawUri(file.getName(), uri));
                             startActivity(Intent.createChooser(send, "Chia sẻ transcript và bản dịch"));
                         } else {
-                            pendingTranscriptExport = file.getParentFile().getName() + "/" + file.getName();
-                            Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                                    .addCategory(Intent.CATEGORY_OPENABLE)
-                                    .setType(format.mimeType)
-                                    .putExtra(Intent.EXTRA_TITLE, file.getName());
-                            transcriptExporter.launch(create);
+                            openTranscriptDestination(file, format.mimeType);
                         }
                     } catch (RuntimeException error) {
                         if (!share) pendingTranscriptExport = null;
@@ -3667,6 +3666,19 @@ public final class MainActivity extends ComponentActivity {
                 });
             }
         });
+    }
+
+    private void openTranscriptDestination(File file, String mimeType) {
+        pendingTranscriptExport = file.getParentFile().getName() + "/" + file.getName();
+        try {
+            transcriptExporter.launch(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(mimeType)
+                    .putExtra(Intent.EXTRA_TITLE, file.getName()));
+        } catch (RuntimeException error) {
+            finishTranscriptExport(null);
+            throw error;
+        }
     }
 
     private void finishTranscriptExport(Uri destination) {
@@ -5351,7 +5363,20 @@ public final class MainActivity extends ComponentActivity {
             return true;
         });
         menu.add("Dán bản dịch").setOnMenuItemClickListener(item -> {
-            showManualTranslationInput();
+            showManualTranslationInput(null);
+            return true;
+        });
+        menu.add("Xuất bản gốc (.txt)").setOnMenuItemClickListener(item -> {
+            exportManualTranscript();
+            return true;
+        });
+        menu.add("Nhập bản dịch (.txt)").setOnMenuItemClickListener(item -> {
+            try {
+                manualTranslationPicker.launch(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain"));
+            } catch (RuntimeException error) {
+                showStatus("Không thể mở trình chọn tệp.");
+            }
             return true;
         });
         menu.show();
@@ -5367,12 +5392,46 @@ public final class MainActivity extends ComponentActivity {
             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Transcript AI Player", text));
             showStatus("Đã sao chép " + cues.size() + " câu để dịch thủ công.");
         } catch (RuntimeException error) {
-            showStatus("Không thể sao chép toàn bộ transcript vào bộ nhớ tạm.");
+            showStatus("Không thể sao chép toàn bộ transcript. Hãy chọn Xuất bản gốc (.txt).");
         }
     }
 
-    private void showManualTranslationInput() {
+    private void exportManualTranscript() {
         if (!canUseManualTranslation()) return;
+        String video = currentVideo.toString();
+        String videoName = title.getText().toString();
+        List<TranscriptCue> cues = copyManualTranslationCues();
+        storageIo.execute(() -> {
+            try {
+                File file = TranscriptExport.stage(getCacheDir(), videoName, "dich-thu-cong.txt",
+                        ManualTranscriptTranslation.export(video, cues));
+                main.post(() -> {
+                    if (destroyed) return;
+                    try {
+                        openTranscriptDestination(file, "text/plain");
+                    } catch (RuntimeException error) {
+                        storageMessage("Không thể mở trình lưu tệp.");
+                    }
+                });
+            } catch (java.io.IOException | RuntimeException error) {
+                main.post(() -> {
+                    if (!destroyed) storageMessage("Không thể tạo tệp dịch thủ công.");
+                });
+            }
+        });
+    }
+
+    private List<TranscriptCue> copyManualTranslationCues() {
+        List<TranscriptCue> cues = new ArrayList<>();
+        for (TranscriptCue cue : session.completedCues()) cues.add(cue.copy());
+        return cues;
+    }
+
+    private void showManualTranslationInput(Uri document) {
+        if (!canUseManualTranslation()) {
+            if (document != null) showStatus("Hãy mở video có transcript trước khi nhập bản dịch.");
+            return;
+        }
         Uri video = currentVideo;
         long version = session.transcriptVersion();
         String defaultTarget = session.targetLanguage == null ? settings.targetLanguage : session.targetLanguage;
@@ -5382,21 +5441,24 @@ public final class MainActivity extends ComponentActivity {
         Spinner language = languages(fields, "Ngôn ngữ bản dịch", codes, defaultTarget);
         styleLanguagePicker(language);
         TextView instruction = new TextView(this);
-        instruction.setText("Dán toàn bộ bản dịch, gồm dòng mã AI-PLAYER, mã từng câu và mốc thời gian.");
+        instruction.setText(document == null
+                ? "Dán toàn bộ bản dịch, gồm dòng mã AI-PLAYER, mã từng câu và mốc thời gian."
+                : "Tệp TXT UTF-8 phải giữ dòng mã AI-PLAYER, mã từng câu và mốc thời gian.");
         fields.addView(instruction);
         EditText input = new EditText(this);
         input.setHint("Bản dịch đầy đủ");
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         input.setMinLines(5);
         input.setMaxLines(8);
-        fields.addView(input);
-        AlertDialog dialog = sheet("Dán bản dịch thủ công", fields)
+        if (document == null) fields.addView(input);
+        AlertDialog.Builder builder = sheet(document == null ? "Dán bản dịch thủ công" : "Nhập bản dịch từ tệp", fields)
                 .setNegativeButton("Hủy", null)
-                .setNeutralButton("Dán", null)
-                .setPositiveButton("Kiểm tra", null).create();
+                .setPositiveButton("Kiểm tra", null);
+        if (document == null) builder.setNeutralButton("Dán", null);
+        AlertDialog dialog = builder.create();
         dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         showSheet(dialog);
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
+        if (document == null) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
             android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
             android.content.ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
             CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
@@ -5408,23 +5470,77 @@ public final class MainActivity extends ComponentActivity {
         });
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             if (!isCurrentManualTranslation(video, version)) {
-                input.setError("Video hoặc transcript đã thay đổi. Hãy mở lại mục Dịch thủ công.");
+                instruction.setText("Video hoặc transcript đã thay đổi. Hãy mở lại mục Dịch thủ công.");
                 return;
             }
-            List<TranscriptCue> cues = session.completedCues();
-            ManualTranscriptTranslation.Validation result =
-                    ManualTranscriptTranslation.validate(input.getText().toString(), video.toString(), cues);
-            String summary = result.validCount + "/" + cues.size() + " câu hợp lệ";
-            if (!result.errors.isEmpty()) {
-                PlayerAppearance.showDialog(new PlayerAppearance.DialogBuilder(this, settings)
-                        .setTitle(summary)
-                        .setItems(result.errors.toArray(new String[0]), null)
-                        .setPositiveButton("Sửa bản dán", null).create(), settings);
-                return;
-            }
+            List<TranscriptCue> cues = copyManualTranslationCues();
+            String pasted = document == null ? input.getText().toString() : null;
             String target = codes.get(language.getSelectedItemPosition());
-            showManualTranslationPreview(dialog, video, version, target, cues, result.translations, summary);
+            Button check = (Button) view;
+            Button paste = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+            setManualTranslationChecking(check, paste, input, language, true);
+            storageIo.execute(() -> {
+                try {
+                    String text = document == null ? pasted : readManualTranslation(document);
+                    ManualTranscriptTranslation.Validation result =
+                            ManualTranscriptTranslation.validate(text, video.toString(), cues);
+                    String[] rows = result.errors.isEmpty() ? new String[cues.size()] : result.errors.toArray(new String[0]);
+                    int replaced = 0;
+                    if (result.errors.isEmpty()) {
+                        for (int index = 0; index < cues.size(); index++) {
+                            TranscriptCue cue = cues.get(index);
+                            if (cue.hasTranslation()) replaced++;
+                            rows[index] = ManualTranscriptTranslation.range(cue) + "\nGốc: " + cue.sourceText
+                                    + "\nDịch: " + result.translations.get(index);
+                        }
+                    }
+                    String summary = result.validCount + "/" + cues.size() + " câu hợp lệ"
+                            + (replaced == 0 ? "" : " · Thay thế " + replaced + " câu đã dịch");
+                    main.post(() -> {
+                        if (destroyed || !dialog.isShowing()) return;
+                        setManualTranslationChecking(check, paste, input, language, false);
+                        if (!isCurrentManualTranslation(video, version)) {
+                            instruction.setText("Video hoặc transcript đã thay đổi. Hãy mở lại mục Dịch thủ công.");
+                        } else if (!result.errors.isEmpty()) {
+                            PlayerAppearance.showDialog(new PlayerAppearance.DialogBuilder(this, settings)
+                                    .setTitle(summary).setItems(rows, null)
+                                    .setPositiveButton("Quay lại", null).create(), settings);
+                        } else {
+                            showManualTranslationPreview(dialog, video, version, target, cues,
+                                    result.translations, summary, rows);
+                        }
+                    });
+                } catch (java.io.IOException | SecurityException error) {
+                    main.post(() -> {
+                        if (destroyed || !dialog.isShowing()) return;
+                        setManualTranslationChecking(check, paste, input, language, false);
+                        instruction.setText("Không thể đọc tệp bản dịch. Hãy chọn tệp TXT UTF-8 hợp lệ.");
+                    });
+                }
+            });
         });
+    }
+
+    private void setManualTranslationChecking(Button check, Button paste, EditText input, Spinner language,
+                                              boolean checking) {
+        check.setEnabled(!checking);
+        check.setText(checking ? "Đang kiểm tra…" : "Kiểm tra");
+        if (paste != null) paste.setEnabled(!checking);
+        input.setEnabled(!checking);
+        language.setEnabled(!checking);
+    }
+
+    private String readManualTranslation(Uri document) throws java.io.IOException {
+        java.io.InputStream stream = getContentResolver().openInputStream(document);
+        if (stream == null) throw new java.io.IOException("Document stream unavailable");
+        try (java.io.Reader reader = new java.io.InputStreamReader(stream,
+                java.nio.charset.StandardCharsets.UTF_8.newDecoder())) {
+            StringBuilder text = new StringBuilder();
+            char[] buffer = new char[8192];
+            int count;
+            while ((count = reader.read(buffer)) != -1) text.append(buffer, 0, count);
+            return text.toString();
+        }
     }
 
     private boolean isCurrentManualTranslation(Uri video, long version) {
@@ -5432,25 +5548,16 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void showManualTranslationPreview(AlertDialog input, Uri video, long version, String target,
-                                              List<TranscriptCue> cues, List<String> translations, String summary) {
-        List<TranscriptCue> previewCues = new ArrayList<>(cues);
-        String[] rows = new String[cues.size()];
-        int replaced = 0;
-        for (int index = 0; index < cues.size(); index++) {
-            TranscriptCue cue = cues.get(index);
-            if (cue.hasTranslation()) replaced++;
-            rows[index] = ManualTranscriptTranslation.range(cue)
-                    + "\nGốc: " + cue.sourceText + "\nDịch: " + translations.get(index);
-        }
-        String title = summary + (replaced == 0 ? "" : " · Thay thế " + replaced + " câu đã dịch");
+                                              List<TranscriptCue> cues, List<String> translations,
+                                              String summary, String[] rows) {
         AlertDialog preview = new PlayerAppearance.DialogBuilder(this, settings)
-                .setTitle(title)
+                .setTitle(summary)
                 .setItems(rows, null)
                 .setNegativeButton("Quay lại", null)
                 .setPositiveButton("Áp dụng", null).create();
         PlayerAppearance.showDialog(preview, settings);
         preview.getListView().setOnItemClickListener((list, view, index, id) -> {
-            if (isCurrentManualTranslation(video, version)) playImprovementCue(preview, previewCues.get(index));
+            if (isCurrentManualTranslation(video, version)) playImprovementCue(preview, cues.get(index));
         });
         preview.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             if (!isCurrentManualTranslation(video, version)

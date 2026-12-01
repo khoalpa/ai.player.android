@@ -15,10 +15,7 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class ContextTranslationClientTest {
-    @Test public void cpuRuntimeAvailabilityDoesNotDependOnVulkan() {
-        assertTrue(ContextTranslationClient.isCpuRuntimeAvailable(true, false));
-        assertTrue(ContextTranslationClient.isCpuRuntimeAvailable(true, true));
-        assertFalse(ContextTranslationClient.isCpuRuntimeAvailable(false, true));
+    @Test public void runtimeUnavailableMessageDistinguishesUnsupportedAbiFromMissingCpuRuntime() {
         assertEquals("Qwen cần thiết bị ARM64.",
                 ContextTranslationClient.runtimeUnavailableMessage(false, true));
         assertEquals("Bản cài đặt này thiếu bộ chạy Qwen CPU (ARM64).",

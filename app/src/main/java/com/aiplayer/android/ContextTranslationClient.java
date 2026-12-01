@@ -213,6 +213,12 @@ final class ContextTranslationClient implements AutoCloseable {
         return NativeBackend.STATUS.cpuAvailable();
     }
 
+    static String runtimeUnavailableMessage(boolean arm64Supported, boolean cpuAvailable) {
+        if (!arm64Supported) return "Qwen cần thiết bị ARM64.";
+        if (!cpuAvailable) return "Bản cài đặt này thiếu bộ chạy Qwen CPU (ARM64).";
+        return null;
+    }
+
     static QwenRuntime.Failure runtimeFailure() {
         return NativeBackend.STATUS.failure;
     }
