@@ -136,14 +136,14 @@ final class VoskModelStore {
                 } catch (Exception ex) {
                     if (callback.isCancelled()) return;
                     deleteRecursive(modelDir);
-                    callback.onStatus("Model Vosk bị lỗi. Đang tải lại...");
+                    callback.onStatus(UiText.label("models.vosk_retry"));
                     downloadAndOpen(spec, modelDir, callback);
                 }
             });
             return;
         }
         if (assetExists(spec.assetName)) {
-            callback.onStatus("Đang nạp model Vosk từ assets/" + spec.assetName + "...");
+            callback.onStatus(UiText.label("models.vosk_bundled_loading", "model", spec.assetName));
             StorageService.unpack(
                     context,
                     spec.assetName,
@@ -154,14 +154,14 @@ final class VoskModelStore {
                     },
                     exception -> {
                         if (!callback.isCancelled()) executor.execute(() -> {
-                            callback.onStatus("Không nạp được model đóng gói. Đang tải model thay thế...");
+                            callback.onStatus(UiText.label("models.vosk_bundled_retry"));
                             downloadAndOpen(spec, modelDir, callback);
                         });
                     }
             );
             return;
         }
-        callback.onStatus("Đang tải model Vosk " + spec.assetName + " lần đầu...");
+        callback.onStatus(UiText.label("models.vosk_first_download", "model", spec.assetName));
         executor.execute(() -> downloadAndOpen(spec, modelDir, callback));
     }
 
@@ -192,21 +192,22 @@ final class VoskModelStore {
             try (InputStream raw = new ModelDownloadStream(conn.getInputStream(), total, callback::isCancelled,
                     percent -> {
                         callback.onDownloadProgress(percent);
-                        callback.onStatus("Đang tải và giải nén model Vosk " + spec.assetName + ": " + percent + "%");
+                        callback.onStatus(UiText.label("models.vosk_unpacking",
+                                "model", spec.assetName, "percent", String.valueOf(percent)));
                     });
                  ZipInputStream zip = new ZipInputStream(raw)) {
                 extractArchive(zip, tempDir, null, callback);
             }
             checkCancelled(callback);
-            if (!isModelReady(tempDir)) throw new IOException("Model archive is incomplete");
+            if (!isModelReady(tempDir)) throw new IOException(UiText.label("models.vosk_zip_incomplete"));
             callback.onModelStage("Nạp model Vosk");
-            callback.onStatus("Đang nạp model Vosk " + spec.assetName + "...");
+            callback.onStatus(UiText.label("models.vosk_loading", "model", spec.assetName));
             deleteRecursive(modelDir);
             if (!tempDir.renameTo(modelDir)) {
-                throw new IllegalStateException("Không lưu được model Vosk");
+                throw new IllegalStateException(UiText.label("models.vosk_save_failed"));
             }
             if (!isModelReady(modelDir)) {
-                throw new IllegalStateException("Model tải về thiếu conf/model.conf");
+                throw new IllegalStateException(UiText.label("models.vosk_zip_incomplete"));
             }
             openModel(modelDir, callback, "download");
         } catch (Exception ex) {
@@ -289,7 +290,7 @@ final class VoskModelStore {
         while ((entry = zip.getNextEntry()) != null) {
             checkCancelled(callback);
             if (expectedRoot != null && !entry.getName().startsWith(expectedRoot + "/")) {
-                throw new IOException("Hãy chọn gói Vosk đúng phiên bản: " + expectedRoot + ".zip");
+                throw new IOException(UiText.label("models.vosk_wrong_package", "file", expectedRoot + ".zip"));
             }
             String strippedName = stripTopFolder(entry.getName());
             if (strippedName.isEmpty()) {

@@ -78,15 +78,13 @@ final class VideoSession {
     private String translationGlossary = "";
     boolean translationModelUnavailable;
     enum Task {
-        TRANSCRIPT("Đang tạo transcript…", "Transcript đã sẵn sàng"),
-        TRANSLATION("Đang dịch…", "Bản dịch đã sẵn sàng");
+        TRANSCRIPT("Đang tạo transcript…"),
+        TRANSLATION("Đang dịch…");
 
         final String runningLabel;
-        final String readyLabel;
 
-        Task(String runningLabel, String readyLabel) {
+        Task(String runningLabel) {
             this.runningLabel = runningLabel;
-            this.readyLabel = readyLabel;
         }
     }
 
@@ -560,7 +558,7 @@ final class VideoSession {
         if (attempted) {
             failedTask = result.isEmpty() ? Task.TRANSCRIPT : null;
             unsuccessfulTask = failedTask;
-            if (failedTask != null) taskError = "\nLỗi gần nhất · Không tạo được transcript";
+            if (failedTask != null) taskError = "\n" + UiText.label("task.asr_latest_error");
             failedTarget = null;
             transcriptVersion++;
         }

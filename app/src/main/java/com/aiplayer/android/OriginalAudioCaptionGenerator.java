@@ -60,7 +60,7 @@ final class OriginalAudioCaptionGenerator {
 
     void generate(Uri videoUri, int audioTrack, String sourceLanguage, Callback callback) {
         if (videoUri == null) {
-            callback.onFinished(new ArrayList<>(), "Chưa có video cục bộ để tạo caption từ âm gốc.");
+            callback.onFinished(new ArrayList<>(), UiText.label("task.asr_local_video_required"));
             return;
         }
         Timing timing = new Timing();
@@ -154,7 +154,7 @@ final class OriginalAudioCaptionGenerator {
             MediaFormat audioFormat = extractor.getTrackFormat(audioTrack);
             String mime = audioFormat.getString(MediaFormat.KEY_MIME);
             if (mime == null || !mime.startsWith("audio/")) {
-                callback.onFinished(cues, "Video này không có track âm thanh để tạo caption.");
+                callback.onFinished(cues, UiText.label("task.asr_no_audio"));
                 return;
             }
             int channelCount = audioFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)
@@ -183,10 +183,10 @@ final class OriginalAudioCaptionGenerator {
             recordFirstCue(cues, timing);
             outcome = cues.isEmpty() ? "empty" : "complete";
             callback.onFinished(cues, cues.isEmpty()
-                    ? "Không nhận được lời nói từ âm gốc."
-                    : "Đã tạo " + cues.size() + " caption từ âm gốc bằng Vosk offline.");
+                    ? UiText.label("task.asr_no_speech")
+                    : UiText.label("task.asr_complete", "count", String.valueOf(cues.size())));
         } catch (Exception ex) {
-            callback.onFinished(new ArrayList<>(), "Không tạo được caption từ âm gốc: " + ex.getMessage());
+            callback.onFinished(new ArrayList<>(), UiText.label("task.asr_failed", "detail", ex.getMessage()));
         } finally {
             if (decoder != null) {
                 try {
@@ -283,7 +283,7 @@ final class OriginalAudioCaptionGenerator {
                                 now - lastReportAt);
                         lastReportAt = now;
                         lastStatusMs = lastTimeMs;
-                        callback.onStatus("Dang nhan dang am goc " + formatTime(lastTimeMs) + "...");
+                        callback.onStatus(UiText.label("task.asr_recognizing", "time", formatTime(lastTimeMs)));
                     }
                     timing.audioMs = lastTimeMs;
                     started = SystemClock.elapsedRealtimeNanos();

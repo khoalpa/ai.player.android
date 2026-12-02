@@ -28,7 +28,7 @@ final class InterfaceLanguages {
     private static final int MAX_BYTES = 512 * 1024;
     private static final Pattern ID = Pattern.compile("[a-z]{2,8}(?:-[a-z0-9]{2,8}){0,4}");
     private static final Pattern KEY = Pattern.compile("[a-z][a-z0-9_]*(?:\\.[a-z0-9_]+)*");
-    private static final Pattern VARIABLE = Pattern.compile("\\{[a-z][a-z0-9_]*}");
+    private static final Pattern VARIABLE = Pattern.compile("\\{[a-z][a-z0-9_]*\\}");
     private static final String SELECTED = "selected";
 
     static final class Pack {
