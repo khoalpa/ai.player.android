@@ -85,7 +85,8 @@ import androidx.media3.ui.PlayerView;
 public final class MainActivity extends ComponentActivity {
     private enum DocumentRequest {
         OPEN_VIDEO, OPEN_SUBTITLES, EXPORT_TRANSCRIPT, EXPORT_MODEL, IMPORT_M2M_MODEL, IMPORT_VOSK_MODEL,
-        IMPORT_M2M_LARGE_MODEL, IMPORT_QWEN_LIGHT, IMPORT_QWEN, IMPORT_MANUAL_TRANSLATION
+        IMPORT_M2M_LARGE_MODEL, IMPORT_QWEN_LIGHT, IMPORT_QWEN, IMPORT_MANUAL_TRANSLATION,
+        IMPORT_INTERFACE_LANGUAGE, EXPORT_INTERFACE_LANGUAGE
     }
 
     private final ActivityResultLauncher<Intent> videoPicker = documentLauncher(DocumentRequest.OPEN_VIDEO);
@@ -102,6 +103,12 @@ public final class MainActivity extends ComponentActivity {
     private String pendingTranscriptExport;
     private String pendingVoskImport;
     private String pendingModelExport;
+    private final ActivityResultLauncher<Intent> interfaceLanguageImporter =
+            documentLauncher(DocumentRequest.IMPORT_INTERFACE_LANGUAGE);
+    private final ActivityResultLauncher<Intent> interfaceLanguageExporter =
+            documentLauncher(DocumentRequest.EXPORT_INTERFACE_LANGUAGE);
+    private String pendingInterfaceLanguageExport;
+    private InterfaceLanguages interfaceLanguages;
     private final Handler main = new Handler(Looper.getMainLooper());
     private static final long STATUS_TIMEOUT_MS = 4_000L;
     private static final long CONTROLS_TIMEOUT_MS = 3_000L;
@@ -189,8 +196,8 @@ public final class MainActivity extends ComponentActivity {
         }
         AlertDialog.Builder builder = new PlayerAppearance.DialogBuilder(this, settings)
                 .setTitle(review.sameLanguage ? "Chọn câu đã sửa cần giữ" : "Duyệt transcript đổi ngôn ngữ")
-                .setNegativeButton("Giữ bản hiện tại", (dialog, which) -> session.resolveTranscriptReview(review, null))
-                .setPositiveButton("Áp dụng bản mới", (dialog, which) -> {
+                .setNegativeButton(ui("transcript.keep_current"), (dialog, which) -> session.resolveTranscriptReview(review, null))
+                .setPositiveButton(ui("transcript.apply_new"), (dialog, which) -> {
                     List<TranscriptCue> retained = new ArrayList<>();
                     for (int i = 0; i < keep.length; i++) {
                         if (keep[i]) retained.add(review.conflicts.get(i));
@@ -312,6 +319,7 @@ public final class MainActivity extends ComponentActivity {
     @Override
     protected void onCreate(Bundle state) {
         settings = AppSettings.load(this);
+        interfaceLanguages = new InterfaceLanguages(this);
         selectTheme();
         super.onCreate(state);
         appUpdates = new AppUpdates(this, () -> !hasVideo && settingsScreen == null
@@ -330,6 +338,7 @@ public final class MainActivity extends ComponentActivity {
         if (state != null) pendingTranscriptExport = state.getString("pendingTranscriptExport");
         if (state != null) pendingVoskImport = state.getString("pendingVoskImport");
         if (state != null) pendingModelExport = state.getString("pendingModelExport");
+        if (state != null) pendingInterfaceLanguageExport = state.getString("pendingInterfaceLanguageExport");
         orientation = getResources().getConfiguration().orientation;
         sessionStore = new PlaybackSessionStore(this);
         work = VideoWork.obtain(this);
@@ -464,11 +473,11 @@ public final class MainActivity extends ComponentActivity {
         if (media == null) return;
         final Uri shared = media;
         ++openRequest; // Do not restore a previous playback session over the incoming video.
-        new PlayerAppearance.DialogBuilder(this, settings).setTitle("Nhập video được chia sẻ")
+        new PlayerAppearance.DialogBuilder(this, settings).setTitle(ui("player.import_shared"))
                 .setMessage("Lưu một bản sao video vào Video đã lưu của AI Player? Không cần nhập tài khoản hoặc mật khẩu Telegram.")
-                .setNegativeButton("Hủy", null)
-                .setPositiveButton("Nhập video", (dialog, which) -> {
-                    showStatus("Đang nhập video được chia sẻ...");
+                .setNegativeButton(ui("common.cancel"), null)
+                .setPositiveButton(ui("player.import_video"), (dialog, which) -> {
+                    showStatus(ui("player.importing_shared"));
                     new SharedVideoImporter(this).importVideo(shared, (file, error) -> {
                         if (destroyed) return;
                         if (error != null) {
@@ -476,9 +485,9 @@ public final class MainActivity extends ComponentActivity {
                             return;
                         }
                         refreshVisibleStorage();
-                        new PlayerAppearance.DialogBuilder(this, settings).setTitle("Đã lưu video")
-                                .setMessage(videoStore.displayName(file)).setNegativeButton("Đóng", null)
-                                .setPositiveButton("Mở video", (d, w) -> openSavedVideo(file)).show();
+                        new PlayerAppearance.DialogBuilder(this, settings).setTitle(ui("player.video_saved"))
+                                .setMessage(videoStore.displayName(file)).setNegativeButton(ui("common.close"), null)
+                                .setPositiveButton(ui("home.open"), (d, w) -> openSavedVideo(file)).show();
                     });
                 }).show();
     }
@@ -501,38 +510,38 @@ public final class MainActivity extends ComponentActivity {
         title.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         title.setPadding(dp(8), 0, dp(4), 0);
         chrome.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        openSource = iconButton(chrome, R.drawable.ic_control_open, "Mở video", false,
+        openSource = iconButton(chrome, R.drawable.ic_control_open, ui("home.open"), false,
                 this::showVideoSources);
         homeLogo = getDrawable(R.mipmap.ic_launcher).mutate();
         homeLogo.setBounds(0, 0, dp(28), dp(28));
         title.setCompoundDrawablePadding(dp(10));
-        Button optionsMenu = iconButton(chrome, R.drawable.ic_control_more, "Tùy chọn", false, null);
+        Button optionsMenu = iconButton(chrome, R.drawable.ic_control_more, ui("common.options"), false, null);
         optionsMenu.setOnClickListener(anchor -> {
             PlayerPopupMenu popup = new PlayerPopupMenu(anchor, settings);
             int applicationGroup = hasVideo ? 1 : 0;
             if (hasVideo) {
-                popup.add("Tùy chọn xử lý").setOnMenuItemClickListener(item -> {
+                popup.add(ui("player.processing")).setOnMenuItemClickListener(item -> {
                     showVideoProcessing();
                     return true;
                 });
-                popup.add("Hướng màn hình").setOnMenuItemClickListener(item -> {
+                popup.add(ui("player.orientation")).setOnMenuItemClickListener(item -> {
                     showPlaybackOrientation();
                     return true;
                 });
-                popup.add("Nhập phụ đề (SRT/VTT)").setEnabled(!session.busy)
+                popup.add(ui("player.import_subtitles")).setEnabled(!session.busy)
                         .setOnMenuItemClickListener(item -> { pick(subtitlePicker, "*/*"); return true; });
-                popup.add("Đổi ngôn ngữ dịch")
+                popup.add(ui("player.change_translation"))
                         .setEnabled(session.targetLanguage != null && !session.busy)
                         .setOnMenuItemClickListener(item -> { chooseTranslationLanguage(); return true; });
-                popup.add("Tạo lại transcript")
+                popup.add(ui("player.regenerate"))
                         .setEnabled(!session.tracks.isEmpty() && !session.cues.isEmpty() && !session.busy)
                         .setOnMenuItemClickListener(item -> { chooseTrack(); return true; });
             }
-            popup.add(applicationGroup, "Cài đặt").setOnMenuItemClickListener(item -> {
+            popup.add(applicationGroup, ui("settings.title")).setOnMenuItemClickListener(item -> {
                 showSettings();
                 return true;
             });
-            popup.add(applicationGroup, "Hướng dẫn").setOnMenuItemClickListener(item -> {
+            popup.add(applicationGroup, ui("settings.guide")).setOnMenuItemClickListener(item -> {
                 showGuide(false);
                 return true;
             });
@@ -648,20 +657,20 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(-1, dp(4));
         progressParams.topMargin = dp(6);
         feedbackContent.addView(progress, progressParams);
-        manageStorageStatus = iconButton(feedback, R.drawable.ic_control_info, "Dữ liệu và bộ nhớ",
+        manageStorageStatus = iconButton(feedback, R.drawable.ic_control_info, ui("settings.storage"),
                 false, this::openStorageFromDownload);
         manageStorageStatus.setVisibility(View.GONE);
-        statusDetails = compactButton(feedback, "Chi tiết", () -> {
+        statusDetails = compactButton(feedback, ui("common.details"), () -> {
             String message = status.getText().toString();
             AlertDialog.Builder details = new PlayerAppearance.DialogBuilder(this, settings)
-                    .setTitle("Trạng thái xử lý").setMessage(message).setNegativeButton("Đóng", null);
+                    .setTitle(ui("player.processing_status")).setMessage(message).setNegativeButton(ui("common.close"), null);
             if (StorageSpace.isLowSpace(message)) {
-                details.setPositiveButton("Quản lý bộ nhớ", (dialog, which) -> openStorageFromDownload());
+                details.setPositiveButton(ui("storage.manage"), (dialog, which) -> openStorageFromDownload());
             }
             showSheet(details);
         });
         statusDetails.setVisibility(View.GONE);
-        dismissStatus = iconButton(feedback, R.drawable.ic_control_cancel, "Đóng thông báo",
+        dismissStatus = iconButton(feedback, R.drawable.ic_control_cancel, ui("common.dismiss"),
                 false, () -> showStatus(""));
         jumpToTranslation = iconButton(feedback, R.drawable.ic_control_follow_translation,
                 "Đến câu đang dịch", false, this::jumpToActiveTranslation);
@@ -681,18 +690,18 @@ public final class MainActivity extends ComponentActivity {
         missingTranslationNotice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         actions.addView(missingTranslationNotice);
         LinearLayout actionButtons = row(actions);
-        primary = button(actionButtons, "Tạo transcript", this::primaryAction);
+        primary = button(actionButtons, ui("transcript.create"), this::primaryAction);
         stylePrimaryButton(primary);
-        repairMissingTranslation = button(actionButtons, "Dịch tiếp", this::retryMissingTranslations);
-        skipMissingTranslation = button(actionButtons, "Bỏ qua", () -> {
+        repairMissingTranslation = button(actionButtons, ui("transcript.continue_translation"), this::retryMissingTranslations);
+        skipMissingTranslation = button(actionButtons, ui("common.skip"), () -> {
             skippedTranslationVersion = session.transcriptVersion();
             showStatus("");
             updateControls(null);
         });
         shortcuts = row(playbackFooter);
-        subtitlesButton = iconButton(shortcuts, R.drawable.ic_control_captions, "Phụ đề", true, () -> showMode(false));
-        speechButton = iconButton(shortcuts, R.drawable.ic_control_mute, "Phát âm", true, () -> showMode(true));
-        transcript = iconButton(shortcuts, R.drawable.ic_control_transcript, "Mở transcript", true,
+        subtitlesButton = iconButton(shortcuts, R.drawable.ic_control_captions, ui("player.subtitles"), true, () -> showMode(false));
+        speechButton = iconButton(shortcuts, R.drawable.ic_control_mute, ui("transcript.speak"), true, () -> showMode(true));
+        transcript = iconButton(shortcuts, R.drawable.ic_control_transcript, ui("transcript.open"), true,
                 this::toggleTranscript);
         transcript.setText("Transcript");
         buildTranscript(playbackArea);
@@ -810,7 +819,7 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout controls = (LinearLayout) fullscreenButton.getParent();
         ImageButton rotate = new ImageButton(this);
         rotate.setImageResource(R.drawable.ic_control_rotate);
-        rotate.setContentDescription("Xoay ngang/dọc");
+        rotate.setContentDescription(ui("player.rotate"));
         rotate.setOnClickListener(button -> onRotate.run());
         controls.addView(rotate, controls.indexOfChild(fullscreenButton),
                 new LinearLayout.LayoutParams(dp(48), dp(48)));
@@ -831,13 +840,13 @@ public final class MainActivity extends ComponentActivity {
             if (modes[i] == getRequestedOrientation()) selected = i;
         }
         new PlayerAppearance.DialogBuilder(this, settings)
-                .setTitle("Hướng màn hình")
+                .setTitle(ui("player.orientation"))
                 .setSingleChoiceItems(new String[]{"Theo hệ thống", "Dọc", "Ngang"}, selected,
                         (dialog, which) -> {
                             dialog.dismiss();
                             setRequestedOrientation(modes[which]);
                         })
-                .setNegativeButton("Đóng", null)
+                .setNegativeButton(ui("common.close"), null)
                 .show();
     }
 
@@ -938,8 +947,9 @@ public final class MainActivity extends ComponentActivity {
         setControlIcon(button, icon, settings.textSize(20));
         button.setCompoundDrawableTintList(PlayerAppearance.controlIconTint(button.getContext()));
         button.setSelected(button.isEnabled() && mode != CueTimeline.Mode.OFF);
-        button.setText(label + " · " + MODES.get(button.isEnabled() ? mode.ordinal() : 0));
-        describeControl(button, label + ": " + (button.isEnabled() ? MODES.get(mode.ordinal())
+        List<String> modes = modeLabels();
+        button.setText(label + " · " + modes.get(button.isEnabled() ? mode.ordinal() : 0));
+        describeControl(button, label + ": " + (button.isEnabled() ? modes.get(mode.ordinal())
                 : "chưa có transcript"));
     }
 
@@ -964,7 +974,7 @@ public final class MainActivity extends ComponentActivity {
     private void showVideoSources() {
         OpenSourceSheet sheet = new OpenSourceSheet(this, settings, "Mở video");
         addVideoSource(sheet, "Chọn tệp trên thiết bị", R.drawable.ic_control_open, this::openPicker);
-        addVideoSource(sheet, "Tải video từ URL", R.drawable.ic_control_download, this::showDownloadDialog);
+        addVideoSource(sheet, ui("player.download_url"), R.drawable.ic_control_download, this::showDownloadDialog);
         addVideoSource(sheet, "Mở liên kết Telegram", R.drawable.ic_control_telegram,
                 () -> telegramContent().input());
         addVideoSource(sheet, "Video đã lưu", R.drawable.ic_control_library, this::showSavedVideos);
@@ -1019,10 +1029,10 @@ public final class MainActivity extends ComponentActivity {
         if (telegramSession != null && telegramSession.isNativeAvailable()) {
             if (telegramConnectionError == null && showTelegramCredential(telegramSession.authorizationState())) return;
             new PlayerAppearance.DialogBuilder(this, settings)
-                    .positiveRole(PlayerAppearance.ButtonRole.CONFIRM_DELETE).setTitle("Tài khoản Telegram")
+                    .positiveRole(PlayerAppearance.ButtonRole.CONFIRM_DELETE).setTitle(ui("settings.telegram"))
                     .setMessage("Nếu cần đổi API ID hoặc API hash, hãy xóa cấu hình đã lưu rồi kết nối lại.")
-                    .setNegativeButton("Đóng", null)
-                    .setPositiveButton("Xóa cấu hình API", (d, w) -> {
+                    .setNegativeButton(ui("common.close"), null)
+                    .setPositiveButton(ui("telegram.clear_api"), (d, w) -> {
                         new TelegramApiCredentialStore(this).clear();
                         if (telegramSession instanceof TdJsonTelegramSessionClient)
                             ((TdJsonTelegramSessionClient) telegramSession).closeTransport();
@@ -1038,11 +1048,11 @@ public final class MainActivity extends ComponentActivity {
             boolean supportsTdlibAbi = android.os.Process.is64Bit()
                     && java.util.Arrays.asList(android.os.Build.SUPPORTED_64_BIT_ABIS).contains("arm64-v8a");
             new PlayerAppearance.DialogBuilder(this, settings)
-                    .setTitle(supportsTdlibAbi ? "Không tải được TDLib" : "Thiết bị chưa hỗ trợ đăng nhập Telegram")
+                    .setTitle(supportsTdlibAbi ? ui("telegram.native_error") : ui("telegram.unsupported"))
                     .setMessage(supportsTdlibAbi
                             ? "Hãy cài bản AI Player có thư viện TDLib dành cho ARM64 để đăng nhập Telegram."
                             : "Bản AI Player này cần chạy ở chế độ ARM64 để đăng nhập Telegram. Bạn vẫn có thể xem bài công khai hoặc chọn Mở trong Telegram.")
-                    .setNegativeButton("Đóng", null).show();
+                    .setNegativeButton(ui("common.close"), null).show();
             return;
         }
 
@@ -1056,10 +1066,10 @@ public final class MainActivity extends ComponentActivity {
         hash.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         form.addView(hash);
-        new PlayerAppearance.DialogBuilder(this, settings).setTitle("Kết nối Telegram TDLib")
+        new PlayerAppearance.DialogBuilder(this, settings).setTitle(ui("telegram.connect"))
                 .setMessage("Sử dụng API ID/hash ứng dụng của bạn. Không chia sẻ API hash hay mã xác minh trong tin nhắn hoặc log.")
-                .setView(form).setNegativeButton("Hủy", null)
-                .setPositiveButton("Tiếp tục", (dialog, which) -> {
+                .setView(form).setNegativeButton(ui("common.cancel"), null)
+                .setPositiveButton(ui("common.continue"), (dialog, which) -> {
                     int apiId;
                     try {
                         apiId = Integer.parseInt(id.getText().toString().trim());
@@ -1087,10 +1097,10 @@ public final class MainActivity extends ComponentActivity {
     private void confirmTelegramLogout() {
         TelegramSessionClient client = telegramSession;
         new PlayerAppearance.DialogBuilder(this, settings)
-                .positiveRole(PlayerAppearance.ButtonRole.SECONDARY).setTitle("Đăng xuất khỏi Telegram?")
+                .positiveRole(PlayerAppearance.ButtonRole.SECONDARY).setTitle(ui("telegram.sign_out_confirm"))
                 .setMessage("AI Player sẽ đăng xuất khỏi Telegram và xóa cấu hình API đã lưu.")
-                .setNegativeButton("Hủy", null)
-                .setPositiveButton("Đăng xuất", (dialog, which) -> {
+                .setNegativeButton(ui("common.cancel"), null)
+                .setPositiveButton(ui("telegram.logout"), (dialog, which) -> {
                     if (telegramSession != client || telegramRequestPending || telegramLogoutPending
                             || !isTelegramConnected()) return;
                     telegramLogoutPending = true;
@@ -1109,8 +1119,8 @@ public final class MainActivity extends ComponentActivity {
                         refreshTelegramSettings();
                         if (error != null) {
                             new PlayerAppearance.DialogBuilder(this, settings)
-                                    .setMessage("Không thể đăng xuất. Vui lòng thử lại.")
-                                    .setNegativeButton("Đóng", null).show();
+                                    .setMessage(ui("telegram.sign_out_error"))
+                                    .setNegativeButton(ui("common.close"), null).show();
                         }
                     });
                 }).show();
@@ -1171,9 +1181,9 @@ public final class MainActivity extends ComponentActivity {
             case EMAIL_CODE_REQUIRED:
             case REGISTRATION_REQUIRED:
             case QR_CONFIRMATION_REQUIRED:
-                new PlayerAppearance.DialogBuilder(this, settings).setTitle("Bước xác thực bổ sung")
+                new PlayerAppearance.DialogBuilder(this, settings).setTitle(ui("telegram.extra_auth"))
                         .setMessage("Tài khoản yêu cầu phương thức xác thực Telegram bổ sung chưa có giao diện trong bản thử nghiệm này. Không thể coi là đã đăng nhập.")
-                        .setNegativeButton("Đóng", null).show();
+                        .setNegativeButton(ui("common.close"), null).show();
                 break;
             default:
                 // INITIALIZING, LOGGING_OUT, CLOSED: no credential prompt.
@@ -1193,8 +1203,8 @@ public final class MainActivity extends ComponentActivity {
         if (sensitive) field.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         new PlayerAppearance.DialogBuilder(this, settings).setTitle(title).setView(field)
-                .setNegativeButton("Hủy", null)
-                .setPositiveButton("Xác nhận", (dialog, which) -> {
+                .setNegativeButton(ui("common.cancel"), null)
+                .setPositiveButton(ui("common.confirm"), (dialog, which) -> {
                     String value = field.getText().toString().trim();
                     field.setText("");
                     telegramRequestPending = true;
@@ -1243,9 +1253,9 @@ public final class MainActivity extends ComponentActivity {
     }
     private void showVideoDownloadError(String message) {
         AlertDialog.Builder builder = new PlayerAppearance.DialogBuilder(this, settings)
-                .setTitle("Không thể tải video").setMessage(message).setNegativeButton("Đóng", null);
+                .setTitle(ui("player.download_error")).setMessage(message).setNegativeButton(ui("common.close"), null);
         if (StorageSpace.isLowSpace(message)) {
-            builder.setPositiveButton("Dữ liệu và bộ nhớ", (dialog, which) -> openStorageFromDownload());
+            builder.setPositiveButton(ui("settings.storage"), (dialog, which) -> openStorageFromDownload());
         }
         builder.show();
     }
@@ -1307,7 +1317,7 @@ public final class MainActivity extends ComponentActivity {
         List<PlaybackSessionStore.RecentVideo> history = sessionStore.recentVideos();
         if (history.isEmpty()) return;
         LinearLayout list = form();
-        AlertDialog dialog = sheet("Lịch sử video", list).setPositiveButton("Đóng", null).create();
+        AlertDialog dialog = sheet(ui("home.video_history"), list).setPositiveButton(ui("common.close"), null).create();
         int touchSize = dp(PlayerAppearance.MIN_TOUCH_DP);
         for (PlaybackSessionStore.RecentVideo video : history) {
             String name = homeTaskName(video.uri, video.name);
@@ -1336,7 +1346,7 @@ public final class MainActivity extends ComponentActivity {
             actions.setPadding(0, 0, 0, 0);
             actions.setOnClickListener(anchor -> {
                 PlayerPopupMenu menu = new PlayerPopupMenu(anchor, settings);
-                menu.add("Xóa khỏi lịch sử").setOnMenuItemClickListener(item -> {
+                menu.add(ui("home.remove_history")).setOnMenuItemClickListener(item -> {
                     removeRecentHistory(video.uri);
                     list.removeView(row);
                     if (list.getChildCount() == 0) dialog.dismiss();
@@ -1438,7 +1448,7 @@ public final class MainActivity extends ComponentActivity {
                     + homeTaskName(result.video, result.name) + " · " + ModelTaskTiming.formatTime(result.finishedAt);
         }
         showSheet(new PlayerAppearance.DialogBuilder(this, settings)
-                .setTitle("Lịch sử tác vụ")
+                .setTitle(ui("home.task_history"))
                 .setItems(labels, (dialog, index) -> {
                     if (index < offset) {
                         showImprovementDetails(reviews.get(index));
@@ -1451,7 +1461,7 @@ public final class MainActivity extends ComponentActivity {
                         showTaskDetails(result, "Mở video", () -> openTaskResult(result));
                     } else showTaskDetails(result, null, null);
                 })
-                .setPositiveButton("Đóng", null));
+                .setPositiveButton(ui("common.close"), null));
     }
 
     private void cancelVideoTask() {
@@ -1495,7 +1505,7 @@ public final class MainActivity extends ComponentActivity {
         if (!canResumeVideo(result.video)) {
             work.markResultViewed(result);
             updateHomeTask();
-            showStatus("Video không còn khả dụng.");
+            showStatus(ui("player.video_unavailable"));
             return;
         }
         int request = ++openRequest;
@@ -1548,7 +1558,7 @@ public final class MainActivity extends ComponentActivity {
         if (!canResumeVideo(uri)) {
             sessionStore.removeRecent(uri);
             updateResumeVideo();
-            showStatus("Video không còn khả dụng.");
+            showStatus(ui("player.video_unavailable"));
             return;
         }
         if (uri.equals(currentVideo)) {
@@ -1602,15 +1612,15 @@ public final class MainActivity extends ComponentActivity {
                 .setView(WebVideoDialogLayout.scroll(content)).create();
         LinearLayout recovery = WebVideoDialogLayout.column(this);
         recovery.setVisibility(View.GONE);
-        var openOnPage = WebVideoDialogLayout.button(this, settings, "Phát trên trang", true, () -> {
+        var openOnPage = WebVideoDialogLayout.button(this, settings, ui("player.play_on_page"), true, () -> {
             dialog.dismiss();
             openPage.run();
         });
-        var retrySource = WebVideoDialogLayout.button(this, settings, "Tìm lại nguồn", false, () -> {
+        var retrySource = WebVideoDialogLayout.button(this, settings, ui("player.find_source_again"), false, () -> {
             dialog.dismiss();
             findAgain.run();
         });
-        Button quality = WebVideoDialogLayout.button(this, settings, "Chất lượng video", false, () -> {});
+        Button quality = WebVideoDialogLayout.button(this, settings, ui("player.quality"), false, () -> {});
         quality.setVisibility(View.GONE);
         android.app.Dialog[] qualityDialog = new android.app.Dialog[1];
         quality.setOnClickListener(ignored -> {
@@ -1826,8 +1836,8 @@ public final class MainActivity extends ComponentActivity {
     private void writeModelExport(String model, Uri destination) {
         java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
         AlertDialog progress = new PlayerAppearance.DialogBuilder(this, settings)
-                .setTitle("Xuất model").setMessage("Đang chuẩn bị tệp…")
-                .setCancelable(false).setPositiveButton("Dừng", null).create();
+                .setTitle(ui("models.export")).setMessage("Đang chuẩn bị tệp…")
+                .setCancelable(false).setPositiveButton(ui("common.stop"), null).create();
         showSheet(progress);
         Button stop = progress.getButton(AlertDialog.BUTTON_POSITIVE);
         PlayerAppearance.styleDialogTaskCancel(stop);
@@ -1875,12 +1885,25 @@ public final class MainActivity extends ComponentActivity {
         state.putString("pendingTranscriptExport", pendingTranscriptExport);
         state.putString("pendingVoskImport", pendingVoskImport);
         state.putString("pendingModelExport", pendingModelExport);
+        state.putString("pendingInterfaceLanguageExport", pendingInterfaceLanguageExport);
         if (telegramContent != null) state.putBundle("telegramContent", telegramContent.saveState());
     }
 
     private void onDocumentResult(DocumentRequest request, ActivityResult activityResult) {
         int result = activityResult.getResultCode();
         Intent data = activityResult.getData();
+        if (request == DocumentRequest.IMPORT_INTERFACE_LANGUAGE) {
+            if (result == RESULT_OK && data != null && data.getData() != null) importInterfaceLanguage(data.getData());
+            return;
+        }
+        if (request == DocumentRequest.EXPORT_INTERFACE_LANGUAGE) {
+            InterfaceLanguages.Pack pack = interfaceLanguages.get(pendingInterfaceLanguageExport);
+            pendingInterfaceLanguageExport = null;
+            if (pack != null && result == RESULT_OK && data != null && data.getData() != null) {
+                exportInterfaceLanguage(pack, data.getData());
+            }
+            return;
+        }
         if (request == DocumentRequest.EXPORT_MODEL) {
             String model = pendingModelExport;
             pendingModelExport = null;
@@ -1943,8 +1966,8 @@ public final class MainActivity extends ComponentActivity {
             LinearLayout form = form();
             List<String> codes = targetLanguages();
             Spinner source = languages(form, "Ngôn ngữ phụ đề", codes, settings.sourceLanguage);
-            showSheet(sheet("Nhập SRT/VTT", form).setNegativeButton("Hủy", null)
-                    .setPositiveButton("Nhập", (dialog, which) ->
+            showSheet(sheet(ui("player.import_srt_vtt"), form).setNegativeButton(ui("common.cancel"), null)
+                    .setPositiveButton(ui("common.import"), (dialog, which) ->
                             session.load(uri, codes.get(source.getSelectedItemPosition()))));
         }
     }
@@ -2174,8 +2197,8 @@ public final class MainActivity extends ComponentActivity {
         AlertDialog.Builder dialog = new PlayerAppearance.DialogBuilder(this, settings)
                 .setTitle("Còn " + missing.size() + " câu cần xử lý")
                 .setItems(labels.toArray(new String[0]), (window, index) -> editCueTranslation(missing.get(index)))
-                .setNegativeButton("Để sau", null)
-                .setPositiveButton("Dịch tiếp", (window, which) -> showTranslationOptions(true));
+                .setNegativeButton(ui("common.later"), null)
+                .setPositiveButton(ui("transcript.continue_translation"), (window, which) -> showTranslationOptions(true));
         showSheet(dialog);
     }
 
@@ -2195,17 +2218,17 @@ public final class MainActivity extends ComponentActivity {
         Spinner source = languages(form, "Ngôn ngữ nguồn", codes,
                 improvement && codes.contains(session.sourceLanguage) ? session.sourceLanguage : settings.sourceLanguage);
         EditText original = new EditText(this);
-        original.setHint("Lời gốc");
+        original.setHint(ui("player.original_audio"));
         original.setText(cue.sourceText);
-        addLabel(form, "Lời gốc");
+        addLabel(form, ui("player.original_audio"));
         form.addView(original);
         if (improvement && cue.hasTranslation()) {
             processingLabel(form, "Bản dịch hiện tại\n" + cue.targetText);
         }
         EditText translation = new EditText(this);
-        translation.setHint("Nhập bản dịch");
+        translation.setHint(ui("transcript.import_translation"));
         translation.setText(proposed == null ? cue.targetText : proposed);
-        TextView translationLabel = processingLabel(form, proposed == null ? "Sửa bản dịch" : "Bản đề xuất");
+        TextView translationLabel = processingLabel(form, proposed == null ? ui("transcript.edit_translation") : ui("transcript.suggestion"));
         form.addView(translation);
 
         LinearLayout editor = column();
@@ -2216,13 +2239,13 @@ public final class MainActivity extends ComponentActivity {
         builder.getContext().getTheme().applyStyle(R.style.SentenceEditorKeyboard, true);
         AlertDialog dialog = builder
                 .setTitle("Xử lý câu · " + TranscriptParser.formatTime(cue.startMs))
-                .setView(editor).setNegativeButton("Để sau", null)
-                .setNeutralButton("Ẩn bàn phím", null).create();
+                .setView(editor).setNegativeButton(ui("common.later"), null)
+                .setNeutralButton(ui("common.hide_keyboard"), null).create();
         String action = improvement ? "Tạo bản đề xuất"
                 : session.translationModelUnavailable ? "Tải model và dịch" : "Dịch câu này";
         LinearLayout sourceActions = row(form);
         form.setPaddingRelative(form.getPaddingStart(), form.getPaddingTop(), form.getPaddingEnd(), 0);
-        button(sourceActions, "Nghe lại", () -> {
+        button(sourceActions, ui("player.replay"), () -> {
             if (!session.canEditTranslation(cue)) return;
             if (improvement) {
                 playImprovementCue(dialog, cue);
@@ -2255,13 +2278,13 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout saveActions = row(editor);
         int inset = dp(PlayerAppearance.HORIZONTAL_INSET_DP);
         saveActions.setPaddingRelative(inset, dp(PlayerAppearance.CONTROL_GAP_DP), inset, 0);
-        Button useOriginal = button(saveActions, "Dùng lời gốc", () -> {
+        Button useOriginal = button(saveActions, ui("transcript.use_original"), () -> {
             String text = original.getText().toString();
             if (session.saveTranslation(cue, text, text, TranscriptCue.TranslationOrigin.ORIGINAL)) {
                 dialog.dismiss();
             }
         });
-        Button save = button(saveActions, "Lưu bản dịch", () -> {
+        Button save = button(saveActions, ui("transcript.save_translation"), () -> {
             if (session.saveTranslation(cue, original.getText().toString(), translation.getText().toString(),
                     TranscriptCue.TranslationOrigin.MANUAL)) {
                 dialog.dismiss();
@@ -2302,8 +2325,8 @@ public final class MainActivity extends ComponentActivity {
         String rules = improvementRules("translation_corrections_" + target);
         M2mTranslation engine = new M2mTranslation(work.models.m2m);
         AlertDialog progress = new PlayerAppearance.DialogBuilder(this, settings)
-                .setTitle("Tạo bản đề xuất").setMessage("Đang dịch bằng M2M100 INT8…")
-                .setNegativeButton("Dừng", null).create();
+                .setTitle(ui("transcript.make_suggestion")).setMessage("Đang dịch bằng M2M100 INT8…")
+                .setNegativeButton(ui("common.stop"), null).create();
         long startedAt = android.os.SystemClock.elapsedRealtime();
         boolean[] ready = {false};
         Runnable clock = new Runnable() {
@@ -2344,7 +2367,7 @@ public final class MainActivity extends ComponentActivity {
                         return;
                     }
                     String proposed = TranscriptImprovements.improveText(result, target, rules);
-                    translationLabel.setText("Bản đề xuất");
+                    translationLabel.setText(ui("transcript.suggestion"));
                     translation.setText(proposed);
                     if ("vi".equals(target) && !VietnameseTranslationQuality.accepts(
                             input, proposed, session.translationGlossary() + "\n" + rules)) {
@@ -2403,7 +2426,7 @@ public final class MainActivity extends ComponentActivity {
             processingLabel(form, "Nhận dạng lại sẽ thay thế transcript và bản dịch hiện tại.");
         }
         String action = session.cues.isEmpty() ? "Tạo transcript" : "Nhận dạng lại";
-        AlertDialog dialog = sheet(action, form).setNegativeButton("Hủy", null)
+        AlertDialog dialog = sheet(action, form).setNegativeButton(ui("common.cancel"), null)
                 .setPositiveButton(action, null).create();
         showSheet(dialog);
 
@@ -2418,7 +2441,7 @@ public final class MainActivity extends ComponentActivity {
             generate.setEnabled(!modelKeys.isEmpty());
             if (modelKeys.isEmpty()) {
                 processingLabel(modelOptions, "Chưa cài model nhận dạng cho ngôn ngữ này.");
-                compactButton(modelOptions, "Quản lý model", () -> {
+                compactButton(modelOptions, ui("models.manage"), () -> {
                     dialog.dismiss();
                     showModels(ModelTab.RECOGNITION, () -> chooseTrack(videoOnly));
                 });
@@ -2532,6 +2555,10 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void refreshAppearance() {
+        refreshAppearance(this::showSettings);
+    }
+
+    private void refreshAppearance(Runnable openSettings) {
         String currentTitle = title.getText().toString();
         CharSequence currentStatus = status.getText();
         boolean transcriptVisible = transcriptPanel.getVisibility() == View.VISIBLE;
@@ -2559,12 +2586,20 @@ public final class MainActivity extends ComponentActivity {
         sync();
         scheduleControlHide();
         if (draft != null) showAppearance(draft);
-        else if (settingsOpen) showSettings();
+        else if (settingsOpen) openSettings.run();
     }
 
-    private static final String[] APPEARANCE_THEMES = {"Tối", "Sáng", "Hệ thống"};
-    private static final String[] APPEARANCE_SIZES = {"Nhỏ", "Chuẩn", "Lớn"};
-    private static final String[] APPEARANCE_BUTTONS = {"Phẳng", "Viền", "Nổi"};
+    private String[] appearanceThemes() {
+        return new String[]{ui("settings.dark"), ui("settings.light"), ui("settings.system")};
+    }
+
+    private String[] appearanceSizes() {
+        return new String[]{ui("settings.small"), ui("settings.standard"), ui("settings.large")};
+    }
+
+    private String[] appearanceButtons() {
+        return new String[]{ui("settings.flat"), ui("settings.outlined"), ui("settings.raised")};
+    }
 
     private void showAppearance() {
         AppSettings draft = new AppSettings();
@@ -2576,17 +2611,17 @@ public final class MainActivity extends ComponentActivity {
 
     private void showAppearance(AppSettings draft) {
         LinearLayout form = form();
-        settingsHeading(form, "Xem trước");
+        settingsHeading(form, ui("common.preview"));
         LinearLayout preview = column();
         form.addView(preview, new LinearLayout.LayoutParams(-1, -2));
-        LinearLayout page = settingsPage("Giao diện", form, true);
+        LinearLayout page = settingsPage(ui("settings.appearance"), form, true);
         appearanceDraft = draft;
         appearancePreview = preview;
 
         LinearLayout footer = column();
         footer.setPadding(dp(PlayerAppearance.HORIZONTAL_INSET_DP), dp(PlayerAppearance.GROUP_GAP_DP), dp(PlayerAppearance.HORIZONTAL_INSET_DP), dp(PlayerAppearance.CONTROL_GAP_DP));
         page.addView(footer, new LinearLayout.LayoutParams(-1, -2));
-        Button save = compactButton(footer, "Lưu", () -> {
+        Button save = compactButton(footer, ui("common.save"), () -> {
             settings.colorMode = draft.colorMode;
             settings.buttonStyle = draft.buttonStyle;
             settings.fontSize = draft.fontSize;
@@ -2609,12 +2644,12 @@ public final class MainActivity extends ComponentActivity {
             }
             save.setEnabled(hasAppearanceChanges());
         };
-        groups.add(appearanceChoices(form, "Chủ đề", APPEARANCE_THEMES,
+        groups.add(appearanceChoices(form, ui("settings.theme"), appearanceThemes(),
                 new int[]{R.drawable.ic_theme_dark, R.drawable.ic_theme_light, R.drawable.ic_theme_system},
                 draft.colorMode, index -> { draft.colorMode = index; update.run(); }));
-        groups.add(appearanceChoices(form, "Giao diện", APPEARANCE_SIZES,
+        groups.add(appearanceChoices(form, ui("settings.appearance"), appearanceSizes(),
                 null, draft.fontSize, index -> { draft.fontSize = index; update.run(); }));
-        groups.add(appearanceChoices(form, "Kiểu nút", APPEARANCE_BUTTONS,
+        groups.add(appearanceChoices(form, ui("settings.button_style"), appearanceButtons(),
                 null, draft.buttonStyle, index -> { draft.buttonStyle = index; update.run(); }));
         update.run();
     }
@@ -2763,7 +2798,7 @@ public final class MainActivity extends ComponentActivity {
                 .setTitle(audioChanged ? "Bỏ thay đổi?" : languageChanged
                         ? "Bỏ thay đổi ngôn ngữ và phụ đề?" : "Bỏ thay đổi giao diện?")
                 .setNegativeButton(languageChanged || audioChanged ? "Tiếp tục chỉnh sửa" : "Tiếp tục chỉnh", null)
-                .setPositiveButton("Bỏ thay đổi", (dialog, which) -> showSettings())
+                .setPositiveButton(ui("common.discard"), (dialog, which) -> showSettings())
                 .show();
     }
 
@@ -2848,8 +2883,8 @@ public final class MainActivity extends ComponentActivity {
     private Button settingsEditor(String title, LinearLayout form, Runnable commit) {
         LinearLayout footer = row(settingsPage(title, form, true));
         footer.setPadding(dp(PlayerAppearance.HORIZONTAL_INSET_DP), dp(PlayerAppearance.GROUP_GAP_DP), dp(PlayerAppearance.HORIZONTAL_INSET_DP), dp(PlayerAppearance.CONTROL_GAP_DP));
-        button(footer, "Hủy", this::showSettings);
-        Button save = button(footer, "Lưu", commit);
+        button(footer, ui("common.cancel"), this::showSettings);
+        Button save = button(footer, ui("common.save"), commit);
         stylePrimaryButton(save);
         save.setEnabled(false);
         return save;
@@ -2884,8 +2919,8 @@ public final class MainActivity extends ComponentActivity {
 
     private void showGuide(boolean modelsExpanded) {
         LinearLayout form = form();
-        settingsPage("Hướng dẫn", form, false);
-        compactButton(form, "Chính sách quyền riêng tư", () -> {
+        settingsPage(ui("settings.guide"), form, false);
+        compactButton(form, ui("settings.privacy"), () -> {
             Uri policy = Uri.parse("https://github.com/khoalpa/ai.player.android/blob/main/docs/privacy-policy.md");
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, policy));
@@ -2899,6 +2934,7 @@ public final class MainActivity extends ComponentActivity {
                         + "Nếu đã có phụ đề, chọn ⋮ → Nhập phụ đề (SRT/VTT).\n"
                         + "3. Chọn Dịch để dịch ngoại tuyến hoặc mở Dịch thủ công trong thanh công cụ Transcript.\n"
                         + "4. Chạm nút Phụ đề để chọn Gốc hoặc Dịch. Chạm vào một câu trong transcript để tua đến câu đó.", !modelsExpanded);
+        guideSection(form, ui("interface.title"), ui("guide.interface_language"), false);
         guideSection(form, "Mở và lưu video",
                 "Mở video → Chọn tệp trên thiết bị để phát tệp có sẵn. Dùng Tải video từ URL để nhập liên kết. "
                         + "Nếu liên kết dẫn đến trang web, thử Tìm video trên trang.\n\n"
@@ -2915,8 +2951,8 @@ public final class MainActivity extends ComponentActivity {
                         + "hoặc nội dung song ngữ dưới dạng TXT hoặc SRT.", false);
         guideSection(form, "Dịch ngoại tuyến",
                 "Theo câu: chọn ML Kit hoặc M2M100. Có thể chọn gói 418M INT8 hoặc 1.2B INT8 cho các cặp ngôn ngữ được M2M100 hỗ trợ. ML Kit dùng tiếng Anh làm trung gian khi cả hai ngôn ngữ đều khác tiếng Anh. "
-                        + "Trong Model và giọng đọc → Dịch offline, mở Dịch đa ngôn ngữ để quản lý gói ML Kit "
-                        + "hoặc Dịch trực tiếp để quản lý M2M100. Sau khi cài model hoặc tải các gói cần thiết, "
+                        + "Trong Model và giọng đọc → Dịch offline, mở mục ML Kit để xem các gói ngôn ngữ. "
+                        + "Các dòng M2M100 có nhãn Dịch trực tiếp. Sau khi cài model hoặc tải các gói cần thiết, "
                         + "có thể dịch ngoại tuyến. Nếu còn câu chưa dịch, chọn Dịch tiếp.", false);
         guideSection(form, "Dịch thủ công",
                 "Trong thanh công cụ Transcript, mở Dịch thủ công. Chọn Sao chép bản gốc hoặc Xuất bản gốc (.txt).\n\n"
@@ -2936,11 +2972,11 @@ public final class MainActivity extends ComponentActivity {
                         + "Khi tạo transcript, Model cho lượt mới chọn Vosk Large nếu đã cài cho ngôn ngữ lời thoại. "
                         + "Nếu chỉ có Vosk Small, ứng dụng chọn Small. Có thể đổi model cho từng lượt. "
                         + "Dùng Nhận dạng lại để tạo transcript mới bằng model vừa chọn.\n\n"
-                        + "Với Vosk và M2M100, dùng Nhập tệp model để cài lần đầu. "
-                        + "Với M2M100, mở ⋮ để tìm mục này. Khi đã cài, chọn ⋮ → Cài lại từ tệp hoặc ⋮ → Xuất model.\n\n"
+                        + "Ở bên phải dòng model, chọn ⋮ → Tải model. Với Vosk và M2M100, có thể chọn ⋮ → Nhập tệp model để cài từ tệp. "
+                        + "Khi đã cài, chọn ⋮ → Cài lại từ tệp hoặc ⋮ → Xuất model.\n\n"
                         + "Vosk và M2M100 xuất tệp ZIP. Có thể dùng tệp đã xuất để cài lại trên cả hai bản ứng dụng. "
-                        + "Model ML Kit được tải lại từ tab Dịch offline.", modelsExpanded);
-        compactButton(models, "Mở Model và giọng đọc", () -> {
+                        + "Trong mục ML Kit, dùng Tải gói thiếu để tải các gói còn thiếu cho cả cặp ngôn ngữ.", modelsExpanded);
+        compactButton(models, ui("models.open"), () -> {
             showModels(ModelTab.TRANSLATION, () -> showGuide(true));
         });
         guideSection(form, "Theo dõi tác vụ",
@@ -2986,34 +3022,267 @@ public final class MainActivity extends ComponentActivity {
 
     private void showSettings() {
         LinearLayout form = form();
-        settingsPage("Cài đặt", form, false);
-        String color = APPEARANCE_THEMES[settings.colorMode];
-        String font = APPEARANCE_SIZES[settings.fontSize];
-        settingsEntry(form, R.drawable.ic_control_appearance, "Giao diện",
-                color + " · " + APPEARANCE_BUTTONS[settings.buttonStyle] + " · " + font,
+        settingsPage(ui("settings.title"), form, false);
+        String color = appearanceThemes()[settings.colorMode];
+        String font = appearanceSizes()[settings.fontSize];
+        settingsEntry(form, R.drawable.ic_control_appearance, ui("settings.appearance"),
+                color + " · " + appearanceButtons()[settings.buttonStyle] + " · " + font,
                 this::showAppearance);
-        settingsEntry(form, R.drawable.ic_control_captions, "Ngôn ngữ và phụ đề",
+        settingsEntry(form, R.drawable.ic_control_appearance, ui("interface.title"),
+                interfaceLanguages.selected().name, this::showInterfaceLanguages);
+        settingsEntry(form, R.drawable.ic_control_captions, ui("settings.subtitles"),
                 languageName(settings.sourceLanguage) + " → " + languageName(settings.targetLanguage)
                         + " · Phụ đề " + settings.subtitleSize + " sp", this::showLanguageSettings);
-        settingsEntry(form, R.drawable.ic_control_download, "Model và giọng đọc",
+        settingsEntry(form, R.drawable.ic_control_download, ui("settings.models"),
                 "Nhận dạng · Dịch offline · Phát âm", this::showModels);
-        Button storage = settingsEntry(form, R.drawable.ic_control_info, "Dữ liệu và bộ nhớ",
-                "Đang tính dung lượng…", this::showStorage);
+        Button storage = settingsEntry(form, R.drawable.ic_control_info, ui("settings.storage"),
+                ui("storage.measuring"), this::showStorage);
         loadStorage((usage, entries) -> {
-            if (storage.isAttachedToWindow()) storage.setText(settingsEntryText("Dữ liệu và bộ nhớ",
+            if (storage.isAttachedToWindow()) storage.setText(settingsEntryText(ui("settings.storage"),
                     "Đã đo " + storageSize(usage.total())));
         });
-        settingsEntry(form, R.drawable.ic_control_voice, "Âm thanh",
+        settingsEntry(form, R.drawable.ic_control_voice, ui("settings.audio"),
                 "Video " + settings.sourceVolume + "% · Giọng đọc " + settings.dubbingVolume + "%",
                 this::showAudioSettings);
-        settingsEntry(form, R.drawable.ic_control_telegram, "Tài khoản Telegram",
-                "Đăng nhập và quản lý kết nối", this::showTelegramSettings);
+        settingsEntry(form, R.drawable.ic_control_telegram, ui("settings.telegram"),
+                ui("settings.telegram_summary"), this::showTelegramSettings);
         AppBuildInfo build = new AppBuildInfo(this);
-        settingsEntry(form, R.drawable.ic_control_info, "Thông tin ứng dụng", build.summary,
+        settingsEntry(form, R.drawable.ic_control_info, ui("settings.about"), build.summary,
                 () -> showBuildSettings(build));
     }
 
     private View storagePage;
+
+    String ui(String key) {
+        return interfaceLanguages.text(key);
+    }
+
+    String ui(String key, String variable, String value) {
+        return ui(key).replace("{" + variable + "}", value);
+    }
+
+    private void showInterfaceLanguages() {
+        LinearLayout form = form();
+        settingsPage(ui("interface.title"), form, true);
+        compactButton(form, ui("interface.add"), () -> editInterfaceLanguage(null, true));
+        compactButton(form, ui("interface.import"), () -> pick(interfaceLanguageImporter, "*/*"));
+        for (InterfaceLanguages.Pack pack : interfaceLanguages.all()) {
+            LinearLayout row = row(form);
+            boolean selected = pack.id.equals(interfaceLanguages.selected().id);
+            Button choice = compactButton(row, selected ? "✓ " + pack.name : pack.name, () -> {
+                if (selected) return;
+                interfaceLanguages.select(pack);
+                refreshInterfaceLanguage();
+            });
+            choice.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            choice.setSelected(selected);
+            choice.setContentDescription(selected ? pack.name + " · " + ui("interface.selected") : pack.name);
+            Button menu = iconButton(row, R.drawable.ic_control_more, ui("common.options") + " · " + pack.name,
+                    false, null);
+            menu.setOnClickListener(anchor -> {
+                PlayerPopupMenu popup = new PlayerPopupMenu(anchor, settings);
+                popup.add(ui("interface.export")).setOnMenuItemClickListener(item -> {
+                    pendingInterfaceLanguageExport = pack.id;
+                    interfaceLanguageExporter.launch(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
+                            .putExtra(Intent.EXTRA_TITLE, pack.id + ".json"));
+                    return true;
+                });
+                popup.add(ui(pack.builtIn() ? "interface.copy" : "common.edit")).setOnMenuItemClickListener(item -> {
+                    editInterfaceLanguage(pack, pack.builtIn());
+                    return true;
+                });
+                if (!pack.builtIn()) {
+                    popup.add(ui("common.delete")).setOnMenuItemClickListener(item -> {
+                        confirmDeleteInterfaceLanguage(pack);
+                        return true;
+                    });
+                }
+                popup.show();
+            });
+        }
+    }
+
+    private void refreshInterfaceLanguage() {
+        if (settingsScreen == null) {
+            refreshAppearance();
+            showInterfaceLanguages();
+        } else {
+            refreshAppearance(this::showInterfaceLanguages);
+        }
+    }
+
+    private void confirmDeleteInterfaceLanguage(InterfaceLanguages.Pack pack) {
+        boolean selected = pack.id.equals(interfaceLanguages.selected().id);
+        new PlayerAppearance.DialogBuilder(this, settings)
+                .setTitle(ui("interface.delete"))
+                .setMessage(selected ? pack.name + "\n" + ui("interface.delete_selected") : pack.name)
+                .setNegativeButton(ui("common.cancel"), null)
+                .setPositiveButton(ui("common.delete"), (dialog, which) -> {
+                    try {
+                        interfaceLanguages.delete(pack);
+                        if (selected) refreshInterfaceLanguage();
+                        else showInterfaceLanguages();
+                    } catch (java.io.IOException e) {
+                        interfaceLanguageError("interface.write_error");
+                    }
+                }).show();
+    }
+
+    private void importInterfaceLanguage(Uri uri) {
+        storageIo.execute(() -> {
+            InterfaceLanguages.Pack pack;
+            try (java.io.InputStream input = getContentResolver().openInputStream(uri)) {
+                pack = interfaceLanguages.read(input);
+            } catch (java.io.IOException | SecurityException e) {
+                main.post(() -> {
+                    if (!destroyed) interfaceLanguageError("interface.invalid_file");
+                });
+                return;
+            }
+            main.post(() -> {
+                if (!destroyed) previewInterfaceLanguage(pack);
+            });
+        });
+    }
+
+    private void previewInterfaceLanguage(InterfaceLanguages.Pack pack) {
+        showInterfaceLanguages();
+        long translated = interfaceLanguages.sourceLabels().keySet().stream().filter(pack.labels::containsKey).count();
+        String summary = pack.name + " (" + pack.id + ")\n"
+                + ui("interface.label_count", "count", Long.toString(translated));
+        PlayerAppearance.DialogBuilder dialog = new PlayerAppearance.DialogBuilder(this, settings);
+        dialog.setTitle(ui("interface.import")).setMessage(summary)
+                .setNegativeButton(ui("common.cancel"), null);
+        if (pack.builtIn()) {
+            dialog.setPositiveButton(ui("interface.copy"), (window, which) -> editInterfaceLanguage(pack, true));
+        } else if (interfaceLanguages.get(pack.id) != null) {
+            dialog.setNeutralButton(ui("interface.copy"), (window, which) -> editInterfaceLanguage(pack, true));
+            dialog.setPositiveButton(ui("interface.replace"), (window, which) -> saveInterfaceLanguage(pack));
+        } else {
+            dialog.setPositiveButton(ui("common.import"), (window, which) -> saveInterfaceLanguage(pack));
+        }
+        dialog.show();
+    }
+
+    private void exportInterfaceLanguage(InterfaceLanguages.Pack pack, Uri uri) {
+        storageIo.execute(() -> {
+            try {
+                byte[] data = InterfaceLanguages.encode(pack);
+                try (java.io.OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (output == null) throw new java.io.IOException("Missing output");
+                    output.write(data);
+                }
+                main.post(() -> {
+                    if (!destroyed) Toast.makeText(this, ui("interface.exported"), Toast.LENGTH_SHORT).show();
+                });
+            } catch (java.io.IOException | SecurityException e) {
+                main.post(() -> {
+                    if (!destroyed) interfaceLanguageError("interface.write_error");
+                });
+            }
+        });
+    }
+
+    private void interfaceLanguageError(String key) {
+        new PlayerAppearance.DialogBuilder(this, settings)
+                .setMessage(ui(key)).setPositiveButton(ui("common.ok"), null).show();
+    }
+
+    private void saveInterfaceLanguage(InterfaceLanguages.Pack pack) {
+        try {
+            interfaceLanguages.save(pack);
+            if (pack.id.equals(interfaceLanguages.selected().id)) refreshInterfaceLanguage();
+            else showInterfaceLanguages();
+        } catch (java.io.IOException e) {
+            interfaceLanguageError("interface.write_error");
+        }
+    }
+
+    private void editInterfaceLanguage(InterfaceLanguages.Pack original, boolean newPack) {
+        LinearLayout form = form();
+        java.util.Map<String, String> draft = new java.util.LinkedHashMap<>();
+        if (original != null) draft.putAll(original.labels);
+        LinearLayout page = settingsPage(ui(newPack ? "interface.add" : "common.edit"), form, true);
+        settingsParent = this::showInterfaceLanguages;
+        EditText code = interfaceLanguageField(form, "interface.code");
+        code.setSingleLine(true);
+        code.setText(newPack ? "" : original.id);
+        code.setEnabled(newPack);
+        EditText name = interfaceLanguageField(form, "interface.name");
+        name.setSingleLine(true);
+        if (original != null) name.setText(original.name);
+        EditText search = interfaceLanguageField(form, "interface.search");
+        search.setSingleLine(true);
+        android.widget.CheckBox missing = new android.widget.CheckBox(this);
+        missing.setText(ui("interface.missing"));
+        form.addView(missing);
+        LinearLayout labels = column();
+        form.addView(labels);
+        Runnable filter = () -> renderInterfaceLabels(labels, draft, search.getText().toString(), missing.isChecked());
+        missing.setOnCheckedChangeListener((view, checked) -> filter.run());
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { filter.run(); }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+        filter.run();
+        LinearLayout footer = row(page);
+        compactButton(footer, ui("common.cancel"), this::showInterfaceLanguages);
+        stylePrimaryButton(compactButton(footer, ui("common.save"), () -> {
+            String id = code.getText().toString().trim().toLowerCase(Locale.ROOT);
+            if (!InterfaceLanguages.validId(id)
+                    || (newPack && interfaceLanguages.get(id) != null)) {
+                code.setError(ui("interface.invalid_code"));
+                return;
+            }
+            String label = name.getText().toString().trim();
+            if (label.isEmpty() || label.length() > 80) {
+                name.setError(ui("interface.invalid_name"));
+                return;
+            }
+            saveInterfaceLanguage(new InterfaceLanguages.Pack(id, label, draft));
+        }));
+    }
+
+    private EditText interfaceLanguageField(LinearLayout form, String hint) {
+        EditText field = new EditText(this);
+        field.setHint(ui(hint));
+        form.addView(field);
+        return field;
+    }
+
+    private void renderInterfaceLabels(LinearLayout list, java.util.Map<String, String> draft,
+                                       String query, boolean missing) {
+        list.removeAllViews();
+        String needle = query.trim().toLowerCase(Locale.ROOT);
+        interfaceLanguages.sourceLabels().forEach((key, source) -> {
+            String translation = draft.get(key);
+            if ((missing && translation != null) || !(key.contains(needle)
+                    || source.toLowerCase(Locale.ROOT).contains(needle)
+                    || (translation != null && translation.toLowerCase(Locale.ROOT).contains(needle)))) return;
+            compactButton(list, source + "\n" + (translation == null ? ui("interface.untranslated") : translation), () -> {
+                LinearLayout body = form();
+                addLabel(body, key);
+                EditText field = interfaceLanguageField(body, "interface.translation");
+                field.setText(translation);
+                AlertDialog dialog = new PlayerAppearance.DialogBuilder(this, settings).setTitle(source).setView(body)
+                        .setNegativeButton(ui("common.cancel"), null)
+                        .setPositiveButton(ui("common.save"), null).show();
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+                    String value = field.getText().toString().trim();
+                    if (!value.isEmpty() && !interfaceLanguages.validLabel(key, value)) {
+                        field.setError(ui("interface.invalid_file"));
+                        return;
+                    }
+                    if (value.isEmpty()) draft.remove(key);
+                    else draft.put(key, value);
+                    dialog.dismiss();
+                    renderInterfaceLabels(list, draft, query, missing);
+                });
+            });
+        });
+    }
     private Runnable measureStorage;
     private int storageMeasurement;
 
@@ -3080,9 +3349,9 @@ public final class MainActivity extends ComponentActivity {
 
     private void showStorage() {
         LinearLayout form = form();
-        View page = settingsPage("Dữ liệu và bộ nhớ", form, true);
+        View page = settingsPage(ui("settings.storage"), form, true);
         storagePage = page;
-        settingsEntry(form, R.drawable.ic_control_delete, "Xóa lịch sử hoạt động",
+        settingsEntry(form, R.drawable.ic_control_delete, ui("storage.clear_history"),
                 "Video gần đây · Liên kết Telegram đã mở", this::showClearActivityHistory);
         LinearLayout content = column();
         form.addView(content, new LinearLayout.LayoutParams(-1, -2));
@@ -3104,11 +3373,11 @@ public final class MainActivity extends ComponentActivity {
         if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, selectable, true)) {
             refresh.setBackgroundResource(selectable.resourceId);
         }
-        refresh.setContentDescription("Đo lại dung lượng");
+        refresh.setContentDescription(ui("storage.measure_usage"));
         refresh.setTooltipText("Đo lại dung lượng");
         refreshSlot.addView(refresh, new FrameLayout.LayoutParams(-1, -1));
         ProgressBar measuring = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
-        measuring.setContentDescription("Đang đo dung lượng");
+        measuring.setContentDescription(ui("storage.measuring_usage"));
         measuring.setVisibility(View.GONE);
         refreshSlot.addView(measuring, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
         refresh.setOnClickListener(view -> {
@@ -3137,22 +3406,22 @@ public final class MainActivity extends ComponentActivity {
         String[] categories = {"Video gần đây và vị trí phát đã lưu", "Liên kết Telegram đã mở"};
         boolean[] selected = new boolean[categories.length];
         AlertDialog dialog = new PlayerAppearance.DialogBuilder(this, settings)
-                .setTitle("Xóa lịch sử hoạt động")
+                .setTitle(ui("storage.clear_history"))
                 .setMultiChoiceItems(categories, selected, (ignored, which, checked) -> {
                     selected[which] = checked;
                     AlertDialog choices = (AlertDialog) ignored;
                     choices.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(selected[0] || selected[1]);
                 })
-                .setNegativeButton("Hủy", null)
-                .setPositiveButton("Tiếp tục", (ignored, which) -> {
+                .setNegativeButton(ui("common.cancel"), null)
+                .setPositiveButton(ui("common.continue"), (ignored, which) -> {
                     String scope = selected[0] && selected[1]
                             ? categories[0] + "\n" + categories[1]
                             : categories[selected[0] ? 0 : 1];
                     new PlayerAppearance.DialogBuilder(this, settings)
-                            .setTitle("Xóa lịch sử đã chọn?")
+                            .setTitle(ui("storage.clear_history_confirm"))
                             .setMessage(scope + "\n\nVideo đã lưu, transcript, bản dịch và phiên Telegram vẫn được giữ.")
-                            .setNegativeButton("Hủy", null)
-                            .setPositiveButton("Xóa lịch sử", (confirm, action) -> clearActivityHistory(selected))
+                            .setNegativeButton(ui("common.cancel"), null)
+                            .setPositiveButton(ui("storage.clear_history_action"), (confirm, action) -> clearActivityHistory(selected))
                             .show();
                 })
                 .create();
@@ -3183,7 +3452,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void renderStorage(LinearLayout form, StorageUsage usage, int transcriptCount, View page) {
-        settingsHeading(form, "Bộ nhớ thiết bị");
+        settingsHeading(form, ui("storage.device"));
         if (usage.deviceTotal > 0) {
             long used = usage.deviceTotal - usage.deviceFree;
             settingsHeading(form, "Còn trống " + storageSize(usage.deviceFree));
@@ -3193,7 +3462,7 @@ public final class MainActivity extends ComponentActivity {
             storageBar(form, usage.deviceTotal, new long[]{used, usage.deviceFree},
                     new int[]{0xff527ff2, 0xff6c727f});
         } else {
-            settingsHeading(form, "Chưa đo được dung lượng");
+            settingsHeading(form, ui("storage.unknown"));
         }
         TextView ram = new TextView(this);
         ram.setText(usage.availableRam >= 0 ? "RAM khả dụng · " + storageSize(usage.availableRam)
@@ -3206,7 +3475,7 @@ public final class MainActivity extends ComponentActivity {
                     + SavedVideosDialog.formatPosition(run.elapsedMs) + " · " + run.cues + " câu");
             form.addView(qwen);
         }
-        settingsEntry(form, R.drawable.ic_control_info, "Mở cài đặt bộ nhớ", "Android", () -> {
+        settingsEntry(form, R.drawable.ic_control_info, ui("storage.open"), "Android", () -> {
             try {
                 startActivity(new Intent(android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS));
             } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
@@ -3235,17 +3504,17 @@ public final class MainActivity extends ComponentActivity {
                 usage.transcriptBytes, usage.total(), roles[1], this::showTranscriptStorage);
         storageEntry(form, R.drawable.ic_control_download, "Model nhận dạng", "", usage.modelBytes,
                 usage.total(), roles[2], () -> showModels(ModelTab.RECOGNITION, this::showStorage));
-        settingsEntry(form, R.drawable.ic_control_download, "Model dịch offline",
+        settingsEntry(form, R.drawable.ic_control_download, ui("models.offline_models"),
                 noTranslationModels ? storageSize(0) : "Chưa đo được dung lượng",
                 () -> showModels(ModelTab.TRANSLATION, this::showStorage));
         Button clear = storageEntry(form, R.drawable.ic_control_info, "Dọn bộ nhớ đệm", "",
                 usage.cacheBytes, usage.total(), roles[3], () ->
                         new PlayerAppearance.DialogBuilder(this, settings)
                                 .positiveRole(PlayerAppearance.ButtonRole.CONFIRM_DELETE)
-                                .setTitle("Dọn bộ nhớ đệm?")
+                                .setTitle(ui("storage.clear_cache"))
                                 .setMessage("Dung lượng dự kiến thu hồi · " + storageSize(usage.cacheBytes))
-                                .setNegativeButton("Hủy", null)
-                                .setPositiveButton("Dọn", (dialog, which) -> clearStorageCache(page))
+                                .setNegativeButton(ui("common.cancel"), null)
+                                .setPositiveButton(ui("storage.clear"), (dialog, which) -> clearStorageCache(page))
                                 .show());
         clear.setEnabled(usage.cacheBytes > 0);
     }
@@ -3292,13 +3561,13 @@ public final class MainActivity extends ComponentActivity {
 
     private void showTranscriptStorage() {
         LinearLayout form = form();
-        View page = settingsPage("Transcript và bản dịch", form, true);
+        View page = settingsPage(ui("transcript.title"), form, true);
         settingsParent = this::showStorage;
-        settingsHeading(form, "Đang đọc dữ liệu…");
+        settingsHeading(form, ui("storage.reading"));
         sessionStore.inspect(entries -> {
             if (destroyed || settingsScreen != page) return;
             form.removeAllViews();
-            settingsHeading(form, entries.isEmpty() ? "Chưa có transcript đã lưu." : "Lớn nhất trước");
+            settingsHeading(form, entries.isEmpty() ? ui("storage.empty_transcript") : ui("storage.largest_first"));
             for (PlaybackSessionStore.StoredTranscript entry : entries) {
                 addStoredTranscriptRow(form, entry, page);
             }
@@ -3366,7 +3635,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void showStoredTranscript(PlaybackSessionStore.Snapshot snapshot) {
         LinearLayout controls = form();
-        LinearLayout page = settingsPage("Transcript và bản dịch", controls, true, false);
+        LinearLayout page = settingsPage(ui("transcript.title"), controls, true, false);
         settingsParent = this::showTranscriptStorage;
         settingsHeading(controls, snapshot.name);
         TextView summary = new TextView(this);
@@ -3379,14 +3648,14 @@ public final class MainActivity extends ComponentActivity {
         mode.setContentDescription("Chế độ xem phụ đề");
         controls.addView(mode);
         android.widget.CheckBox missing = new android.widget.CheckBox(this);
-        missing.setText("Câu thiếu bản dịch");
+        missing.setText(ui("transcript.missing"));
         missing.setButtonTintList(PlayerAppearance.controlIconTint(this));
         controls.addView(missing);
         ListView list = new ListView(this);
         page.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
         TextView empty = new TextView(this);
         empty.setPadding(dp(12), dp(12), dp(12), dp(12));
-        empty.setText("Không còn câu thiếu bản dịch.");
+        empty.setText(ui("transcript.no_missing"));
         page.addView(empty, new LinearLayout.LayoutParams(-1, 0, 1));
         list.setEmptyView(empty);
         StoredCueAdapter adapter = new StoredCueAdapter(snapshot, summary, mode, missing);
@@ -3449,7 +3718,7 @@ public final class MainActivity extends ComponentActivity {
                     body.addView(preview, new LinearLayout.LayoutParams(-1, -2));
                 }
                 line.addView(body, new LinearLayout.LayoutParams(0, -2, 1));
-                compactButton(line, "Sửa", null);
+                compactButton(line, ui("common.edit"), null);
             }
             TranscriptCue cue = getItem(position);
             String time = TranscriptParser.formatTime(cue.startMs);
@@ -3477,7 +3746,7 @@ public final class MainActivity extends ComponentActivity {
                     (v, arguments) -> v.performClick());
             original.setText(cue.sourceText);
             original.setVisibility(selectedMode == 2 ? View.GONE : View.VISIBLE);
-            translation.setText(cue.hasTranslation() ? cue.targetText : "Chưa có bản dịch");
+            translation.setText(cue.hasTranslation() ? cue.targetText : ui("transcript.none"));
             translation.setVisibility(selectedMode == 1 ? View.GONE : View.VISIBLE);
             Button edit = (Button) line.getChildAt(1);
             edit.setContentDescription("Sửa câu " + time);
@@ -3491,24 +3760,24 @@ public final class MainActivity extends ComponentActivity {
         TranscriptCue cue = snapshot.cues.get(index);
         LinearLayout fields = form();
         EditText original = new EditText(this);
-        addLabel(fields, "Lời gốc");
-        original.setHint("Lời gốc");
+        addLabel(fields, ui("player.original_audio"));
+        original.setHint(ui("player.original_audio"));
         original.setText(cue.sourceText);
         fields.addView(original);
         EditText translation = new EditText(this);
         String target = snapshot.target == null ? settings.targetLanguage : snapshot.target;
         addLabel(fields, "Bản dịch · " + languageName(target));
-        translation.setHint("Nhập bản dịch");
+        translation.setHint(ui("transcript.import_translation"));
         String previousTranslation = cue.targetText == null ? "" : cue.targetText;
         translation.setText(previousTranslation);
         fields.addView(translation);
 
         AlertDialog dialog = sheet("Sửa câu · " + TranscriptParser.formatTime(cue.startMs), fields)
-                .setNegativeButton("Hủy", null).setNeutralButton("Ẩn bàn phím", null)
-                .setPositiveButton("Lưu", null).create();
+                .setNegativeButton(ui("common.cancel"), null).setNeutralButton(ui("common.hide_keyboard"), null)
+                .setPositiveButton(ui("common.save"), null).create();
         boolean[] usingOriginal = {false};
         if (!cue.hasTranslation()) {
-            compactButton(fields, "Dùng lời gốc", () -> {
+            compactButton(fields, ui("transcript.use_original"), () -> {
                 translation.setText(original.getText().toString().trim());
                 usingOriginal[0] = true;
             });
@@ -3571,10 +3840,10 @@ public final class MainActivity extends ComponentActivity {
                 return;
             }
             new PlayerAppearance.DialogBuilder(this, settings)
-                    .setTitle("Lưu thay đổi?")
-                    .setPositiveButton("Lưu thay đổi", (confirm, which) -> commit.run())
-                    .setNegativeButton("Bỏ thay đổi", (confirm, which) -> dialog.dismiss())
-                    .setNeutralButton("Tiếp tục sửa", null)
+                    .setTitle(ui("transcript.save_changes_confirm"))
+                    .setPositiveButton(ui("transcript.save_changes"), (confirm, which) -> commit.run())
+                    .setNegativeButton(ui("common.discard"), (confirm, which) -> dialog.dismiss())
+                    .setNeutralButton(ui("common.keep_editing"), null)
                     .show();
         };
         save.setOnClickListener(v -> commit.run());
@@ -3610,10 +3879,10 @@ public final class MainActivity extends ComponentActivity {
 
     private void showTranscriptActions(PlaybackSessionStore.StoredTranscript entry, View page) {
         List<CharSequence> labels = new ArrayList<>();
-        labels.add("Xuất tệp");
-        labels.add("Chia sẻ");
+        labels.add(ui("common.export_file"));
+        labels.add(ui("common.share"));
         String removeAll = entry.translated ? "Xóa transcript và bản dịch" : "Xóa transcript";
-        if (entry.translated) labels.add(PlayerAppearance.dangerLabel(this, "Xóa bản dịch"));
+        if (entry.translated) labels.add(PlayerAppearance.dangerLabel(this, ui("transcript.delete_translation")));
         labels.add(PlayerAppearance.dangerLabel(this, removeAll));
         new PlayerAppearance.DialogBuilder(this, settings).setTitle(entry.snapshot.name)
                 .setItems(labels.toArray(new CharSequence[0]), (dialog, index) -> {
@@ -3633,7 +3902,7 @@ public final class MainActivity extends ComponentActivity {
                                 translationOnly ? "Xóa bản dịch" : removeAll, page);
                     }
                 })
-                .setNegativeButton("Đóng", null).show();
+                .setNegativeButton(ui("common.close"), null).show();
     }
 
     private void showTranscriptExportOptions(PlaybackSessionStore.Snapshot snapshot, boolean share) {
@@ -3656,7 +3925,7 @@ public final class MainActivity extends ComponentActivity {
         if (translated && missing > 0) {
             settingsHeading(options, "Còn " + missing + " câu chưa có bản dịch.");
         }
-        showSheet(sheet(action, options).setNegativeButton("Hủy", null)
+        showSheet(sheet(action, options).setNegativeButton(ui("common.cancel"), null)
                 .setPositiveButton(action, (dialog, which) -> prepareTranscriptExport(videoName, cues,
                         TranscriptExport.Content.values()[content.getSelectedItemPosition()],
                         TranscriptExport.Format.values()[format.getSelectedItemPosition()], share)));
@@ -3746,8 +4015,8 @@ public final class MainActivity extends ComponentActivity {
                 .positiveRole(PlayerAppearance.ButtonRole.CONFIRM_DELETE).setTitle(action + "?")
                 .setMessage(entry.snapshot.name + "\nDung lượng dự kiến thu hồi · " + storageSize(estimate)
                         + (translationOnly ? "\nTranscript gốc sẽ được giữ." : ""))
-                .setNegativeButton("Hủy", null)
-                .setPositiveButton("Xóa", (dialog, which) -> {
+                .setNegativeButton(ui("common.cancel"), null)
+                .setPositiveButton(ui("common.delete"), (dialog, which) -> {
                     Uri uri = entry.snapshot.uri;
                     if (!checkTranscriptDeletion(uri)) return;
                     work.removeTranscript(entry, translationOnly, settings.sourceLanguage, updated -> {
@@ -3805,18 +4074,18 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout controls = form();
         String source = session.sourceLanguage;
         String target = session.targetLanguage == null ? settings.targetLanguage : session.targetLanguage;
-        AlertDialog dialog = sheet("Tùy chọn xử lý", controls).setNegativeButton("Đóng", null).create();
+        AlertDialog dialog = sheet(ui("player.processing"), controls).setNegativeButton(ui("common.close"), null).create();
         processingLabel(controls, "Nhận dạng · Vosk offline");
         if (!session.completedCues().isEmpty()) processingLabel(controls, transcriptOriginLabel());
         if (!session.tracks.isEmpty()) {
-            compactButton(controls, session.cues.isEmpty() ? "Tạo transcript" : "Nhận dạng lại", () -> {
+            compactButton(controls, session.cues.isEmpty() ? ui("transcript.create") : "Nhận dạng lại", () -> {
                 dialog.dismiss();
                 chooseTrack(true);
             }).setEnabled(!session.busy);
         }
         processingLabel(controls, "Dịch offline theo câu");
         if (!session.cues.isEmpty()) {
-            compactButton(controls, session.targetLanguage == null ? "Dịch" : "Dịch lại", () -> {
+            compactButton(controls, session.targetLanguage == null ? ui("transcript.translated") : ui("transcript.retranslate"), () -> {
                 dialog.dismiss();
                 chooseTranslationLanguage();
             }).setEnabled(!session.busy);
@@ -3849,19 +4118,19 @@ public final class MainActivity extends ComponentActivity {
         List<String> codes = videoOnly ? java.util.Collections.singletonList(language) : targetLanguages();
         Spinner languagePicker = null;
         if (!videoOnly) {
-            processingLabel(controls, "Ngôn ngữ");
+            processingLabel(controls, ui("settings.language"));
             languagePicker = languages(controls, "Ngôn ngữ giọng đọc", codes, language);
         }
         Spinner languages = languagePicker;
         java.util.function.Supplier<String> selectedCode = () -> Locale.forLanguageTag(
                 codes.get(languages == null ? 0 : Math.max(0, languages.getSelectedItemPosition()))).getLanguage();
-        processingLabel(controls, "Giọng đọc");
+        processingLabel(controls, ui("models.voices"));
         LinearLayout voiceOptions = column();
         controls.addView(voiceOptions);
         TextView availability = processingLabel(controls, "");
         TextView status = processingLabel(controls, "");
         CueSpeech preview = new CueSpeech(this, status::setText);
-        Button systemSettings = compactButton(controls, "Mở cài đặt giọng đọc", () -> {
+        Button systemSettings = compactButton(controls, ui("settings.open_voice"), () -> {
             preview.stop();
             try {
                 startActivity(new Intent("com.android.settings.TTS_SETTINGS"));
@@ -3896,7 +4165,7 @@ public final class MainActivity extends ComponentActivity {
                     labels.add("Dùng mặc định · " + describeVoice(code, AppSettings.voice(MainActivity.this, code)));
                 }
                 names.add("");
-                labels.add("Mặc định hệ thống");
+                labels.add(ui("settings.system_default"));
                 for (android.speech.tts.Voice voice : voices) {
                     names.add(voice.getName());
                     labels.add(voiceLabel(voice));
@@ -3920,7 +4189,7 @@ public final class MainActivity extends ComponentActivity {
             }
             @Override public void onNothingSelected(AdapterView<?> parent) {}
         });
-        compactButton(controls, "Nghe thử", () -> {
+        compactButton(controls, ui("settings.preview"), () -> {
             String code = selectedCode.get();
             String selected = choices.selectedVoice();
             status.setText("");
@@ -3928,8 +4197,8 @@ public final class MainActivity extends ComponentActivity {
                     selected == null ? AppSettings.voice(this, code) : selected);
         });
         AlertDialog dialog = sheet(videoOnly ? "Giọng đọc · " + languageName(language) : "Chọn giọng đọc", controls)
-                .setNegativeButton("Hủy", null)
-                .setPositiveButton("Lưu", (ignored, which) -> {
+                .setNegativeButton(ui("common.cancel"), null)
+                .setPositiveButton(ui("common.save"), (ignored, which) -> {
                     String code = selectedCode.get();
                     String selected = choices.selectedVoice();
                     String key = voiceOverrideKey(code, translated);
@@ -3962,7 +4231,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void showModels(ModelTab initialTab, Runnable parent) {
         LinearLayout controls = form();
-        LinearLayout page = settingsPage("Model và giọng đọc", controls, true, false);
+        LinearLayout page = settingsPage(ui("settings.models"), controls, true, false);
         settingsParent = parent;
         modelVoiceLanguage = Locale.forLanguageTag(settings.targetLanguage).getLanguage();
         mlKitExpanded = false;
@@ -3972,9 +4241,9 @@ public final class MainActivity extends ComponentActivity {
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         PlayerAppearance.spaceControls(tabs);
         controls.addView(tabs, new LinearLayout.LayoutParams(-1, -2));
-        int recognitionId = addModelTab(tabs, "Nhận dạng");
-        int translationId = addModelTab(tabs, "Dịch offline");
-        int voiceId = addModelTab(tabs, "Giọng đọc");
+        int recognitionId = addModelTab(tabs, ui("models.recognition"));
+        int translationId = addModelTab(tabs, ui("models.offline"));
+        int voiceId = addModelTab(tabs, ui("models.voices"));
         tabs.check(initialTab == ModelTab.RECOGNITION ? recognitionId
                 : initialTab == ModelTab.TRANSLATION ? translationId : voiceId);
 
@@ -4054,13 +4323,13 @@ public final class MainActivity extends ComponentActivity {
         TextView selection = processingLabel(current, languageName(language) + " · Đang kiểm tra…");
         LinearLayout actions = new LinearLayout(this);
         current.addView(actions, new LinearLayout.LayoutParams(-1, -2));
-        Button change = compactButton(actions, "Đổi giọng", () -> {
+        Button change = compactButton(actions, ui("settings.change_voice"), () -> {
             modelVoicePreview.stop();
             chooseVoice(language, false, false);
         });
         TextView status = new TextView(this);
         status.setTextSize(settings.textSize(14));
-        Button listen = compactButton(actions, "Nghe thử", null);
+        Button listen = compactButton(actions, ui("settings.preview"), null);
         listen.setOnClickListener(view -> {
             CueSpeech preview = modelVoicePreview;
             status.setText("");
@@ -4092,7 +4361,7 @@ public final class MainActivity extends ComponentActivity {
         for (String code : languages) {
             dataRows.add(processingLabel(data, languageName(code) + " · Đang kiểm tra…"));
         }
-        compactButton(data, "Quản lý dữ liệu giọng đọc", this::openVoiceDataSettings);
+        compactButton(data, ui("settings.voice_data"), this::openVoiceDataSettings);
 
         CueSpeech preview = new CueSpeech(this, message -> {
             status.setText(message);
@@ -4125,7 +4394,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void updateModelVoiceButton(Button button, CueSpeech preview) {
-        button.setText(preview != null && preview.hasActiveUtterance() ? "Dừng" : "Nghe thử");
+        button.setText(preview != null && preview.hasActiveUtterance() ? ui("common.stop") : ui("settings.preview"));
     }
 
     private LinearLayout voiceCard(String title, int topMargin) {
@@ -4161,7 +4430,7 @@ public final class MainActivity extends ComponentActivity {
     private void resetModelRows() {
         modelForm.removeAllViews();
         if (session.busy && modelTab != ModelTab.VOICE) {
-            modelText("Có tác vụ video đang chạy. Hãy đợi để quản lý model.", false);
+            modelText(ui("models.busy"), false);
         }
     }
 
@@ -4171,10 +4440,10 @@ public final class MainActivity extends ComponentActivity {
         recognition.add(SOURCE_LANGUAGES.contains(source) ? source : "en");
         recognition.addAll(SOURCE_LANGUAGES);
         recognition.addAll(VoskModelStore.largeModelKeys());
-        modelText("Tạo transcript (Vosk) · Lớn nhất trước", true);
-        modelText("Ngôn ngữ lời thoại mặc định · " + languageName(source), false);
+        modelText(ui("models.vosk_title"), true);
+        modelText(ui("models.default_speech", "language", languageName(source)), false);
         if (defaultModel == null && SOURCE_LANGUAGES.contains(source)) {
-            modelText("Chưa cài model cho ngôn ngữ này", false);
+            modelText(ui("models.default_missing"), false);
         }
         if (models.voskImportError != null) modelText(models.voskImportError, false);
         boolean recognitionAvailable = !session.busy && !OfflineModels.pending(models.recognition);
@@ -4205,11 +4474,6 @@ public final class MainActivity extends ComponentActivity {
             modelRow(language, role, downloaded, models.vosk.isBundled(language), operation,
                     models.recognitionPercent, recognitionAvailable, sizes.getOrDefault(language, -1L),
                     () -> models.downloadRecognition(language), () -> models.deleteRecognition(language), importFile, language);
-            if (!downloaded) {
-                Button importModel = compactButton(modelForm, "Nhập tệp model", importFile);
-                importModel.setContentDescription("Nhập tệp model " + model);
-                importModel.setEnabled(recognitionAvailable);
-            }
         }
 
     }
@@ -4219,11 +4483,11 @@ public final class MainActivity extends ComponentActivity {
         boolean supported = ContextModelStore.supported();
         boolean installed = model.installed();
         long bytes = installed ? model.installedBytes() : -1;
-        String status = installed ? "Đã tải" : "Chưa tải · Khoảng " + model.downloadSize;
+        String status = installed ? ui("models.downloaded") : ui("models.not_downloaded_size", "size", model.downloadSize);
         PlayerAppearance.StatusIcon icon = installed ? PlayerAppearance.StatusIcon.SUCCESS
                 : PlayerAppearance.StatusIcon.WARNING;
         if (!supported) {
-            status = "Cần Android ARM64";
+            status = ui("models.requires_arm64");
             icon = PlayerAppearance.StatusIcon.WARNING;
         } else if (install.active) {
             status = models.m2mStatus(model);
@@ -4233,7 +4497,7 @@ public final class MainActivity extends ComponentActivity {
             icon = PlayerAppearance.StatusIcon.ERROR;
         }
         LinearLayout row = modelRowDetails(model.name, status, "", bytes, icon,
-                "Dịch trực tiếp", null, false, "Dịch trực tiếp");
+                ui("models.direct"), null, false, ui("models.direct"));
         if (!supported) return;
         if (install.active) {
             ImageButton cancelInstall = PlayerAppearance.taskCancelButton(this);
@@ -4244,53 +4508,48 @@ public final class MainActivity extends ComponentActivity {
             row.addView(cancelInstall, new LinearLayout.LayoutParams(dp(48), dp(48)));
             return;
         }
-        if (!installed) {
-            Button download = compactButton(row, install.error == null ? "Tải" : "Thử lại", () -> {
-                if (!session.busy && !install.active) models.toggleM2mDownload(model);
-            });
-            download.setContentDescription(download.getText() + " · " + model.name);
-            stylePrimaryButton(download);
-            download.setEnabled(!session.busy);
-        }
-        Button menu = iconButton(row, R.drawable.ic_control_more, "Thao tác model " + model.name,
+        Button menu = iconButton(row, R.drawable.ic_control_more, ui("models.actions", "name", model.name),
                 false, null);
         menu.setEnabled(!session.busy);
         menu.setOnClickListener(anchor -> {
             PlayerPopupMenu popup = new PlayerPopupMenu(anchor, settings);
             if (session.busy || install.active) return;
             if (!model.installed()) {
-                addModelMenuItem(popup, "Nhập tệp model", R.drawable.ic_control_download,
+                addModelDownloadItem(popup, install.error != null, () -> {
+                    if (!session.busy && !install.active && !model.installed()) models.toggleM2mDownload(model);
+                });
+                addModelMenuItem(popup, ui("models.import"), R.drawable.ic_control_download,
                         PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
                     pickM2mFiles(models, model);
                     return true;
                 });
             } else {
-                addModelMenuItem(popup, "Xuất model", android.R.drawable.ic_menu_save,
+                addModelMenuItem(popup, ui("models.export"), android.R.drawable.ic_menu_save,
                         PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
                     pickModelExport(model.id);
                     return true;
                 });
-                addModelMenuItem(popup, "Cài lại từ tệp", R.drawable.ic_control_download,
+                addModelMenuItem(popup, ui("models.reinstall"), R.drawable.ic_control_download,
                         PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
                     if (!session.busy && !install.active) {
                         new PlayerAppearance.DialogBuilder(this, settings)
                                 .setTitle("Cài lại " + model.name)
                                 .setMessage("Chọn tệp ZIP đã xuất hoặc chọn đủ 5 tệp rời trong một lượt.")
-                                .setNegativeButton("Hủy", null)
-                                .setPositiveButton("Chọn tệp", (dialog, which) -> pickM2mFiles(models, model))
+                                .setNegativeButton(ui("common.cancel"), null)
+                                .setPositiveButton(ui("common.select_file"), (dialog, which) -> pickM2mFiles(models, model))
                                 .show();
                     }
                     return true;
                 });
-                addModelMenuItem(popup, PlayerAppearance.dangerLabel(this, "Xóa model"),
+                addModelMenuItem(popup, PlayerAppearance.dangerLabel(this, ui("models.delete")),
                     R.drawable.ic_control_delete, PlayerAppearance.IconRole.DELETE).setOnMenuItemClickListener(item -> {
                     if (session.busy) return true;
                     new PlayerAppearance.DialogBuilder(this, settings)
                             .positiveRole(PlayerAppearance.ButtonRole.CONFIRM_DELETE)
                             .setTitle("Xóa model " + model.name + "?")
                             .setMessage("Dung lượng dự kiến thu hồi · " + storageSize(model.installedBytes()))
-                            .setNegativeButton("Hủy", null)
-                            .setPositiveButton("Xóa", (dialog, which) -> {
+                            .setNegativeButton(ui("common.cancel"), null)
+                            .setPositiveButton(ui("common.delete"), (dialog, which) -> {
                                 if (!session.busy) models.deleteM2mModel(model);
                             }).show();
                     return true;
@@ -4309,15 +4568,15 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void renderTranslationModels(OfflineModels models, String source) {
-        modelText("Dịch", true);
+        modelText(ui("models.translation"), true);
         renderMlKitModels(models, source);
         addTranslationModelDivider();
         renderM2mModel(models, models.m2m);
         addTranslationModelDivider();
         renderM2mModel(models, models.m2mLarge);
         addTranslationModelDivider();
-        modelText("Cải thiện văn bản", true);
-        modelText("Dùng cho Cải thiện bản gốc và Cải thiện bản dịch", false);
+        modelText(ui("models.improvement"), true);
+        modelText(ui("models.text_improvement_help"), false);
         String unavailable = improvementModelUnavailable();
         if (unavailable != null) {
             modelText(unavailable, false);
@@ -4334,13 +4593,13 @@ public final class MainActivity extends ComponentActivity {
         boolean installed = model.installed();
         boolean active = models.contextPending() && models.contextOperationModel == model;
         String error = models.contextOperationModel == model ? models.contextError : null;
-        String status = installed ? "Đã tải" : "Chưa tải · Khoảng " + model.sizeLabel;
+        String status = installed ? ui("models.downloaded") : ui("models.not_downloaded_size", "size", model.sizeLabel);
         PlayerAppearance.StatusIcon icon = installed ? PlayerAppearance.StatusIcon.SUCCESS
                 : PlayerAppearance.StatusIcon.WARNING;
         if (active) {
             String progress = storageSize(models.contextBytes);
             if (models.contextTotal > 0) progress += " / " + storageSize(models.contextTotal);
-            status = models.contextCancelling() ? "Đang hủy…"
+            status = models.contextCancelling() ? ui("models.cancelling")
                     : (models.contextImporting ? "Đang nhập · " : "Đang tải · ") + progress;
             icon = PlayerAppearance.StatusIcon.WORKING;
         } else if (error != null) {
@@ -4359,41 +4618,40 @@ public final class MainActivity extends ComponentActivity {
             row.addView(cancel, new LinearLayout.LayoutParams(dp(48), dp(48)));
             return;
         }
-        if (!installed && backendAvailable) {
-            Button download = compactButton(row, error == null ? "Tải" : "Thử lại", () -> {
-                if (!session.busy) models.downloadContextModel(model);
-            });
-            download.setContentDescription(download.getText() + " · " + model.name);
-            stylePrimaryButton(download);
-            download.setEnabled(!session.busy && !models.contextPending());
-        }
-        Button menu = iconButton(row, R.drawable.ic_control_more, "Thao tác model " + model.name, false, null);
+        Button menu = iconButton(row, R.drawable.ic_control_more, ui("models.actions", "name", model.name), false, null);
         menu.setEnabled(!session.busy && !models.contextPending());
         menu.setOnClickListener(anchor -> {
             if (session.busy || models.contextPending()) return;
             PlayerPopupMenu popup = new PlayerPopupMenu(anchor, settings);
             if (backendAvailable) {
-                addModelMenuItem(popup, installed ? "Cài lại từ tệp" : "Nhập tệp model",
+                if (!installed) {
+                    addModelDownloadItem(popup, error != null, () -> {
+                        if (!session.busy && !models.contextPending() && !model.installed()) {
+                            models.downloadContextModel(model);
+                        }
+                    });
+                }
+                addModelMenuItem(popup, installed ? ui("models.reinstall") : ui("models.import"),
                         R.drawable.ic_control_download, PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
                     if (!session.busy && !models.contextPending()) pick(light ? qwenLightPicker : qwenPicker, "*/*");
                     return true;
                 });
             }
             if (installed) {
-                addModelMenuItem(popup, "Xuất model", android.R.drawable.ic_menu_save,
+                addModelMenuItem(popup, ui("models.export"), android.R.drawable.ic_menu_save,
                         PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
                     pickModelExport(light ? "qwen-light" : "qwen");
                     return true;
                 });
-                addModelMenuItem(popup, PlayerAppearance.dangerLabel(this, "Xóa model"),
+                addModelMenuItem(popup, PlayerAppearance.dangerLabel(this, ui("models.delete")),
                         R.drawable.ic_control_delete, PlayerAppearance.IconRole.DELETE).setOnMenuItemClickListener(item -> {
                     if (session.busy || models.contextPending() || !model.installed()) return true;
                     showSheet(new PlayerAppearance.DialogBuilder(this, settings)
                             .positiveRole(PlayerAppearance.ButtonRole.CONFIRM_DELETE)
                             .setTitle("Xóa " + model.name + "?")
                             .setMessage("Dung lượng dự kiến thu hồi · " + storageSize(model.file.length()))
-                            .setNegativeButton("Hủy", null)
-                            .setPositiveButton("Xóa", (dialog, which) -> {
+                            .setNegativeButton(ui("common.cancel"), null)
+                            .setPositiveButton(ui("common.delete"), (dialog, which) -> {
                                 if (!session.busy) models.deleteContextModel(model);
                             }));
                     return true;
@@ -4503,13 +4761,13 @@ public final class MainActivity extends ComponentActivity {
             renderModels();
         });
         if (models.translationQueryFailed) {
-            compactButton(modelForm, "Kiểm tra lại", () -> {
+            compactButton(modelForm, ui("common.check_again"), () -> {
                 models.refreshTranslations();
                 renderModels();
             });
         }
         if (translationKnown && !missing.isEmpty()) {
-            Button download = compactButton(modelForm, retry ? "Thử tải gói thiếu" : "Tải gói thiếu",
+            Button download = compactButton(modelForm, retry ? "Thử tải gói thiếu" : ui("models.fetch_missing"),
                     () -> models.downloadTranslations(missing));
             download.setContentDescription("Tải gói ML Kit còn thiếu");
             stylePrimaryButton(download);
@@ -4521,11 +4779,11 @@ public final class MainActivity extends ComponentActivity {
         if (!autoSource && TranslateLanguage.fromLanguageTag(source) != null) activeLanguages.add(source);
         activeLanguages.add(target);
         for (String language : activeLanguages) {
-            String role = language.equals(source) ? (language.equals(target) ? "Nguồn và đích" : "Nguồn")
-                    : "Đích";
+            String role = language.equals(source) ? (language.equals(target) ? "Nguồn và đích" : ui("models.source"))
+                    : ui("models.target");
             renderMlKitLanguage(models, language, role, translationKnown, translationAvailable);
         }
-        addTranslationSettingsRow("Ngôn ngữ khác", "", "", null,
+        addTranslationSettingsRow(ui("models.other_languages"), "", "", null,
                 otherTranslationLanguagesExpanded ? "▾" : "▸", () -> {
             otherTranslationLanguagesExpanded = !otherTranslationLanguagesExpanded;
             renderModels();
@@ -4554,12 +4812,20 @@ public final class MainActivity extends ComponentActivity {
         return item;
     }
 
+    private void addModelDownloadItem(PlayerPopupMenu popup, boolean retry, Runnable download) {
+        addModelMenuItem(popup, retry ? ui("models.retry") : ui("models.download"), R.drawable.ic_control_download,
+                PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
+            if (!session.busy) download.run();
+            return true;
+        });
+    }
+
     private void renderMlKitLanguage(OfflineModels models, String language, String role,
                                      boolean translationKnown, boolean translationAvailable) {
         if (TranslateLanguage.ENGLISH.equals(language)) {
-            modelRowDetails(language, "Có sẵn", role, -1, PlayerAppearance.StatusIcon.SUCCESS);
+            modelRowDetails(language, ui("models.available"), role, -1, PlayerAppearance.StatusIcon.SUCCESS);
         } else if (!translationKnown) {
-            modelRowDetails(language, models.translationQueryFailed ? "Chưa rõ trạng thái" : "Đang kiểm tra…",
+            modelRowDetails(language, models.translationQueryFailed ? ui("models.unknown") : ui("models.checking"),
                     role, -1, models.translationQueryFailed ? PlayerAppearance.StatusIcon.ERROR
                             : PlayerAppearance.StatusIcon.WORKING);
         } else {
@@ -4576,22 +4842,23 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void modelRow(String language, String role, boolean downloaded, boolean bundled, OfflineModels.Operation operation,
-                          int percent, boolean enabled, long bytes, Runnable download, Runnable delete, Runnable reinstall,
+                          int percent, boolean enabled, long bytes, Runnable download, Runnable delete, Runnable importFile,
                           String exportModel) {
         String name = languageName(language);
         String spaceError = modelTab == ModelTab.RECOGNITION
                 ? work.models.recognitionSpaceErrors.get(language) : null;
-        String status = downloaded ? "Đã tải" : bundled ? "Có sẵn trong ứng dụng" : "Chưa tải";
+        String status = downloaded ? ui("models.downloaded") : bundled ? ui("models.bundled") : ui("models.not_downloaded");
         PlayerAppearance.StatusIcon icon = downloaded || bundled ? PlayerAppearance.StatusIcon.SUCCESS
                 : role.isEmpty() ? PlayerAppearance.StatusIcon.NEUTRAL : PlayerAppearance.StatusIcon.WARNING;
         if (operation != null) {
             switch (operation) {
                 case DOWNLOADING:
-                    status = percent < 0 ? "Đang tải…" : "Đang tải và giải nén · " + percent + "%";
+                    status = percent < 0 ? ui("models.downloading")
+                            : ui("models.install_progress", "percent", Integer.toString(percent));
                     icon = PlayerAppearance.StatusIcon.WORKING;
                     break;
                 case DELETING:
-                    status = "Đang xóa…";
+                    status = ui("models.deleting");
                     icon = PlayerAppearance.StatusIcon.WORKING;
                     break;
                 case DOWNLOAD_FAILED:
@@ -4600,46 +4867,42 @@ public final class MainActivity extends ComponentActivity {
                     icon = PlayerAppearance.StatusIcon.ERROR;
                     break;
                 case DELETE_FAILED:
-                    status = "Xóa thất bại";
+                    status = ui("models.delete_failed");
                     icon = PlayerAppearance.StatusIcon.ERROR;
                     break;
             }
         }
         LinearLayout row = modelRowDetails(language, status, role, downloaded ? bytes : -1, icon);
-        if ((bundled && !downloaded) || operation == OfflineModels.Operation.DOWNLOADING
+        if ((bundled && !downloaded && importFile == null) || operation == OfflineModels.Operation.DOWNLOADING
                 || operation == OfflineModels.Operation.DELETING) return;
         boolean retry = operation == OfflineModels.Operation.DOWNLOAD_FAILED;
-        if (!downloaded) {
-            String label = retry ? "Thử lại" : "Tải";
-            Button action = compactButton(row, label, download);
-            PlayerAppearance.styleButton(action, PlayerAppearance.ButtonRole.ACCENT, settings);
-            action.setContentDescription(label + " model " + name);
-            action.setEnabled(enabled);
-            if (spaceError != null) {
-                compactButton(modelForm, "Dữ liệu và bộ nhớ", this::openStorageFromDownload);
-            }
-            return;
-        }
-
-        Button menu = iconButton(row, R.drawable.ic_control_more, "Thao tác model " + name, false, null);
+        Button menu = iconButton(row, R.drawable.ic_control_more, ui("models.actions", "name", name), false, null);
         menu.setEnabled(enabled);
+        if (!downloaded && spaceError != null) {
+            compactButton(modelForm, ui("settings.storage"), this::openStorageFromDownload);
+        }
         menu.setOnClickListener(anchor -> {
             PlayerPopupMenu popup = new PlayerPopupMenu(anchor, settings);
-            if (reinstall != null) {
-                addModelMenuItem(popup, "Cài lại từ tệp", R.drawable.ic_control_download,
+            if (!downloaded && !bundled) addModelDownloadItem(popup, retry, download);
+            if (importFile != null) {
+                addModelMenuItem(popup, downloaded ? ui("models.reinstall") : ui("models.import"), R.drawable.ic_control_download,
                         PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
-                    if (!session.busy) reinstall.run();
+                    if (!session.busy) importFile.run();
                     return true;
                 });
             }
+            if (!downloaded) {
+                popup.show();
+                return;
+            }
             if (exportModel != null) {
-                addModelMenuItem(popup, "Xuất model", android.R.drawable.ic_menu_save,
+                addModelMenuItem(popup, ui("models.export"), android.R.drawable.ic_menu_save,
                         PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
                     pickModelExport(exportModel);
                     return true;
                 });
             }
-            addModelMenuItem(popup, PlayerAppearance.dangerLabel(this, "Xóa model"),
+            addModelMenuItem(popup, PlayerAppearance.dangerLabel(this, ui("models.delete")),
                     R.drawable.ic_control_delete, PlayerAppearance.IconRole.DELETE).setOnMenuItemClickListener(item -> {
                 if (session.busy) return true;
                 new PlayerAppearance.DialogBuilder(this, settings)
@@ -4650,8 +4913,8 @@ public final class MainActivity extends ComponentActivity {
                                 : "Chưa đo được dung lượng dự kiến thu hồi.")
                                 + (bundled ? "\nỨng dụng sẽ dùng model có sẵn nếu cần."
                                 : "\nỨng dụng sẽ cần kết nối mạng để tải lại model khi sử dụng."))
-                        .setNegativeButton("Hủy", null)
-                        .setPositiveButton("Xóa", (dialog, which) -> {
+                        .setNegativeButton(ui("common.cancel"), null)
+                        .setPositiveButton(ui("common.delete"), (dialog, which) -> {
                             if (!session.busy) delete.run();
                         }).show();
                 return true;
@@ -4731,7 +4994,7 @@ public final class MainActivity extends ComponentActivity {
             new PlayerAppearance.DialogBuilder(this, settings)
                     .setTitle("Thông tin model · " + name)
                     .setMessage(message)
-                    .setNegativeButton("Đóng", null).show();
+                    .setNegativeButton(ui("common.close"), null).show();
         });
         modelForm.addView(row, new LinearLayout.LayoutParams(-1, -2));
         return row;
@@ -4751,7 +5014,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void showTelegramSettings() {
         LinearLayout form = form();
-        LinearLayout page = settingsPage("Tài khoản Telegram", form, true);
+        LinearLayout page = settingsPage(ui("settings.telegram"), form, true);
         form.setPadding(dp(20), dp(12), dp(20), dp(20));
         LinearLayout card = column();
         card.setPadding(dp(16), dp(16), dp(16), dp(16));
@@ -4775,7 +5038,7 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout footer = column();
         footer.setPadding(dp(20), 0, dp(20), dp(12));
         page.addView(footer, new LinearLayout.LayoutParams(-1, -2));
-        telegramSettingsLogout = compactButton(footer, "Đăng xuất", this::confirmTelegramLogout);
+        telegramSettingsLogout = compactButton(footer, ui("telegram.logout"), this::confirmTelegramLogout);
         telegramSettingsLogout.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         telegramSettingsLogout.setGravity(Gravity.CENTER);
         PlayerAppearance.styleButton(telegramSettingsLogout, PlayerAppearance.ButtonRole.SECONDARY, settings);
@@ -4838,7 +5101,7 @@ public final class MainActivity extends ComponentActivity {
         updateCard.addView(automatic);
 
         Button check = new Button(this);
-        check.setText("Kiểm tra cập nhật");
+        check.setText(ui("settings.update"));
         check.setAllCaps(false);
         PlayerAppearance.styleButton(check, PlayerAppearance.ButtonRole.PRIMARY, settings);
         check.setMinHeight(dp(48));
@@ -4864,7 +5127,7 @@ public final class MainActivity extends ComponentActivity {
         releaseParams.topMargin = dp(PlayerAppearance.GROUP_GAP_DP);
         updateCard.addView(releaseLink, releaseParams);
         Button recheck = new Button(this);
-        recheck.setText("Kiểm tra lại");
+        recheck.setText(ui("common.check_again"));
         recheck.setAllCaps(false);
         PlayerAppearance.styleButton(recheck, PlayerAppearance.ButtonRole.SECONDARY, settings);
         recheck.setMinHeight(dp(48));
@@ -4874,7 +5137,7 @@ public final class MainActivity extends ComponentActivity {
         updateCard.addView(recheck, recheckParams);
         View.OnClickListener checkAgain = view -> appUpdates.checkManually((message, releaseUrl, available) -> {
             boolean actionable = available != null && available.run != null;
-            check.setText(actionable ? (available.ready ? available.action : "Cập nhật") : "Kiểm tra cập nhật");
+            check.setText(actionable ? (available.ready ? available.action : "Cập nhật") : ui("settings.update"));
             check.setOnClickListener(actionable ? ignored -> appUpdates.showAvailable(available)
                     : null);
             recheck.setVisibility(actionable ? View.VISIBLE : View.GONE);
@@ -4946,7 +5209,7 @@ public final class MainActivity extends ComponentActivity {
         if ("standalone".equals(BuildConfig.DISTRIBUTION_FLAVOR)) {
             addAuthorSupportEntry(form, build);
         }
-        settingsPage("Thông tin ứng dụng", form, true);
+        settingsPage(ui("settings.about"), form, true);
     }
 
     private void addAuthorSupportEntry(LinearLayout form, AppBuildInfo build) {
@@ -4962,7 +5225,7 @@ public final class MainActivity extends ComponentActivity {
         String name = recipient.getProperty("name", "").trim();
         String account = recipient.getProperty("account", "").trim();
         if (bank.isEmpty() || name.isEmpty() || !account.matches("[0-9]+")) return;
-        settingsEntry(form, R.drawable.ic_control_info, "Ủng hộ tác giả",
+        settingsEntry(form, R.drawable.ic_control_info, ui("settings.support"),
                 "Chuyển khoản tự nguyện",
                 () -> showAuthorSupport(build, bank, name, account));
     }
@@ -5009,7 +5272,7 @@ public final class MainActivity extends ComponentActivity {
                         android.widget.Toast.LENGTH_SHORT).show();
             }
         });
-        settingsPage("Ủng hộ tác giả", form, true);
+        settingsPage(ui("settings.support"), form, true);
         settingsParent = () -> showBuildSettings(build);
     }
 
@@ -5069,7 +5332,7 @@ public final class MainActivity extends ComponentActivity {
             telegramSettingsProgress.setVisibility(pending ? View.VISIBLE : View.GONE);
             telegramSettingsAction.setVisibility(pending || connected ? View.GONE : View.VISIBLE);
             telegramSettingsLogout.setEnabled(!pending);
-            telegramSettingsLogout.setText(telegramLogoutPending ? "Đang đăng xuất…" : "Đăng xuất");
+            telegramSettingsLogout.setText(telegramLogoutPending ? "Đang đăng xuất…" : ui("telegram.logout"));
             ((View) telegramSettingsLogout.getParent()).setVisibility(
                     connected || telegramLogoutPending ? View.VISIBLE : View.GONE);
             telegramSettingsAction.setText(action);
@@ -5124,14 +5387,14 @@ public final class MainActivity extends ComponentActivity {
     private void showLanguageSettings() {
         LinearLayout form = form();
         List<String> codes = targetLanguages();
-        settingsHeading(form, "Ngôn ngữ");
+        settingsHeading(form, ui("settings.language"));
         Spinner source = languages(form, "Ngôn ngữ lời thoại", SOURCE_LANGUAGES, settings.sourceLanguage);
         styleLanguagePicker(source);
         addLabel(form, "Dùng để tạo transcript");
         Spinner target = languages(form, "Dịch sang", codes, settings.targetLanguage);
         styleLanguagePicker(target);
 
-        settingsHeading(form, "Phụ đề");
+        settingsHeading(form, ui("player.subtitles"));
         List<String> sizes = Arrays.asList("12 sp", "14 sp", "16 sp", "18 sp", "20 sp", "22 sp", "24 sp");
         Spinner size = selection(form, "Cỡ chữ phụ đề", sizes, (settings.subtitleSize - 12) / 2);
         styleLanguagePicker(size);
@@ -5150,7 +5413,7 @@ public final class MainActivity extends ComponentActivity {
         int opacityStep = AppSettings.SUBTITLE_OPACITY_STEP;
         SeekBar opacity = percentageField(form, "Độ đậm nền phụ đề", settings.subtitleOpacity,
                 true, opacityStep);
-        settingsHeading(form, "Xem trước");
+        settingsHeading(form, ui("common.preview"));
         FrameLayout preview = new FrameLayout(this);
         android.graphics.drawable.GradientDrawable previewBackdrop = new android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
@@ -5163,7 +5426,7 @@ public final class MainActivity extends ComponentActivity {
         preview.addView(sample, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         form.addView(preview, new LinearLayout.LayoutParams(-1, -2));
 
-        Button save = settingsEditor("Ngôn ngữ và phụ đề", form, () -> {
+        Button save = settingsEditor(ui("settings.subtitles"), form, () -> {
             String previousTarget = settings.targetLanguage;
             settings.sourceLanguage = SOURCE_LANGUAGES.get(source.getSelectedItemPosition());
             settings.targetLanguage = codes.get(target.getSelectedItemPosition());
@@ -5215,7 +5478,7 @@ public final class MainActivity extends ComponentActivity {
         previewStatus.setVisibility(View.GONE);
         LinearLayout actions = row(voiceGroup);
         actions.setBaselineAligned(false);
-        Button preview = button(actions, "Nghe thử", null);
+        Button preview = button(actions, ui("settings.preview"), null);
         preview.setOnClickListener(view -> {
             previewStatus.setVisibility(View.GONE);
             if (audioPreview.hasActiveUtterance()) {
@@ -5227,7 +5490,7 @@ public final class MainActivity extends ComponentActivity {
             updateAudioPreviewButton(preview);
         });
         PlayerAppearance.styleButton(preview, PlayerAppearance.ButtonRole.ACCENT, settings);
-        Button reset = button(actions, "Khôi phục mặc định", () -> {
+        Button reset = button(actions, ui("settings.reset"), () -> {
             video.setProgress(AppSettings.DEFAULT_SOURCE_VOLUME);
             voice.setProgress(AppSettings.DEFAULT_DUBBING_VOLUME);
         });
@@ -5239,10 +5502,10 @@ public final class MainActivity extends ComponentActivity {
         PlayerAppearance.setLeadingIcon(reset, R.drawable.ic_control_refresh, reset.getTextColors(), 0);
         voiceGroup.addView(previewStatus);
 
-        LinearLayout footer = row(settingsPage("Âm thanh", form, true));
+        LinearLayout footer = row(settingsPage(ui("settings.audio"), form, true));
         footer.setPadding(dp(PlayerAppearance.HORIZONTAL_INSET_DP), dp(PlayerAppearance.GROUP_GAP_DP), dp(PlayerAppearance.HORIZONTAL_INSET_DP), dp(PlayerAppearance.CONTROL_GAP_DP));
-        button(footer, "Hủy", this::showSettings);
-        Button save = button(footer, "Lưu", () -> {
+        button(footer, ui("common.cancel"), this::showSettings);
+        Button save = button(footer, ui("common.save"), () -> {
             settings.sourceVolume = video.getProgress();
             settings.dubbingVolume = voice.getProgress();
             settings.save(this);
@@ -5276,7 +5539,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void updateAudioPreviewButton(Button button) {
         boolean active = audioPreview != null && audioPreview.hasActiveUtterance();
-        button.setText(active ? "Dừng nghe" : "Nghe thử");
+        button.setText(active ? "Dừng nghe" : ui("settings.preview"));
         PlayerAppearance.setLeadingIcon(button, active ? R.drawable.ic_control_stop : R.drawable.ic_home_play,
                 button.getTextColors(), 0);
     }
@@ -5288,17 +5551,19 @@ public final class MainActivity extends ComponentActivity {
             audioPreview = null;
         }
     }
-    private static final List<String> MODES = Arrays.asList("Tắt", "Gốc", "Dịch");
+    private List<String> modeLabels() {
+        return Arrays.asList(ui("common.off"), ui("transcript.original"), ui("transcript.translated"));
+    }
 
     private void showMode(boolean voice) {
         LinearLayout form = form();
-        List<String> choices = new ArrayList<>(MODES);
+        List<String> choices = new ArrayList<>(modeLabels());
         if (session.targetLanguage == null || (voice && session.cues.stream().noneMatch(TranscriptCue::hasTranslation))) {
             choices.remove(2);
         }
         Spinner mode = selection(form, voice ? "Nội dung đọc" : "Nội dung hiển thị", choices,
                 (voice ? read : display).ordinal() < choices.size() ? (voice ? read : display).ordinal() : 0);
-        if (choices.size() < MODES.size()) addLabel(form, "Cần có bản dịch để chọn Dịch.");
+        if (choices.size() < CueTimeline.Mode.values().length) addLabel(form, "Cần có bản dịch để chọn Dịch.");
         SeekBar volume = voice ? volumeField(form, "Âm lượng giọng đọc", settings.dubbingVolume) : null;
         TextView availability = new TextView(this);
         availability.setTextSize(settings.textSize(12));
@@ -5316,8 +5581,8 @@ public final class MainActivity extends ComponentActivity {
         }
         String remaining = session.translationWorkSummary();
         if (!remaining.isEmpty()) addLabel(form, remaining);
-        AlertDialog.Builder modeDialog = sheet(voice ? "Phát âm" : "Phụ đề", form).setNegativeButton("Hủy", null)
-                .setPositiveButton("Áp dụng", (dialog, which) -> {
+        AlertDialog.Builder modeDialog = sheet(voice ? ui("transcript.speak") : ui("player.subtitles"), form).setNegativeButton(ui("common.cancel"), null)
+                .setPositiveButton(ui("common.apply"), (dialog, which) -> {
                     CueTimeline.Mode selected = CueTimeline.Mode.values()[mode.getSelectedItemPosition()];
                     if (volume != null) {
                         String unavailable = speechUnavailable(selected);
@@ -5354,9 +5619,9 @@ public final class MainActivity extends ComponentActivity {
         followButton = iconButton(transcriptToolbar, R.drawable.ic_control_follow, "Về câu đang phát", false,
                 this::resumeFollowing);
         improveSource = iconButton(transcriptToolbar, R.drawable.ic_control_improve_source,
-                "Cải thiện bản gốc", false, () -> openImprovement(false));
+                ui("transcript.improve_original"), false, () -> openImprovement(false));
         improveTranslation = iconButton(transcriptToolbar, R.drawable.ic_control_improve_translation,
-                "Cải thiện bản dịch", false, () -> openImprovement(true));
+                ui("transcript.improve_translation"), false, () -> openImprovement(true));
         updateImprovementButtons();
         manualTranslation = iconButton(transcriptToolbar, R.drawable.ic_control_copy,
                 "Dịch thủ công", false, this::showManualTranslationMenu);
@@ -5365,7 +5630,7 @@ public final class MainActivity extends ComponentActivity {
         transcriptTranslationStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         transcriptToolbar.addView(transcriptTranslationStatus, new LinearLayout.LayoutParams(0, -2, 1));
         transcriptTranslationStatus.setVisibility(View.GONE);
-        transcriptMissing = compactButton(transcriptToolbar, "Dịch tiếp", this::retryMissingTranslations);
+        transcriptMissing = compactButton(transcriptToolbar, ui("transcript.continue_translation"), this::retryMissingTranslations);
         transcriptMissing.setVisibility(View.GONE);
         improvementStatus = processingLabel(transcriptPanel, "");
         improvementStatus.setTextSize(settings.textSize(12));
@@ -5546,8 +5811,8 @@ public final class MainActivity extends ComponentActivity {
         input.setMaxLines(8);
         if (document == null) fields.addView(input);
         AlertDialog.Builder builder = sheet(document == null ? "Dán bản dịch thủ công" : "Nhập bản dịch từ tệp", fields)
-                .setNegativeButton("Hủy", null)
-                .setPositiveButton("Kiểm tra", null);
+                .setNegativeButton(ui("common.cancel"), null)
+                .setPositiveButton(ui("common.check"), null);
         if (document == null) builder.setNeutralButton("Dán", null);
         AlertDialog dialog = builder.create();
         dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
@@ -5598,7 +5863,7 @@ public final class MainActivity extends ComponentActivity {
                         } else if (!result.errors.isEmpty()) {
                             PlayerAppearance.showDialog(new PlayerAppearance.DialogBuilder(this, settings)
                                     .setTitle(summary).setItems(rows, null)
-                                    .setPositiveButton("Quay lại", null).create(), settings);
+                                    .setPositiveButton(ui("common.back"), null).create(), settings);
                         } else {
                             showManualTranslationPreview(dialog, video, version, target, cues,
                                     result.translations, summary, rows);
@@ -5618,7 +5883,7 @@ public final class MainActivity extends ComponentActivity {
     private void setManualTranslationChecking(Button check, Button paste, EditText input, Spinner language,
                                               boolean checking) {
         check.setEnabled(!checking);
-        check.setText(checking ? "Đang kiểm tra…" : "Kiểm tra");
+        check.setText(checking ? ui("models.checking") : ui("common.check"));
         if (paste != null) paste.setEnabled(!checking);
         input.setEnabled(!checking);
         language.setEnabled(!checking);
@@ -5647,8 +5912,8 @@ public final class MainActivity extends ComponentActivity {
         AlertDialog preview = new PlayerAppearance.DialogBuilder(this, settings)
                 .setTitle(summary)
                 .setItems(rows, null)
-                .setNegativeButton("Quay lại", null)
-                .setPositiveButton("Áp dụng", null).create();
+                .setNegativeButton(ui("common.back"), null)
+                .setPositiveButton(ui("common.apply"), null).create();
         PlayerAppearance.showDialog(preview, settings);
         preview.getListView().setOnItemClickListener((list, view, index, id) -> {
             if (isCurrentManualTranslation(video, version)) playImprovementCue(preview, cues.get(index));
@@ -5694,7 +5959,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void configureImprovement(boolean translation) {
-        String title = translation ? "Cải thiện bản dịch" : "Cải thiện bản gốc";
+        String title = ui(translation ? "transcript.improve_translation" : "transcript.improve_original");
         String language = translation ? session.targetLanguage : session.sourceLanguage;
         String legacyKey = (translation ? "translation_corrections_" : "source_corrections_") + language;
         String key = legacyKey + "_" + session.videoUri();
@@ -5723,7 +5988,7 @@ public final class MainActivity extends ComponentActivity {
         rules.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4000)});
         rules.setText(improvementRules(legacyKey));
         content.addView(rules, new LinearLayout.LayoutParams(-1, -2));
-        showSheet(sheet(title, content).setNegativeButton("Hủy", null)
+        showSheet(sheet(title, content).setNegativeButton(ui("common.cancel"), null)
                 .setPositiveButton("Rà soát", (dialog, which) -> {
                     if (session.busy || version != session.transcriptVersion()) return;
                     String dictionary = rules.getText().toString().trim();
@@ -5883,9 +6148,9 @@ public final class MainActivity extends ComponentActivity {
         PlayerAppearance.DialogBuilder dialog = new PlayerAppearance.DialogBuilder(this, settings);
         dialog.setTitle(model.name)
                 .setMessage(unavailable == null ? "Cần cài xong model để rà soát." : unavailable)
-                .setNegativeButton("Đóng", null);
+                .setNegativeButton(ui("common.close"), null);
         if (unavailable == null) {
-            dialog.setPositiveButton("Quản lý model", (window, which) -> showModels(ModelTab.TRANSLATION, back));
+            dialog.setPositiveButton(ui("models.manage"), (window, which) -> showModels(ModelTab.TRANSLATION, back));
         }
         showSheet(dialog);
         return false;
@@ -5896,8 +6161,8 @@ public final class MainActivity extends ComponentActivity {
         Spinner models = selection(content, "Model offline", Arrays.asList(
                 work.models.contextModel(true).name, work.models.contextModel(false).name), 0);
         processingLabel(content, indices.size() + " câu đã chọn");
-        showSheet(sheet("Rà soát bằng model", content).setNegativeButton("Hủy", null)
-                .setPositiveButton("Bắt đầu", (dialog, which) -> {
+        showSheet(sheet(ui("transcript.review_model"), content).setNegativeButton(ui("common.cancel"), null)
+                .setPositiveButton(ui("common.start"), (dialog, which) -> {
                     ContextModelStore model = work.models.contextModel(models.getSelectedItemPosition() == 0);
                     if (checkImprovementModel(model, () -> showImprovementDetails(review))) {
                         runImprovementModel(review, model, indices);
@@ -6117,12 +6382,12 @@ public final class MainActivity extends ComponentActivity {
     private void showImprovementDetails(ImprovementReview review) {
         if (improvementDialog != null) improvementDialog.dismiss();
         AlertDialog.Builder builder = new PlayerAppearance.DialogBuilder(this, settings)
-                .setTitle(review.title()).setNegativeButton(review.running() ? "Thu gọn" : "Đóng", null);
+                .setTitle(review.title()).setNegativeButton(review.running() ? ui("common.collapse") : ui("common.close"), null);
         if (review.running()) {
             improvementDialogReview = review;
-            improvementDialog = builder.setNegativeButton("Thu gọn", (dialog, which) -> {
+            improvementDialog = builder.setNegativeButton(ui("common.collapse"), (dialog, which) -> {
                 if (improvementList != null && improvementList.review == review) improvementList.dialog.dismiss();
-            }).setMessage(improvementSummary(review)).setPositiveButton("Dừng",
+            }).setMessage(improvementSummary(review)).setPositiveButton(ui("common.stop"),
                     (dialog, which) -> finishImprovement(review, true)).create();
             showSheet(improvementDialog);
             refreshImprovement();
@@ -6139,7 +6404,7 @@ public final class MainActivity extends ComponentActivity {
                 + "\nThời gian xử lý " + (review.elapsed < 1000 ? "dưới 1 giây" : improvementDuration(review.elapsed))
                 + (review.error.isEmpty() ? "" : "\n" + review.error);
         if (!current) {
-            showSheet(builder.setMessage(heading).setPositiveButton("Mở video",
+            showSheet(builder.setMessage(heading).setPositiveButton(ui("home.open"),
                     (dialog, which) -> openImprovementVideo(review)));
             return;
         }
@@ -6204,9 +6469,9 @@ public final class MainActivity extends ComponentActivity {
         original.setText(entry.hasProposal() ? entry.after : cue.sourceText);
         content.addView(original);
         AlertDialog dialog = sheet("Sửa lời gốc · " + TranscriptParser.formatTime(cue.startMs), content)
-                .setNegativeButton("Đóng", null).setNeutralButton("Ẩn bàn phím", null).create();
+                .setNegativeButton(ui("common.close"), null).setNeutralButton(ui("common.hide_keyboard"), null).create();
         LinearLayout actions = row(content);
-        button(actions, "Nghe lại", () -> {
+        button(actions, ui("player.replay"), () -> {
             if (isCurrentSentence(entry.index, cue)) playImprovementCue(dialog, cue);
         });
         Button split = button(actions, "Tách câu", () -> {
@@ -6326,7 +6591,7 @@ public final class MainActivity extends ComponentActivity {
             content.addView(list, new LinearLayout.LayoutParams(-1, dp(height)));
             TextView empty = processingLabel(content, "Không có câu trong mục này.");
             list.setEmptyView(empty);
-            modelReview = button(row(content), "Rà soát bằng model", () -> {
+            modelReview = button(row(content), ui("transcript.review_model"), () -> {
                 List<Integer> indices = selected.values().stream().filter(this::canReviewWithModel)
                         .map(entry -> entry.index).collect(java.util.stream.Collectors.toList());
                 if (!indices.isEmpty()) chooseImprovementModel(review, indices);
@@ -6337,7 +6602,7 @@ public final class MainActivity extends ComponentActivity {
                         .map(entry -> entry.index).collect(java.util.stream.Collectors.toList());
                 if (!indices.isEmpty()) chooseImprovementSource(review, indices);
             });
-            apply = button(actions, "Áp dụng", this::applySelected);
+            apply = button(actions, ui("common.apply"), this::applySelected);
             undo = button(actions, "Hoàn tác", () -> {
                 if (isCurrentImprovement(review) && session.canUndoImprovements(review.translation)) {
                     session.undoImprovements();
@@ -6347,7 +6612,7 @@ public final class MainActivity extends ComponentActivity {
             retry = button(actions, "Thử lại câu lỗi", () -> startImprovementBatch(
                     review, review.modelSource, improvementIndices(review, true)));
             dialog = new PlayerAppearance.DialogBuilder(MainActivity.this, settings)
-                    .setTitle(review.title()).setView(content).setNegativeButton("Đóng", null).create();
+                    .setTitle(review.title()).setView(content).setNegativeButton(ui("common.close"), null).create();
             adapter = new android.widget.BaseAdapter() {
                 @Override public int getCount() { return entries.size(); }
                 @Override public ImprovementReview.Entry getItem(int position) { return entries.get(position); }
@@ -6368,11 +6633,11 @@ public final class MainActivity extends ComponentActivity {
                     time.setOnClickListener(view -> edit.run());
                     List<String> issues = new ArrayList<>(Arrays.asList(entry.issue.split(" · ")));
                     if (issues.remove(TranscriptImprovements.NUMBER_ISSUE)) {
-                        iconButton(header, R.drawable.ic_review_numbers, "Cần kiểm tra số liệu", false,
+                        iconButton(header, R.drawable.ic_review_numbers, ui("transcript.check_numbers"), false,
                                 () -> showSheet(new PlayerAppearance.DialogBuilder(MainActivity.this, settings)
-                                        .setTitle("Cần kiểm tra số liệu")
+                                        .setTitle(ui("transcript.check_numbers"))
                                         .setMessage("Phát hiện số liệu có thể khác giữa lời gốc và bản dịch.")
-                                        .setPositiveButton("Đóng", null)));
+                                        .setPositiveButton(ui("common.close"), null)));
                     }
                     if (!review.translation && issues.remove(TranscriptImprovements.REPEATED_WORD_ISSUE)) {
                         iconButton(header, R.drawable.ic_review_hearing,
@@ -6575,8 +6840,8 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout content = form();
         Spinner source = languages(content, "Ngôn ngữ nguồn", sources, preferred);
         processingLabel(content, "M2M100 INT8 · " + indices.size() + " câu đã chọn");
-        showSheet(sheet("Tạo bản đề xuất", content).setNegativeButton("Hủy", null)
-                .setPositiveButton("Bắt đầu", (window, button) -> {
+        showSheet(sheet(ui("transcript.make_suggestion"), content).setNegativeButton(ui("common.cancel"), null)
+                .setPositiveButton(ui("common.start"), (window, button) -> {
                     if (version != session.transcriptVersion()) {
                         showStatus("Transcript đã thay đổi. Hãy chọn lại câu.");
                         return;
@@ -6605,7 +6870,7 @@ public final class MainActivity extends ComponentActivity {
         if (!ContextModelStore.supported() || !work.models.m2m.installed() || work.models.m2mInstall(work.models.m2m).active) {
             showSheet(new PlayerAppearance.DialogBuilder(this, settings).setTitle("M2M100 INT8")
                     .setMessage("Cần thiết bị ARM64 và model M2M100 INT8 đã cài trong Quản lý model.")
-                    .setPositiveButton("Quay lại", (dialog, which) -> showImprovementDetails(review)));
+                    .setPositiveButton(ui("common.back"), (dialog, which) -> showImprovementDetails(review)));
             return;
         }
         List<ImprovementReview.Entry> queue = new ArrayList<>();
@@ -6708,7 +6973,7 @@ public final class MainActivity extends ComponentActivity {
         String remaining = session.translationWorkSummary();
         boolean interrupted = session.failedTask() == VideoSession.Task.TRANSLATION;
         boolean hasWork = !session.busy && (interrupted || !remaining.isEmpty());
-        transcriptMissing.setText("Dịch tiếp");
+        transcriptMissing.setText(ui("transcript.continue_translation"));
         transcriptMissing.setVisibility(hasWork ? View.VISIBLE : View.GONE);
         transcriptMissing.setEnabled(hasWork);
         String interruption = session.translationInterruption;
@@ -6753,11 +7018,11 @@ public final class MainActivity extends ComponentActivity {
                     EditText text = new EditText(this);
                     text.setText(proposed == null ? sentence.sourceText : proposed);
                     fields.addView(text);
-                    Button listen = button(row(fields), "Nghe lại", () -> {});
+                    Button listen = button(row(fields), ui("player.replay"), () -> {});
                     AlertDialog editor = sheet("Sửa câu gốc", fields)
-                            .setNegativeButton("Hủy", null)
-                            .setNeutralButton("Ẩn bàn phím", null)
-                            .setPositiveButton("Lưu", (window, which) -> {
+                            .setNegativeButton(ui("common.cancel"), null)
+                            .setNeutralButton(ui("common.hide_keyboard"), null)
+                            .setPositiveButton(ui("common.save"), (window, which) -> {
                                 if (!isCurrentSentence(index, sentence)) return;
                                 String value = text.getText().toString().trim();
                                 if (value.isEmpty() || value.equals(sentence.sourceText)) return;
@@ -6773,7 +7038,7 @@ public final class MainActivity extends ComponentActivity {
                         if (isCurrentSentence(index, sentence)) playImprovementCue(editor, sentence);
                     });
                     showSentenceEditor(editor);
-                }).setNegativeButton("Đóng", null).show();
+                }).setNegativeButton(ui("common.close"), null).show();
         return true;
     }
 
@@ -6788,7 +7053,7 @@ public final class MainActivity extends ComponentActivity {
                 current.subSequence(from, to)});
         fields.addView(text);
         AlertDialog picker = sheet("Đặt con trỏ tại điểm tách", fields)
-                .setNegativeButton("Hủy", null).setPositiveButton("Tiếp tục", null).create();
+                .setNegativeButton(ui("common.cancel"), null).setPositiveButton(ui("common.continue"), null).create();
         showSheet(picker);
         picker.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             if (!isCurrentSentence(index, sentence)) {
@@ -6859,9 +7124,9 @@ public final class MainActivity extends ComponentActivity {
             @Override public void onStopTrackingTouch(SeekBar bar) {}
         });
         AlertDialog dialog = sheet("Chỉnh mốc tách câu", form)
-                .setNegativeButton("Hủy", null)
-                .setNeutralButton("Nghe thử", null)
-                .setPositiveButton("Lưu", (window, which) -> {
+                .setNegativeButton(ui("common.cancel"), null)
+                .setNeutralButton(ui("settings.preview"), null)
+                .setPositiveButton(ui("common.save"), (window, which) -> {
                     if (!isCurrentSentence(index, sentence)) return;
                     List<TranscriptCue> edited = new ArrayList<>(session.cues);
                     edited.set(index, TranscriptSentences.cue(sentence.startMs, split[0], first));
@@ -6985,13 +7250,12 @@ public final class MainActivity extends ComponentActivity {
         void bind(TranscriptCue cue, String time, boolean active, boolean pendingReview) {
             timestamp.setText(time);
             source.setText(cue.sourceText);
-            source.setContentDescription(getString(R.string.transcript_source_accessibility, cue.sourceText));
+            source.setContentDescription(ui("transcript.source_a11y", "text", cue.sourceText));
             boolean translated = cue.hasTranslation();
             translationLine.setVisibility(translated ? VISIBLE : GONE);
             translation.setText(translated ? cue.targetText : null);
-            translation.setContentDescription(translated ? getString(pendingReview
-                    ? R.string.transcript_translation_pending_accessibility
-                    : R.string.transcript_translation_accessibility, cue.targetText) : null);
+            translation.setContentDescription(translated ? ui(pendingReview
+                    ? "transcript.review_a11y" : "transcript.translation_a11y", "text", cue.targetText) : null);
             translationIcon.setImageResource(pendingReview
                     ? R.drawable.ic_transcript_pending : R.drawable.ic_control_translate);
             int translationColor = (pendingReview ? PlayerAppearance.IconRole.WARNING
@@ -7164,9 +7428,9 @@ public final class MainActivity extends ComponentActivity {
         String build = new AppBuildInfo(this).versionSummary + " · " + BuildConfig.DISTRIBUTION_FLAVOR;
         AlertDialog.Builder builder = sheet("Chi tiết tác vụ", content);
         if (open == null) {
-            builder.setPositiveButton("Đóng", null);
+            builder.setPositiveButton(ui("common.close"), null);
         } else {
-            builder.setNegativeButton("Đóng", null)
+            builder.setNegativeButton(ui("common.close"), null)
                     .setPositiveButton(action, (window, which) -> open.run());
         }
         if (result == null && session.runningTask == task) {
@@ -7496,7 +7760,8 @@ public final class MainActivity extends ComponentActivity {
                 hasCues ? R.drawable.ic_control_translate : R.drawable.ic_control_generate,
                 PlayerAppearance.primaryIconTint(this, PlayerAppearance.IconRole.TRANSCRIPT, settings), 0);
         primary.setCompoundDrawablePadding(dp(8));
-        primary.setText(hasCues ? (translated ? "Dịch lại" : "Dịch") : "Tạo transcript");
+        primary.setText(hasCues ? ui(translated ? "transcript.retranslate" : "transcript.translate")
+                : ui("transcript.create"));
         jumpToTranslation.setVisibility(activeTranslationRow() >= 0 ? View.VISIBLE : View.GONE);
         describeControl(jumpToTranslation, session.isContextTranslationRunning()
                 ? "Đến nhóm đang xử lý" : "Đến câu đang dịch");
@@ -7538,9 +7803,9 @@ public final class MainActivity extends ComponentActivity {
             }
         }
         applyVideoVolume();
-        updateModeIcon(subtitlesButton, R.drawable.ic_control_captions, "Phụ đề", display);
+        updateModeIcon(subtitlesButton, R.drawable.ic_control_captions, ui("player.subtitles"), display);
         updateModeIcon(speechButton, read == CueTimeline.Mode.OFF ? R.drawable.ic_control_mute
-                : R.drawable.ic_control_voice, "Phát âm", read);
+                : R.drawable.ic_control_voice, ui("transcript.speak"), read);
         if (speech != null) sync();
     }
 

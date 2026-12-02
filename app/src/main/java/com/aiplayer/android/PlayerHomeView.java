@@ -62,7 +62,7 @@ final class PlayerHomeView extends ScrollView {
     private int previewGeneration;
     private boolean closed;
 
-    PlayerHomeView(Context context, AppSettings settings, Runnable open,
+    PlayerHomeView(MainActivity context, AppSettings settings, Runnable open,
                    Consumer<Uri> playRecent, Consumer<Uri> removeRecent) {
         super(context);
         this.settings = settings;
@@ -78,19 +78,19 @@ final class PlayerHomeView extends ScrollView {
         LinearLayout.LayoutParams section = new LinearLayout.LayoutParams(-1, -2);
         section.topMargin = dp(SECTION_GAP_DP);
         content.addView(recent, section);
-        recentHeader = sectionHeader(recent, "Video gần đây");
-        videoHistoryAction = historyAction(recentHeader, "Lịch sử video");
+        recentHeader = sectionHeader(recent, ui("home.recent"));
+        videoHistoryAction = historyAction(recentHeader, ui("home.video_history"));
 
         recentEmpty = label(14, false);
-        recentEmpty.setText("Video đã mở sẽ xuất hiện ở đây");
+        recentEmpty.setText(ui("home.recent_empty"));
         recent.addView(recentEmpty, new LinearLayout.LayoutParams(-1, -2));
 
         taskSection = column();
         LinearLayout.LayoutParams taskParams = new LinearLayout.LayoutParams(-1, -2);
         taskParams.topMargin = dp(SECTION_GAP_DP);
         content.addView(taskSection, taskParams);
-        LinearLayout taskSectionHeader = sectionHeader(taskSection, "Tác vụ gần đây");
-        taskHistoryAction = historyAction(taskSectionHeader, "Lịch sử tác vụ");
+        LinearLayout taskSectionHeader = sectionHeader(taskSection, ui("home.recent_tasks"));
+        taskHistoryAction = historyAction(taskSectionHeader, ui("home.task_history"));
         LinearLayout taskContent = column();
         taskCard = new LinearLayout(context);
         taskCard.setGravity(Gravity.CENTER_VERTICAL);
@@ -241,7 +241,7 @@ final class PlayerHomeView extends ScrollView {
     private Button historyAction(LinearLayout header, String description) {
         Button action = new Button(getContext());
         action.setAllCaps(false);
-        action.setText("Lịch sử");
+        action.setText(ui("home.history"));
         action.setContentDescription(description);
         action.setTextSize(settings.textSize(14));
         action.setTextColor(PlayerAppearance.color(getContext(), R.attr.playerButtonAccentInk));
@@ -316,11 +316,11 @@ final class PlayerHomeView extends ScrollView {
         TextView actions = label(20, false);
         actions.setText("⋯");
         actions.setGravity(Gravity.CENTER);
-        actions.setContentDescription("Tùy chọn video gần đây");
+        actions.setContentDescription(ui("home.recent_options"));
         actions.setFocusable(true);
         actions.setOnClickListener(anchor -> {
             PlayerPopupMenu menu = new PlayerPopupMenu(anchor, settings);
-            menu.add("Xóa khỏi lịch sử").setOnMenuItemClickListener(item -> {
+            menu.add(ui("home.remove_history")).setOnMenuItemClickListener(item -> {
                 removeRecent.accept(video.uri);
                 return true;
             });
@@ -407,11 +407,12 @@ final class PlayerHomeView extends ScrollView {
         }));
     }
 
-    private static String playbackLabel(long position, long duration) {
+    private String playbackLabel(long position, long duration) {
         String total = duration > 0 ? SavedVideosDialog.formatPosition(duration) : "";
-        if (PlaybackSessionStore.isAtEnd(position, duration)) return "Đã xem hết · " + total;
-        if (position <= 0) return total.isEmpty() ? "Chưa phát" : total;
-        String resume = "Tiếp tục từ " + SavedVideosDialog.formatPosition(position);
+        if (PlaybackSessionStore.isAtEnd(position, duration)) return ui("player.finished") + " · " + total;
+        if (position <= 0) return total.isEmpty() ? ui("player.not_played") : total;
+        String resume = ((MainActivity) getContext()).ui("player.resume_at", "time",
+                SavedVideosDialog.formatPosition(position));
         return total.isEmpty() ? resume : resume + " · " + total;
     }
 
@@ -464,7 +465,7 @@ final class PlayerHomeView extends ScrollView {
     private void addOpenButton(LinearLayout parent, Runnable open) {
         Button button = new Button(getContext());
         button.setAllCaps(false);
-        button.setText("Mở video");
+        button.setText(ui("home.open"));
         PlayerAppearance.styleHomeOpenButton(button, settings);
         button.setTextSize(settings.textSize(16));
         button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
@@ -479,6 +480,10 @@ final class PlayerHomeView extends ScrollView {
         button.setCompoundDrawablePadding(dp(14));
         button.setOnClickListener(view -> open.run());
         parent.addView(button, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private String ui(String key) {
+        return ((MainActivity) getContext()).ui(key);
     }
 
     private LinearLayout column() {

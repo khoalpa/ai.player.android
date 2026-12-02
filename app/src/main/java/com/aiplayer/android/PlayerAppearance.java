@@ -110,7 +110,8 @@ final class PlayerAppearance {
         button.setMinimumWidth(touchSize);
         button.setMinimumHeight(touchSize);
         button.setFocusable(true);
-        CharSequence label = context.getText(R.string.cancel_task);
+        CharSequence label = context instanceof MainActivity
+                ? ((MainActivity) context).ui("common.cancel_task") : context.getText(R.string.cancel_task);
         button.setContentDescription(label);
         button.setTooltipText(label);
     }
@@ -218,7 +219,8 @@ final class PlayerAppearance {
         back.setImageResource(R.drawable.ic_navigation_back);
         back.setImageTintList(controlIconTint(context));
         back.setScaleType(ImageView.ScaleType.CENTER);
-        back.setContentDescription(context.getText(R.string.navigation_back));
+        back.setContentDescription(context instanceof MainActivity
+                ? ((MainActivity) context).ui("common.back") : context.getText(R.string.navigation_back));
         TypedValue selectableBackground = new TypedValue();
         context.getTheme().resolveAttribute(android.R.attr.selectableItemBackground,
                 selectableBackground, true);

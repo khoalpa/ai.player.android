@@ -1,6 +1,5 @@
 package com.aiplayer.android;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Bitmap;
 import android.media.MediaMetadataRetriever;
@@ -24,7 +23,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 final class SavedVideosDialog {
-    private final Activity activity;
+    private final MainActivity activity;
     private final SavedVideoStore videos;
     private final PlaybackSessionStore sessions;
     private final AppSettings settings;
@@ -32,7 +31,7 @@ final class SavedVideosDialog {
     private final LruCache<File, Preview> previews = new LruCache<>(32);
     private AlertDialog dialog;
 
-    SavedVideosDialog(Activity activity, SavedVideoStore videos, PlaybackSessionStore sessions,
+    SavedVideosDialog(MainActivity activity, SavedVideoStore videos, PlaybackSessionStore sessions,
                       AppSettings settings) {
         this.activity = activity;
         this.videos = videos;
@@ -45,15 +44,15 @@ final class SavedVideosDialog {
         ListView list = new ListView(activity);
         list.setDividerHeight(dp(PlayerAppearance.CONTROL_GAP_DP));
         TextView empty = new TextView(activity);
-        empty.setText(R.string.saved_videos_empty);
+        empty.setText(activity.ui("home.videos_empty"));
         empty.setPadding(0, dp(PlayerAppearance.GROUP_GAP_DP), 0, dp(PlayerAppearance.GROUP_GAP_DP));
         LinearLayout content = new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(PlayerAppearance.HORIZONTAL_INSET_DP), 0, dp(PlayerAppearance.HORIZONTAL_INSET_DP), 0);
-        PlayerAppearance.addPageHeader(content, settings, "Video đã lưu", () -> dialog.cancel());
+        PlayerAppearance.addPageHeader(content, settings, activity.ui("player.saved"), () -> dialog.cancel());
         if (bySize) {
             TextView sort = new TextView(activity);
-            sort.setText(R.string.saved_videos_largest_first);
+            sort.setText(activity.ui("storage.largest_first"));
             sort.setPadding(0, 0, 0, dp(PlayerAppearance.CONTROL_GAP_DP));
             content.addView(sort);
         }
