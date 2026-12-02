@@ -26,6 +26,12 @@ import java.util.regex.Pattern;
 
 final class InterfaceLanguages {
     private static final int MAX_BYTES = 512 * 1024;
+
+    static final class LanguageFileTooLarge extends IOException {
+        LanguageFileTooLarge() {
+            super("Language file is too large");
+        }
+    }
     private static final Pattern ID = Pattern.compile("[a-z]{2,8}(?:-[a-z0-9]{2,8}){0,4}");
     private static final Pattern KEY = Pattern.compile("[a-z][a-z0-9_]*(?:\\.[a-z0-9_]+)*");
     private static final Pattern VARIABLE = Pattern.compile("\\{[a-z][a-z0-9_]*\\}");
@@ -162,7 +168,7 @@ final class InterfaceLanguages {
             JSONObject json = new JSONObject().put("version", 1).put("id", pack.id)
                     .put("name", pack.name).put("labels", new JSONObject(pack.labels));
             byte[] bytes = (json.toString(2) + "\n").getBytes(StandardCharsets.UTF_8);
-            if (bytes.length > MAX_BYTES) throw new IOException("Language file is too large");
+            if (bytes.length > MAX_BYTES) throw new LanguageFileTooLarge();
             return bytes;
         } catch (JSONException e) {
             throw new IOException(e);

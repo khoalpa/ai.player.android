@@ -374,7 +374,7 @@ final class VideoSession {
         boolean loadCache = cues.isEmpty() && (restored == null || !restored.suppressCache);
         String identity = videoIdentity;
         pendingFile = files.submit(() -> scanTracks(uri, opened, request, language, loadCache, identity));
-        changed.accept("Đang kiểm tra track âm thanh…");
+        changed.accept(UiText.label("task.check_audio"));
     }
 
     private void scanTracks(Uri uri, int opened, int request, String language, boolean loadCache, String identity) {
@@ -418,7 +418,7 @@ final class VideoSession {
 
     void generate(AudioTrack track, String language, String model) {
         if (OfflineModels.pending(models.recognition)) {
-            changed.accept("Đang quản lý model Vosk. Hãy đợi thao tác hoàn tất.");
+            changed.accept(UiText.label("task.asr_model_busy"));
             return;
         }
         cancel();
@@ -438,7 +438,7 @@ final class VideoSession {
         taskTiming.identify("Tạo transcript · " + VoskModelStore.modelName(model)
                 + " · CPU\nNgôn ngữ · " + language);
         timedTranslationTarget = null;
-        changed.accept("Đang chuẩn bị nhận dạng…");
+        changed.accept(UiText.label("task.asr_preparing"));
         if (request != revision) return;
         Uri input = video;
         String key = TranscriptCache.keyForIdentity(videoIdentity, model);
@@ -512,7 +512,7 @@ final class VideoSession {
         cancel();
         int request = revision;
         busy = true;
-        changed.accept("Đang đọc phụ đề…");
+        changed.accept(UiText.label("task.reading_subtitles"));
         if (request != revision) return;
         ReadCancellation cancellation = new ReadCancellation();
         fileCancellation = cancellation;
@@ -575,7 +575,7 @@ final class VideoSession {
                 taskTiming.stage(null);
                 finishedTask = null;
                 transcriptReview = new TranscriptReview(sorted, conflicts, language, origin, sameLanguage);
-                changed.accept("Có " + conflicts.size() + " câu đã sửa cần duyệt trước khi thay transcript.");
+                changed.accept(UiText.label("task.review_conflicts", "count", String.valueOf(conflicts.size())));
                 return false;
             }
             applyTranscript(sorted, language, origin, sameLanguage);
@@ -639,7 +639,7 @@ final class VideoSession {
         if (review != transcriptReview) return;
         transcriptReview = null;
         if (kept == null) {
-            changed.accept("Đã giữ transcript hiện tại.");
+            changed.accept(UiText.label("task.transcript_kept"));
             return;
         }
         List<TranscriptCue> merged = review.sameLanguage
@@ -648,7 +648,7 @@ final class VideoSession {
         applyTranscript(merged, review.language, review.origin, review.sameLanguage);
         taskTiming.stage(null);
         finishedTask = Task.TRANSCRIPT;
-        changed.accept("Đã cập nhật transcript " + cues.size() + " câu.");
+        changed.accept(UiText.label("task.transcript_updated", "count", String.valueOf(cues.size())));
     }
 
     static List<TranscriptCue> mergeReviewedTranscript(List<TranscriptCue> generated, List<TranscriptCue> kept) {
@@ -824,7 +824,7 @@ final class VideoSession {
         if (busy || draft != contextDraft || video == null) return;
         contextDraft = null;
         contextDraftStore().edit().remove(contextDraftKey()).apply();
-        changed.accept("Đã bỏ bản nháp.");
+        changed.accept(UiText.label("task.draft_discarded"));
     }
 
     private static void restoreCue(TranscriptCue cue, TranscriptCue snapshot) {
@@ -946,7 +946,7 @@ final class VideoSession {
         }
         saveContextDraft();
         transcriptVersion++;
-        changed.accept("Đã áp dụng " + applicable.size() + " câu.");
+        changed.accept(UiText.label("task.sentences_applied", "count", String.valueOf(applicable.size())));
         return true;
     }
 
@@ -954,7 +954,7 @@ final class VideoSession {
         if (busy || contextUndo == null || !contextUndo.getAsBoolean()) return false;
         contextUndo = null;
         transcriptVersion++;
-        changed.accept("Đã hoàn tác lần áp dụng bản nháp.");
+        changed.accept(UiText.label("task.draft_apply_undone"));
         return true;
     }
 
@@ -1003,7 +1003,7 @@ final class VideoSession {
         improvementUndoTranslation = translation;
         improvementUndoVersion = ++transcriptVersion;
         timeline.rebuild();
-        changed.accept("Đã áp dụng " + selected.size() + " câu.");
+        changed.accept(UiText.label("task.sentences_applied", "count", String.valueOf(selected.size())));
     }
 
     void undoImprovements() {
@@ -1013,7 +1013,7 @@ final class VideoSession {
         improvementUndoVersion = -1;
         transcriptVersion++;
         timeline.rebuild();
-        changed.accept("Đã hoàn tác cải thiện transcript.");
+        changed.accept(UiText.label("task.transcript_improvement_undone"));
     }
 
     void replaceSentences(List<TranscriptCue> edited) {
@@ -1083,7 +1083,7 @@ final class VideoSession {
                 failedTask = null;
                 failedTarget = null;
             }
-            changed.accept("Bản dịch đã hoàn tất.");
+            changed.accept(UiText.label("task.translation_done"));
         } else {
             changed.accept(UiText.label("transcript.translation_saved"));
         }
@@ -1128,11 +1128,11 @@ final class VideoSession {
                            String editedSource, long playbackPositionMs, M2mModelStore sentenceModel, boolean retrySentences) {
         boolean useM2m = sentenceModel != null;
         if (useM2m && models.m2mInstall(sentenceModel).active) {
-            changed.accept("Đang quản lý " + sentenceModel.name + ". Hãy đợi thao tác hoàn tất.");
+            changed.accept(UiText.label("task.named_translation_model_busy", "model", sentenceModel.name));
             return;
         }
         if (!useM2m && contextModel == null && OfflineModels.pending(models.translation)) {
-            changed.accept("Đang quản lý model dịch. Hãy đợi thao tác hoàn tất.");
+            changed.accept(UiText.label("task.translation_model_busy"));
             return;
         }
         cancel();
@@ -1189,7 +1189,7 @@ final class VideoSession {
         }
         if (input.isEmpty()) {
             busy = false;
-            changed.accept("Bản dịch đã đầy đủ.");
+            changed.accept(UiText.label("task.translation_done"));
             return;
         }
         if (!inContext && selected == null) {
@@ -1571,12 +1571,12 @@ final class VideoSession {
                 if (request == revision) {
                     closeDraftTranslator();
                     if (busy && drafts.size() < batch.input.size() && attempt < 2) {
-                        taskError = "\nBản dịch theo câu · Đang tự thử lại các câu còn thiếu";
+                        taskError = "\n" + UiText.label("task.retrying_missing_sentences");
                         startDraftTranslation(settings, batch, request, playbackPositionMs,
                                 drafts, draftReady, attempt + 1, draft, runRows);
                         return;
                     }
-                    if (count == 0) taskError = "\nBản dịch dự phòng · " + status;
+                    if (count == 0) taskError = "\n" + UiText.label("task.fallback_translation", "status", status);
                 }
                 draftReady.countDown();
             }
