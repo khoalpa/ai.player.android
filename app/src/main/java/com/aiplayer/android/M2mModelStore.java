@@ -124,7 +124,7 @@ final class M2mModelStore {
     }
 
     ModelExport exportModel() throws IOException {
-        if (!installed()) throw new IOException("M2M100 chưa được cài đủ tệp.");
+        if (!installed()) throw new IOException(UiText.label("models.m2m_missing_files"));
         Map<String, File> files = new java.util.LinkedHashMap<>();
         for (String path : paths) {
             File modelFile = file(path);
@@ -153,7 +153,7 @@ final class M2mModelStore {
             connection.setConnectTimeout(20_000);
             connection.setReadTimeout(15_000);
             connection.setRequestProperty("Accept-Encoding", "identity");
-            if (connection.getResponseCode() != 200) throw new IOException("Máy chủ chưa trả về tệp model.");
+            if (connection.getResponseCode() != 200) throw new IOException(UiText.label("models.server_no_model"));
             try (InputStream input = connection.getInputStream()) {
                 copy(index, destination, input, connection.getContentLengthLong(), completed, cancelled, progress);
             }
@@ -188,7 +188,7 @@ final class M2mModelStore {
             Uri document = selected.get(destination.getName());
             if (!destination.isFile() && document != null) {
                 try (InputStream input = resolver.openInputStream(document)) {
-                    if (input == null) throw new IOException("Không đọc được " + destination.getName());
+                    if (input == null) throw new IOException(UiText.label("models.read_named_file", "name", destination.getName()));
                     copy(i, destination, input, -1, total, cancelled, progress);
                 }
             }
@@ -197,7 +197,7 @@ final class M2mModelStore {
         if (!installed()) {
             java.util.ArrayList<String> missing = new java.util.ArrayList<>();
             for (String path : paths) if (!file(path).isFile()) missing.add(file(path).getName());
-            throw new IOException("Còn thiếu: " + String.join(", ", missing));
+            throw new IOException(UiText.label("models.files_missing", "names", String.join(", ", missing)));
         }
         progress.update(total, total);
     }
@@ -212,7 +212,7 @@ final class M2mModelStore {
                                ContextModelStore.Progress progress) throws Exception {
         Files.createDirectories(directory.toPath());
         try (InputStream input = resolver.openInputStream(document)) {
-            if (input == null) throw new IOException("Không đọc được ZIP của M2M100.");
+            if (input == null) throw new IOException(UiText.label("models.m2m_zip_read_failed"));
             try (java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(input)) {
                 java.util.zip.ZipEntry entry;
                 long total = 0;
@@ -221,14 +221,14 @@ final class M2mModelStore {
                     int index = 0;
                     while (index < paths.length && !file(paths[index]).getName().equals(entry.getName())) index++;
                     if (index == paths.length || entry.isDirectory() || file(paths[index]).exists()) {
-                        throw new IOException("ZIP M2M100 chứa mục không hợp lệ hoặc bị trùng.");
+                        throw new IOException(UiText.label("models.m2m_zip_invalid"));
                     }
                     File destination = file(paths[index]);
                     copy(index, destination, zip, entry.getSize(), total, cancelled, progress);
                     total += destination.length();
                     zip.closeEntry();
                 }
-                if (!installed()) throw new IOException("ZIP M2M100 phải chứa đủ 5 tệp model.");
+                if (!installed()) throw new IOException(UiText.label("models.m2m_zip_incomplete"));
                 progress.update(total, total);
             }
         }
@@ -267,10 +267,8 @@ final class M2mModelStore {
         File partial = new File(directory, destination.getName() + ".part");
         try {
             long limit = limits[index];
-            if (size > limit || size == 0) throw new IOException("Kích thước tệp model không hợp lệ.");
-            if (directory.getUsableSpace() + partial.length() < (size < 0 ? limit : size)) {
-                throw new IOException("Không đủ bộ nhớ trống để tải M2M100.");
-            }
+            if (size > limit || size == 0) throw new IOException(UiText.label("models.file_size_invalid"));
+            StorageSpace.require(size < 0 ? limit : size, directory.getUsableSpace() + partial.length());
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             long written = 0;
             long reported = 0;
@@ -280,7 +278,7 @@ final class M2mModelStore {
                 while ((count = input.read(bytes)) != -1) {
                     checkCancelled(cancelled);
                     written += count;
-                    if (written > limit) throw new IOException("Tệp model vượt kích thước cho phép.");
+                    if (written > limit) throw new IOException(UiText.label("models.file_too_large"));
                     output.write(bytes, 0, count);
                     digest.update(bytes, 0, count);
                     if (written - reported >= 4_000_000) {
@@ -291,7 +289,7 @@ final class M2mModelStore {
             }
             if (written == 0 || (size >= 0 && written != size)
                     || (!hashes[index].isEmpty() && !hashes[index].equals(ContextModelStore.hex(digest.digest())))) {
-                throw new IOException("Tệp model M2M100 không vượt qua kiểm tra toàn vẹn.");
+                throw new IOException(UiText.label("models.m2m_integrity_failed", "name", destination.getName()));
             }
             checkCancelled(cancelled);
             Files.move(partial.toPath(), destination.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE);
@@ -301,7 +299,7 @@ final class M2mModelStore {
     }
 
     private static void checkCancelled(BooleanSupplier cancelled) throws IOException {
-        if (cancelled.getAsBoolean()) throw new InterruptedIOException("Đã dừng tải M2M100.");
+        if (cancelled.getAsBoolean()) throw new InterruptedIOException(UiText.label("models.m2m_download_cancelled"));
     }
 
     synchronized void delete() throws IOException {

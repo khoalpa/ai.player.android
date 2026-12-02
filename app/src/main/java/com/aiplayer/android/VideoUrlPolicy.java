@@ -28,19 +28,18 @@ final class VideoUrlPolicy {
     }
 
     static String streamingMessage() {
-        return "Đây là liên kết phát trực tuyến. Hãy dùng URL trỏ đến tệp video.";
+        return UiText.label("player.streaming_link");
     }
 
     static String downloadHttpError(int status) {
         switch (status) {
-            case 401: return "Máy chủ yêu cầu đăng nhập. Hãy dùng liên kết tải có quyền truy cập.";
-            case 403: return "Máy chủ từ chối truy cập. Hãy kiểm tra quyền hoặc lấy liên kết mới nếu đã hết hạn.";
+            case 401: return UiText.label("player.http_login");
+            case 403: return UiText.label("player.http_forbidden");
             case 404:
-            case 410: return "Không tìm thấy video. Hãy kiểm tra hoặc lấy liên kết mới.";
-            case 429: return "Máy chủ giới hạn lượt tải. Hãy thử lại sau.";
-            default: return status >= 500
-                    ? "Máy chủ tải video đang gặp lỗi. Hãy thử lại sau. (HTTP " + status + ")"
-                    : "Máy chủ không trả về tệp video. (HTTP " + status + ")";
+            case 410: return UiText.label("player.http_missing");
+            case 429: return UiText.label("player.http_rate_limit");
+            default: return UiText.label(status >= 500 ? "player.http_server" : "player.http_not_video",
+                    "status", Integer.toString(status));
         }
     }
 
@@ -48,7 +47,7 @@ final class VideoUrlPolicy {
         URL url = new URL(address);
         if (!"https".equalsIgnoreCase(url.getProtocol()) || url.getHost().isEmpty()
                 || url.getUserInfo() != null || url.getRef() != null)
-            throw new IllegalArgumentException("Chỉ chấp nhận URL HTTPS hợp lệ");
+            throw new IllegalArgumentException(UiText.label("player.https_required"));
         return url;
     }
 
@@ -72,7 +71,7 @@ final class VideoUrlPolicy {
                 throw new IllegalArgumentException(streamingMessage());
             case "text/html":
             case "application/xhtml+xml":
-                throw new IllegalArgumentException("Liên kết mở một trang web. Hãy dùng URL trỏ đến tệp video.");
+                throw new IllegalArgumentException(UiText.label("player.web_link_requires_file"));
             case "video/mp4":
             case "application/mp4": return ".mp4";
             case "video/webm": return ".webm";
@@ -82,7 +81,7 @@ final class VideoUrlPolicy {
                 break;
             default:
                 if (!mime.startsWith("video/")) {
-                    throw new IllegalArgumentException("URL không trả về tệp video trực tiếp");
+                    throw new IllegalArgumentException(UiText.label("player.no_direct_video"));
                 }
         }
         String extension = extension(finalUrl);
@@ -91,7 +90,7 @@ final class VideoUrlPolicy {
     }
 
     static URL redirect(URL previous, String location) throws MalformedURLException {
-        if (location == null || location.trim().isEmpty()) throw new IllegalArgumentException("Redirect thiếu Location");
+        if (location == null || location.trim().isEmpty()) throw new IllegalArgumentException(UiText.label("player.redirect_no_location"));
         return requireHttps(new URL(previous, location).toExternalForm());
     }
 }

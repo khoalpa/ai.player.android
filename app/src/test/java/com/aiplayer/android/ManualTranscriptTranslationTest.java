@@ -27,29 +27,40 @@ public class ManualTranscriptTranslationTest {
     @Test
     public void reportsDuplicateMissingUnknownEmptyAndChangedTimestamps() {
         String[] lines = exportLines();
-        assertError(String.join("\n", lines[1], lines[2], lines[2]), "[A0001] xuất hiện nhiều lần");
-        assertError(String.join("\n", lines[1], lines[2]), "Thiếu [A0002]");
-        assertError(String.join("\n", lines[1], lines[2], lines[3].replace("A0002", "A0003")), "[A0003]");
-        assertError(String.join("\n", lines[1], lines[2], lines[3].replace("Goodbye", "")), "chưa có bản dịch");
-        assertError(String.join("\n", lines[1], lines[2], lines[3].replace("04.750", "04.751")), "mốc thời gian");
+        assertError(String.join("\n", lines[1], lines[2], lines[2]), "manual.duplicate_id");
+        assertError(String.join("\n", lines[1], lines[2]), "manual.missing_id");
+        assertError(String.join("\n", lines[1], lines[2], lines[3].replace("A0002", "A0003")), "manual.invalid_id");
+        assertError(String.join("\n", lines[1], lines[2], lines[3].replace("Goodbye", "")), "manual.empty_translation");
+        assertError(String.join("\n", lines[1], lines[2], lines[3].replace("04.750", "04.751")), "manual.invalid_timestamp");
     }
 
     @Test
     public void rejectsAHeaderFromAnotherVideoOrAnEditedTranscript() {
-        String exported = ManualTranscriptTranslation.export("video", cues);
+        String exported = ManualTranscriptTranslation.export("video", cues, "Translate the dialogue");
         assertTrue(ManualTranscriptTranslation.validate(exported, "another video", cues).translations.isEmpty());
         cues.get(0).sourceText = "Hello again";
-        assertError(exported, "phiên bản transcript không khớp");
+        assertError(exported, "manual.header_mismatch");
+    }
+
+    @Test
+    public void legacyAndLocalizedInstructionsKeepTheSameHeaderAndCueRows() {
+        String[] lines = exportLines();
+        String legacy = "Chỉ dịch nội dung sau dấu |. Giữ nguyên dòng mã AI-PLAYER, mã câu và mốc thời gian. Mỗi câu một dòng.";
+        String rows = String.join("\n", lines[1], lines[2], lines[3]);
+        assertTrue(ManualTranscriptTranslation.validate(legacy + "\n" + rows, "video", cues).errors.isEmpty());
+        assertTrue(ManualTranscriptTranslation.validate(String.join("\n", lines), "video", cues).errors.isEmpty());
+        assertError(rows + "\n# stray line", "manual.invalid_id");
     }
 
     private String[] exportLines() {
-        return ManualTranscriptTranslation.export("video", cues).split("\n");
+        return ManualTranscriptTranslation.export("video", cues, "Translate the dialogue").split("\n");
     }
 
     private void assertError(String paste, String expected) {
         ManualTranscriptTranslation.Validation result =
                 ManualTranscriptTranslation.validate(paste, "video", cues);
-        assertTrue(result.errors.toString(), result.errors.stream().anyMatch(error -> error.contains(expected)));
+        assertTrue(result.errors.toString(), result.errors.stream()
+                .anyMatch(error -> UiText.render(error, key -> key).equals(expected)));
         assertTrue(result.translations.isEmpty());
     }
 }

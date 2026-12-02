@@ -58,7 +58,7 @@ final class ContextModelStore {
     }
 
     ModelExport exportModel() throws IOException {
-        if (!installed()) throw new IOException("Qwen chưa được cài.");
+        if (!installed()) throw new IOException(UiText.label("models.qwen_not_installed"));
         return new ModelExport(filename, "application/octet-stream",
                 java.util.Collections.singletonMap(filename, file));
     }
@@ -78,12 +78,10 @@ final class ContextModelStore {
             Files.createDirectories(directory.toPath());
             File staging = new File(directory, filename + ".import");
             try (android.content.res.AssetFileDescriptor descriptor = resolver.openAssetFileDescriptor(uri, "r")) {
-                if (descriptor == null) throw new IOException("Không đọc được tệp Qwen.");
+                if (descriptor == null) throw new IOException(UiText.label("models.qwen_read_failed"));
                 long size = descriptor.getLength();
-                if (size > maxBytes) throw new IOException("Tệp Qwen vượt kích thước cho phép.");
-                if (size >= 0 && directory.getUsableSpace() + staging.length() < size) {
-                    throw new IOException("Không đủ dung lượng trống để nhập Qwen.");
-                }
+                if (size > maxBytes) throw new IOException(UiText.label("models.qwen_too_large"));
+                if (size >= 0) StorageSpace.require(size, directory.getUsableSpace() + staging.length());
                 MessageDigest hash = MessageDigest.getInstance("SHA-256");
                 long written = 0;
                 long reported = 0;
@@ -93,7 +91,7 @@ final class ContextModelStore {
                     while ((count = in.read(buffer)) != -1) {
                         checkCancelled(cancelled);
                         written += count;
-                        if (written > maxBytes) throw new IOException("Tệp Qwen vượt kích thước cho phép.");
+                        if (written > maxBytes) throw new IOException(UiText.label("models.qwen_too_large"));
                         out.write(buffer, 0, count);
                         hash.update(buffer, 0, count);
                         if (written - reported >= 4_000_000) {
@@ -103,7 +101,7 @@ final class ContextModelStore {
                     }
                     out.getFD().sync();
                 }
-                if (!sha256.equals(hex(hash.digest()))) throw new IOException("SHA-256 của tệp Qwen không khớp.");
+                if (!sha256.equals(hex(hash.digest()))) throw new IOException(UiText.label("models.qwen_checksum"));
                 checkCancelled(cancelled);
                 Files.move(staging.toPath(), file.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
                         java.nio.file.StandardCopyOption.REPLACE_EXISTING);
@@ -127,7 +125,7 @@ final class ContextModelStore {
 
     private void downloadModel(BooleanSupplier cancelled, Progress progress) throws Exception {
         File directory = file.getParentFile();
-        if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Không tạo được thư mục model.");
+        if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException(UiText.label("models.directory_failed"));
         File partial = partial();
         long offset = partial.length();
         if (offset >= maxBytes) {
@@ -164,12 +162,12 @@ final class ContextModelStore {
                 }
                 return false;
             } else {
-                throw new IOException("Máy chủ không trả về tệp model.");
+                throw new IOException(UiText.label("models.server_no_model"));
             }
-            if (size > maxBytes) throw new IOException("Tệp model vượt kích thước dự kiến.");
+            if (size > maxBytes) throw new IOException(UiText.label("models.download_too_large"));
             long required = (size > 0 ? size : maxBytes) - offset;
             long available = partial.getParentFile().getUsableSpace() + (offset == 0 ? partial.length() : 0);
-            if (available < required) throw new IOException("Không đủ dung lượng trống để tải model.");
+            StorageSpace.require(required, available);
 
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] buffer = new byte[128 * 1024];
@@ -183,7 +181,7 @@ final class ContextModelStore {
                 while ((count = input.read(buffer)) != -1) {
                     checkCancelled(cancelled);
                     if (written + count > (size > 0 ? size : maxBytes)) {
-                        throw new IOException("Tệp model vượt kích thước dự kiến.");
+                        throw new IOException(UiText.label("models.download_too_large"));
                     }
                     output.write(buffer, 0, count);
                     digest.update(buffer, 0, count);
@@ -197,10 +195,10 @@ final class ContextModelStore {
                 output.getFD().sync();
             }
             checkCancelled(cancelled);
-            if (size > 0 && written != size) throw new IOException("Tải model bị gián đoạn. Hãy tiếp tục tải.");
+            if (size > 0 && written != size) throw new IOException(UiText.label("models.download_interrupted"));
             if (!sha256.equals(hex(digest.digest()))) {
                 Files.deleteIfExists(partial.toPath());
-                throw new IOException("Mã kiểm tra model không khớp. Hãy tải lại.");
+                throw new IOException(UiText.label("models.download_checksum"));
             }
             install(partial, cancelled);
             return true;
@@ -211,7 +209,7 @@ final class ContextModelStore {
 
     private void install(File partial, BooleanSupplier cancelled) throws IOException {
         checkCancelled(cancelled);
-        if (!partial.renameTo(file)) throw new IOException("Không lưu được model đã tải.");
+        if (!partial.renameTo(file)) throw new IOException(UiText.label("models.install_download_failed"));
     }
 
     private static void hashPartial(File partial, MessageDigest digest, byte[] buffer,

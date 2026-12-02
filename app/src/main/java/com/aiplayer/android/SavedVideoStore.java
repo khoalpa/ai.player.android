@@ -137,7 +137,7 @@ final class SavedVideoStore {
                 URL url = VideoUrlPolicy.requireHttps(address);
                 URL originalUrl = url;
                 for (int redirects = 0; ; redirects++) {
-                    if (task.isCancelled()) throw new IOException("Đã hủy tải video");
+                    if (task.isCancelled()) throw new IOException(UiText.label("player.download_cancelled"));
                     VideoUrlPolicy.requireDownloadablePath(url);
                     connection = (HttpURLConnection) url.openConnection();
                     task.activeConnection = connection;
@@ -146,7 +146,7 @@ final class SavedVideoStore {
                     connection.setInstanceFollowRedirects(false);
                     int status = connection.getResponseCode();
                     if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
-                        if (redirects >= VideoUrlPolicy.MAX_REDIRECTS) throw new IOException("Quá nhiều lần chuyển hướng");
+                        if (redirects >= VideoUrlPolicy.MAX_REDIRECTS) throw new IOException(UiText.label("player.too_many_redirects"));
                         URL next = VideoUrlPolicy.redirect(url, connection.getHeaderField("Location"));
                         connection.disconnect();
                         task.activeConnection = null;
@@ -163,13 +163,13 @@ final class SavedVideoStore {
                     input.mark(WebVideoFinder.PREFIX_BYTES);
                     WebVideoFinder.Kind kind = WebVideoFinder.inspect(
                             WebVideoFinder.readPrefix(input, WebVideoFinder.PREFIX_BYTES), connection.getContentType());
-                    if (task.isCancelled()) throw new IOException("Đã hủy tải video");
+                    if (task.isCancelled()) throw new IOException(UiText.label("player.download_cancelled"));
                     if (kind == WebVideoFinder.Kind.PAGE) throw new WebVideoFinder.PageResponse();
                     if (kind == WebVideoFinder.Kind.HLS || kind == WebVideoFinder.Kind.DASH) {
                         throw new IOException(VideoUrlPolicy.streamingMessage());
                     }
                     if (kind == WebVideoFinder.Kind.OTHER) {
-                        throw new IOException("Liên kết trả về nội dung không phải video.");
+                        throw new IOException(UiText.label("player.response_not_video"));
                     }
                     input.reset();
                     String extension = VideoUrlPolicy.downloadExtension(url, originalUrl, connection.getContentType());
@@ -179,8 +179,8 @@ final class SavedVideoStore {
                     File destination = new File(dir, name);
                     temp = new File(dir, name + ".part");
                     long length = connection.getContentLengthLong();
-                    if (length > VideoUrlPolicy.MAX_BYTES) throw new IOException("Video vượt giới hạn 2 GB");
-                    if (length > 0) StorageSpace.require(context, dir, length + StorageSpace.VIDEO_RESERVE);
+                    if (length > VideoUrlPolicy.MAX_BYTES) throw new IOException(UiText.label("player.video_limit"));
+                    if (length > 0) StorageSpace.require(dir, length + StorageSpace.VIDEO_RESERVE);
                     main.post(() -> progress.update(0, length));
                     long bytes = 0;
                     long lastUpdate = 0;
@@ -188,10 +188,10 @@ final class SavedVideoStore {
                         byte[] buffer = new byte[65536];
                         int n;
                         while ((n = input.read(buffer)) != -1) {
-                            if (task.isCancelled()) throw new IOException("Đã hủy tải video");
+                            if (task.isCancelled()) throw new IOException(UiText.label("player.download_cancelled"));
                             bytes += n;
-                            if (bytes > VideoUrlPolicy.MAX_BYTES) throw new IOException("Video vượt giới hạn 2 GB");
-                            StorageSpace.require(context, dir, n + StorageSpace.WRITE_RESERVE);
+                            if (bytes > VideoUrlPolicy.MAX_BYTES) throw new IOException(UiText.label("player.video_limit"));
+                            StorageSpace.require(dir, n + StorageSpace.WRITE_RESERVE);
                             output.write(buffer, 0, n);
                             long now = SystemClock.elapsedRealtime();
                             if (now - lastUpdate > 300) {
@@ -202,11 +202,11 @@ final class SavedVideoStore {
                         }
                         output.getFD().sync();
                     }
-                    if (task.isCancelled()) throw new IOException("Đã hủy tải video");
-                    if (length >= 0 && bytes != length) throw new IOException("Tệp tải về chưa đầy đủ");
+                    if (task.isCancelled()) throw new IOException(UiText.label("player.download_cancelled"));
+                    if (length >= 0 && bytes != length) throw new IOException(UiText.label("player.download_incomplete"));
                     validateVideo(temp);
-                    if (task.isCancelled()) throw new IOException("Đã hủy tải video");
-                    if (!temp.renameTo(destination)) throw new IOException("Không thể lưu video");
+                    if (task.isCancelled()) throw new IOException(UiText.label("player.download_cancelled"));
+                    if (!temp.renameTo(destination)) throw new IOException(UiText.label("player.save_video_failed"));
                     main.post(() -> callback.done(destination, null));
                 }
             } catch (Exception error) {
@@ -232,10 +232,10 @@ final class SavedVideoStore {
                 extractor.unselectTrack(index);
             }
         } catch (IOException | RuntimeException invalid) {
-            throw new IOException("Nội dung tải về không phải tệp video hợp lệ", invalid);
+            throw new IOException(UiText.label("player.download_invalid_video"), invalid);
         } finally {
             extractor.release();
         }
-        throw new IOException("Tệp tải về không có dữ liệu hình ảnh");
+        throw new IOException(UiText.label("player.no_video_track"));
     }
 }

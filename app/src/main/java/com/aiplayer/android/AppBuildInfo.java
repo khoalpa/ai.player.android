@@ -16,7 +16,7 @@ final class AppBuildInfo {
     final String sourceState;
     private final String clipboardText;
 
-    AppBuildInfo(Activity activity) {
+    AppBuildInfo(MainActivity activity) {
         packageName = activity.getPackageName();
         String version = BuildConfig.VERSION_NAME;
         long build = BuildConfig.VERSION_CODE;
@@ -30,18 +30,20 @@ final class AppBuildInfo {
         variant = BuildConfig.DISTRIBUTION_FLAVOR.isEmpty() ? BuildConfig.BUILD_TYPE
                 : BuildConfig.DISTRIBUTION_FLAVOR + " / " + BuildConfig.BUILD_TYPE;
         String commit = BuildConfig.GIT_COMMIT;
-        String fullCommit = commit.isEmpty() ? "Không xác định" : commit;
+        String fullCommit = commit.isEmpty() ? activity.ui("build.unknown") : commit;
         shortCommit = commit.isEmpty() ? fullCommit : commit.substring(0, Math.min(12, commit.length()));
         switch (BuildConfig.GIT_WORKTREE) {
-            case "dirty": sourceState = "Có thay đổi cục bộ"; break;
-            case "clean": sourceState = "Khớp với commit"; break;
-            default: sourceState = "Không xác định"; break;
+            case "dirty": sourceState = activity.ui("build.dirty"); break;
+            case "clean": sourceState = activity.ui("build.clean"); break;
+            default: sourceState = activity.ui("build.unknown"); break;
         }
-        String info = "Phiên bản: " + version + "\nMã bản dựng: " + build
-                + "\nGói Android: " + packageName + "\nBiến thể: " + variant;
-        String state = "\nMã nguồn: " + sourceState;
+        String info = activity.ui("updates.version") + ": " + version
+                + "\n" + activity.ui("updates.build") + ": " + build
+                + "\n" + activity.ui("build.package") + ": " + packageName
+                + "\n" + activity.ui("build.variant") + ": " + variant;
+        String state = "\n" + activity.ui("build.source") + ": " + sourceState;
         summary = version + (commit.isEmpty() ? "" : " · " + shortCommit);
-        versionSummary = "Phiên bản " + version + " · Bản dựng " + build;
+        versionSummary = activity.ui("updates.version") + " " + version + " · " + activity.ui("updates.build") + " " + build;
         clipboardText = "AI Player\n" + info + "\nCommit: " + fullCommit + state;
     }
 

@@ -13,7 +13,7 @@ import java.util.Map;
 
 final class ManualTranscriptTranslation {
     private static final String HEADER = "AI-PLAYER-TRANSCRIPT-V1 ";
-    private static final String INSTRUCTION = "Chỉ dịch nội dung sau dấu |. Giữ nguyên dòng mã AI-PLAYER, mã câu và mốc thời gian. Mỗi câu một dòng.";
+    private static final String LEGACY_INSTRUCTION = "Chỉ dịch nội dung sau dấu |. Giữ nguyên dòng mã AI-PLAYER, mã câu và mốc thời gian. Mỗi câu một dòng.";
 
     static final class Validation {
         final List<String> translations;
@@ -29,8 +29,8 @@ final class ManualTranscriptTranslation {
 
     private ManualTranscriptTranslation() {}
 
-    static String export(String video, List<TranscriptCue> cues) {
-        StringBuilder output = new StringBuilder(INSTRUCTION).append('\n')
+    static String export(String video, List<TranscriptCue> cues, String instruction) {
+        StringBuilder output = new StringBuilder("# ").append(instruction.replaceAll("\\R", " ")).append('\n')
                 .append(header(video, cues)).append('\n');
         for (int index = 0; index < cues.size(); index++) {
             TranscriptCue cue = cues.get(index);
@@ -53,10 +53,11 @@ final class ManualTranscriptTranslation {
             lineNumber++;
             String line = raw.trim();
             if (line.startsWith("\uFEFF")) line = line.substring(1).trim();
-            if (line.isEmpty() || line.equals(INSTRUCTION) || line.equals("```") || line.equals("```text")) continue;
+            if (line.isEmpty() || line.equals(LEGACY_INSTRUCTION) || (!headerFound && line.startsWith("# "))
+                    || line.equals("```") || line.equals("```text")) continue;
             if (line.startsWith(HEADER)) {
                 if (headerFound || !line.equals(expectedHeader)) {
-                    errors.add("Dòng " + lineNumber + ": mã video hoặc phiên bản transcript không khớp, hoặc bị lặp.");
+                    errors.add(UiText.label("manual.header_mismatch", "line", Integer.toString(lineNumber)));
                 }
                 headerFound = true;
                 continue;
@@ -65,31 +66,31 @@ final class ManualTranscriptTranslation {
             String id = endId >= 0 ? line.substring(0, endId + 1) : "";
             Integer index = indices.get(id);
             if (index == null) {
-                errors.add("Dòng " + lineNumber + ": mã câu không hợp lệ " + id);
+                errors.add(UiText.label("manual.invalid_id", "line", Integer.toString(lineNumber), "id", id));
                 continue;
             }
             if (seen[index]) {
                 translations[index] = null;
-                errors.add(id + " xuất hiện nhiều lần.");
+                errors.add(UiText.label("manual.duplicate_id", "id", id));
                 continue;
             }
             seen[index] = true;
             int separator = line.indexOf('|', endId);
             if (separator < 0 || !line.substring(endId + 1, separator).trim().equals(range(cues.get(index)))) {
-                errors.add(id + " có mốc thời gian hoặc dấu phân cách bị thay đổi.");
+                errors.add(UiText.label("manual.invalid_timestamp", "id", id));
                 continue;
             }
             String translation = line.substring(separator + 1).trim();
             if (translation.isEmpty()) {
-                errors.add(id + " chưa có bản dịch.");
+                errors.add(UiText.label("manual.empty_translation", "id", id));
                 continue;
             }
             translations[index] = translation;
         }
-        if (!headerFound) errors.add(0, "Thiếu mã video và phiên bản transcript. Hãy sao chép lại bản gốc.");
+        if (!headerFound) errors.add(0, UiText.label("manual.missing_header"));
         int validCount = 0;
         for (int index = 0; index < cues.size(); index++) {
-            if (!seen[index]) errors.add("Thiếu " + id(index) + ".");
+            if (!seen[index]) errors.add(UiText.label("manual.missing_id", "id", id(index)));
             if (translations[index] != null) validCount++;
         }
         return new Validation(errors.isEmpty() ? Arrays.asList(translations) : java.util.Collections.emptyList(),

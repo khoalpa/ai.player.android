@@ -111,16 +111,16 @@ final class ContextTranslationClient implements AutoCloseable {
 
     String liveResponseText() {
         LiveResponse response = liveResponse;
-        if (response == null) return "Đang chuẩn bị phản hồi Qwen.";
+        if (response == null) return UiText.label("task.qwen_response_preparing");
         String text = response.phase;
         if (response.tokens > 0) {
             long age = (SystemClock.elapsedRealtime() - response.updatedAt) / 1_000;
-            text += "\nĐã sinh " + response.tokens + " token · cập nhật "
-                    + (age == 0 ? "vừa xong" : age + " giây trước");
+            text += "\n" + UiText.label("task.qwen_tokens", "count", Integer.toString(response.tokens),
+                    "age", age == 0 ? UiText.label("task.just_now") : UiText.label("task.seconds_ago", "seconds", Long.toString(age)));
         }
         if (!response.items.isEmpty()) text += "\n\n" + response.items;
         if (!response.interrupted.isEmpty()) {
-            text += "\n\nLần trước · Chưa hoàn tất\n" + response.interrupted;
+            text += "\n\n" + UiText.label("task.previous_incomplete") + "\n" + response.interrupted;
         }
         return text;
     }
@@ -134,8 +134,8 @@ final class ContextTranslationClient implements AutoCloseable {
 
     String analysisOutcome() {
         if (!analysisIncomplete) return null;
-        if (analysisTimedOut && !gpuActive) return "Qwen hết thời gian xử lý trên CPU";
-        return "Hoàn tất một phần";
+        if (analysisTimedOut && !gpuActive) return UiText.label("task.qwen_cpu_timeout");
+        return UiText.label("task.partial_completion");
     }
 
     int completeAnalysisGroups() { return completeAnalysisGroups; }
@@ -293,13 +293,15 @@ final class ContextTranslationClient implements AutoCloseable {
             } catch (Exception error) {
                 logFailure(error);
                 String reason = error instanceof ModelWindowException ? error.getMessage()
-                        : error instanceof JSONException ? "Phản hồi của model không hợp lệ."
-                        : error instanceof IOException ? error.getMessage() : "Lỗi xử lý nội bộ.";
+                        : error instanceof JSONException ? UiText.label("task.invalid_model_response")
+                        : error instanceof IOException ? error.getMessage() : UiText.label("task.internal_failure");
                 if (error instanceof java.net.SocketTimeoutException) {
-                    throw new java.net.SocketTimeoutException(stage + ". Quá thời gian phân tích nhóm."
-                            + this.analysisProgress);
+                    java.net.SocketTimeoutException timeout = new java.net.SocketTimeoutException(
+                            UiText.label("task.analysis_timeout") + this.analysisProgress);
+                    timeout.initCause(error);
+                    throw timeout;
                 }
-                throw new IOException(stage + ". " + reason + this.analysisProgress, error);
+                throw new IOException(UiText.label("task.context_error", "detail", reason) + this.analysisProgress, error);
             } finally {
                 synchronized (this) {
                     if (active != 0) {
@@ -437,8 +439,7 @@ final class ContextTranslationClient implements AutoCloseable {
             int end = analysis.get(chunk + 1);
             activeGroupStart.accept(analysis.get(chunk));
             stage = "Phân tích ngữ cảnh nhóm " + (chunk + 1) + "/" + analysisTotal;
-            analysisProgress = " Đã phân tích " + chunk + "/" + analysisTotal
-                    + " nhóm. Chưa bắt đầu hiệu đính.";
+            analysisProgress = " " + UiText.label("task.analysis_before_review", "progress", chunk + "/" + analysisTotal);
             String group = " group=" + (chunk + 1) + "/" + analysisTotal
                     + " cues=" + (end - start) + " model=" + store.file.getName();
             Log.i(TAG, "guide_start" + group + processorStatus());
@@ -1078,7 +1079,7 @@ final class ContextTranslationClient implements AutoCloseable {
         }
         if (engine == 0) {
             Log.w(TAG, "Qwen model could not be opened on CPU; model=" + path);
-            throw new IOException("Không mở được model Qwen trên CPU. Kiểm tra lại tệp model.");
+            throw new IOException(UiText.label("models.qwen_cpu_failed"));
         }
         synchronized (this) {
             if (closed) {
@@ -1139,7 +1140,7 @@ final class ContextTranslationClient implements AutoCloseable {
             title += group.partLabel();
         }
         String prefix = title + " · ";
-        liveResponse = new LiveResponse(prefix + "Đang đọc và phân tích nội dung đầu vào", "",
+        liveResponse = new LiveResponse(prefix + UiText.label("task.qwen_reading_input"), "",
                 interruptedPreview, 0,
                 SystemClock.elapsedRealtime());
         try {
@@ -1147,21 +1148,21 @@ final class ContextTranslationClient implements AutoCloseable {
                     remainingAnalysisTime(deadline), (output, tokens) -> {
                         if (group != null) group.generating = true;
                         String items = QwenLiveResponse.completeItems(output, group != null, liveFragmentRows);
-                liveResponse = new LiveResponse(prefix + "Đang tạo kết quả", items,
+                liveResponse = new LiveResponse(prefix + UiText.label("task.qwen_generating"), items,
                                 interruptedPreview, tokens, SystemClock.elapsedRealtime());
                     });
             remainingAnalysisTime(deadline);
             if (result == null) throw new ModelWindowException();
             JSONObject parsed = new JSONObject(new String(result, StandardCharsets.UTF_8));
             LiveResponse last = liveResponse;
-            liveResponse = new LiveResponse(prefix + "Đang kiểm tra", last.items, last.interrupted,
+            liveResponse = new LiveResponse(prefix + UiText.label("models.checking"), last.items, last.interrupted,
                     last.tokens, last.updatedAt);
             interruptedPreview = "";
             return parsed;
         } catch (Exception failure) {
             LiveResponse last = liveResponse;
             if (!last.items.isEmpty()) interruptedPreview = last.items;
-            String state = failure instanceof java.net.SocketTimeoutException ? "Quá thời gian" : "Chưa hoàn tất";
+            String state = UiText.label(failure instanceof java.net.SocketTimeoutException ? "task.timed_out" : "task.incomplete");
             liveResponse = new LiveResponse(prefix + state, last.items, last.interrupted,
                     last.tokens, last.updatedAt);
             throw failure;
@@ -1171,7 +1172,7 @@ final class ContextTranslationClient implements AutoCloseable {
     private static long remainingAnalysisTime(long deadline) throws java.net.SocketTimeoutException {
         if (deadline == 0) return 0;
         long remaining = deadline - SystemClock.elapsedRealtime();
-        if (remaining <= 0) throw new java.net.SocketTimeoutException("Quá thời gian phân tích nhóm.");
+        if (remaining <= 0) throw new java.net.SocketTimeoutException(UiText.label("task.analysis_timeout"));
         return remaining;
     }
 
@@ -1182,18 +1183,18 @@ final class ContextTranslationClient implements AutoCloseable {
         active = 0;
         gpuActive = false;
         active = openModel(store.file.getAbsolutePath(), false);
-        if (active == 0) throw new IOException("Không mở được model Qwen trên CPU sau lỗi Vulkan.", failure);
+        if (active == 0) throw new IOException(UiText.label("models.qwen_cpu_after_vulkan"), failure);
         processorStatus = "CPU (lỗi xử lý Vulkan)";
     }
 
     private static String runtimeFailureMessage() {
         switch (runtimeFailure()) {
             case NATIVE_LIBRARY:
-                return "Bản cài đặt này thiếu bộ chạy Qwen ARM64.";
+                return UiText.label("models.qwen_runtime_missing");
             case JNI:
-                return "Bộ chạy Qwen không tương thích với JNI của ứng dụng.";
+                return UiText.label("models.qwen_jni_mismatch");
             default:
-                return "Không khởi tạo được bộ chạy Qwen.";
+                return UiText.label("models.qwen_runtime_failed");
         }
     }
 
@@ -1224,7 +1225,7 @@ final class ContextTranslationClient implements AutoCloseable {
 
     private static final class ModelWindowException extends IOException {
         ModelWindowException() {
-            super("Ngữ cảnh vượt giới hạn của model dịch offline.");
+            super(UiText.label("task.context_window_exceeded"));
         }
     }
 

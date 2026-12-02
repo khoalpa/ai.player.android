@@ -181,39 +181,41 @@ final class VideoSession {
         if (translator == null) return finishedTranslationDiagnostics;
         String processor = translator.processorLabel();
         StringBuilder details = new StringBuilder();
-        if (!processor.isEmpty()) details.append("\nBackend thực tế · ").append(processor);
+        if (!processor.isEmpty()) details.append('\n').append(UiText.label("task.backend_actual")).append(" · ").append(processor);
         if (translationProgress != null) {
             details.append("\n").append(translationProgress.label());
             if (translationProgress.total > 0 && translationProgress.unit.isEmpty()) {
-                details.append("\nNhóm đã thử · ").append(translationProgress.completed)
+                details.append('\n').append(UiText.label("task.groups_tried")).append(" · ").append(translationProgress.completed)
                         .append("/").append(translationProgress.total)
-                        .append("\nNhóm phân tích đầy đủ · ").append(translator.completeAnalysisGroups())
+                        .append('\n').append(UiText.label("task.groups_complete")).append(" · ").append(translator.completeAnalysisGroups())
                         .append("/").append(translationProgress.total);
             }
         }
         ContextTranslationClient.AnalysisGroup group = translator.analysisGroup();
         if (running && group != null) {
             long seconds = (SystemClock.elapsedRealtime() - group.startedAt()) / 1_000;
-            details.append("\nNhóm hiện tại · ").append(group.number()).append("/").append(group.total())
+            details.append('\n').append(UiText.label("task.group_current")).append(" · ")
+                    .append(group.number()).append("/").append(group.total())
                     .append(group.partLabel())
                     .append(" · ").append(android.text.format.DateUtils.formatElapsedTime(seconds));
             details.append(" · ").append(group.phase());
-            if (group.retrying()) details.append(" · Đang thử với nhóm nhỏ hơn");
+            if (group.retrying()) details.append(" · ").append(UiText.label("task.group_retry_hint"));
         }
         String history = translator.analysisHistory();
-        if (!history.isEmpty()) details.append("\n\nThời gian theo nhóm (tối đa 30 nhóm gần nhất)\n").append(history);
+        if (!history.isEmpty()) details.append("\n\n").append(UiText.label("task.group_history")).append('\n').append(history);
         return details.toString();
     }
 
-    String runningAnalysisSummary(String totalElapsed) {
+    String runningAnalysisSummary(String totalElapsed, InterfaceLanguages languages) {
         if (runningTask != Task.TRANSLATION || translator == null) return null;
         ContextTranslationClient.AnalysisGroup group = translator.analysisGroup();
         if (group == null) return null;
         String groupElapsed = android.text.format.DateUtils.formatElapsedTime(
                 (SystemClock.elapsedRealtime() - group.startedAt()) / 1_000);
-        String action = group.retrying() ? "Chia nhóm để thử lại" : "Đang phân tích nhóm";
+        String action = languages.text(group.retrying() ? "task.retry_group" : "task.analyzing_group");
         return action + " " + group.number() + "/" + group.total() + group.partLabel() + " · " + groupElapsed
-                + "\nTổng " + totalElapsed + " · " + translator.processorLabel();
+                + "\n" + languages.text("task.total_elapsed").replace("{time}", totalElapsed)
+                + " · " + translator.processorLabel();
     }
 
     String remainingTaskTime() {
@@ -237,31 +239,33 @@ final class VideoSession {
     String taskPipelineSummary(boolean running) {
         if (runningTask != Task.TRANSLATION) {
             String stage = taskTiming.activeStage();
-            return (running ? "● " : "✓ ") + (stage == null ? "Xử lý transcript" : stage);
+            return (running ? "● " : "✓ ")
+                    + (stage == null ? UiText.label("timing.transcript") : ModelTaskTiming.stageLabel(stage));
         }
-        StringBuilder text = new StringBuilder("Dịch từng câu\n");
+        StringBuilder text = new StringBuilder(UiText.label("timing.sentence_translation")).append('\n');
         if (draftProgress != null) {
             text.append("● ").append(draftProgress.label());
         } else if (analysisTranslationTotal > 0) {
-            text.append("✓ Đã lưu ").append(analysisSavedTranslations).append("/")
-                    .append(analysisTranslationTotal).append(" câu");
+            text.append("✓ ").append(UiText.label("task.saved_sentences",
+                    "completed", Integer.toString(analysisSavedTranslations), "total", Integer.toString(analysisTranslationTotal)));
         } else {
-            text.append(running ? "● Đang xử lý" : "✓ Đã kết thúc");
+            text.append(running ? "● " : "✓ ").append(UiText.label(running ? "task.processing" : "task.ended"));
         }
         if (isContextTranslationRunning()) {
-            text.append("\n\nCải thiện theo ngữ cảnh\n");
+            text.append("\n\n").append(UiText.label("timing.context_review")).append('\n');
             ContextTranslationClient.AnalysisGroup group = translator.analysisGroup();
             if (!analysisOutcome.isEmpty()) {
                 text.append("! ").append(analysisOutcome);
             } else if (group != null) {
-                text.append("● Đang kiểm tra nhóm ").append(group.number()).append("/").append(group.total());
+                text.append("● ").append(UiText.label("task.checking_group", "progress", group.number() + "/" + group.total()));
             } else if (draftProgress != null) {
-                text.append("○ Chờ bản dịch theo câu hoàn tất");
+                text.append("○ ").append(UiText.label("task.waiting_sentence_translation"));
             } else {
-                text.append("● Đang kiểm tra các câu cần ngữ cảnh");
+                text.append("● ").append(UiText.label("task.checking_context_sentences"));
             }
         }
-        text.append("\n\nLưu kết quả\n○ Chưa hoàn tất");
+        text.append("\n\n").append(UiText.label("task.save_results"))
+                .append("\n○ ").append(UiText.label("task.incomplete"));
         return text.toString();
     }
     private String timedTranslationTarget;
@@ -281,7 +285,7 @@ final class VideoSession {
 
         String label() {
             return total > 0 && unit != null && !unit.isEmpty()
-                    ? stage + " · " + completed + "/" + total + " " + unit : stage;
+                    ? stage + " · " + UiText.label("task.sentences_progress", "progress", completed + "/" + total) : stage;
         }
     }
 
@@ -393,9 +397,9 @@ final class VideoSession {
                     result.add(new AudioTrack(i, label, mime, trackLanguage));
                 }
             }
-            status = result.isEmpty() ? "Video không có track âm thanh." : "Đã mở video.";
+            status = result.isEmpty() ? UiText.label("player.no_audio_track") : UiText.brief(UiText.label("player.opened"));
         } catch (Exception ex) {
-            status = "Không đọc được track âm thanh: " + ex.getMessage();
+            status = UiText.label("player.read_audio_failed", "detail", ex.getMessage());
         } finally {
             extractor.release();
         }
@@ -407,7 +411,7 @@ final class VideoSession {
             tracks.clear();
             tracks.addAll(result);
             if (request == revision && saved != null) {
-                finishTranscript(request, saved.cues, language, "Đã mở transcript đã lưu.", saved.origin);
+                finishTranscript(request, saved.cues, language, UiText.brief(UiText.label("transcript.opened_saved")), saved.origin);
             } else {
                 changed.accept(request == revision ? message : null);
             }
@@ -533,10 +537,10 @@ final class VideoSession {
                     content.write(buffer, 0, count);
                 }
                 result = TranscriptParser.parse(new String(content.toByteArray(), StandardCharsets.UTF_8));
-                status = result.isEmpty() ? "Tệp không có phụ đề SRT/VTT hợp lệ."
-                        : "Đã nhập phụ đề theo câu.";
+                status = result.isEmpty() ? UiText.label("player.invalid_subtitles")
+                        : UiText.brief(UiText.label("player.imported_subtitles"));
             } catch (Exception ex) {
-                status = "Không đọc được phụ đề: " + ex.getMessage();
+                status = UiText.label("player.read_subtitles_failed", "detail", ex.getMessage());
             } finally {
                 cancellation.clear();
             }
@@ -583,7 +587,7 @@ final class VideoSession {
             }
         }
         String message = !result.isEmpty() && attempted
-                ? "Đã tạo transcript " + cues.size() + " câu." : status;
+                ? UiText.brief(UiText.label("transcript.created", "count", Integer.toString(cues.size()))) : status;
         if (attempted) taskTiming.stage(null);
         changed.accept(message);
         return !result.isEmpty();
@@ -725,11 +729,11 @@ final class VideoSession {
 
     RecentVideoStatus recentStatus(String target) {
         if (runningTask == Task.TRANSCRIPT) {
-            return new RecentVideoStatus("Đang tạo transcript…", PlayerAppearance.StatusIcon.WORKING);
+            return new RecentVideoStatus("task.creating_transcript", PlayerAppearance.StatusIcon.WORKING);
         }
         boolean sameTarget = target.equals(translationTaskTarget);
         if (runningTask == Task.TRANSLATION && sameTarget) {
-            return new RecentVideoStatus("Có transcript · Đang dịch…", PlayerAppearance.StatusIcon.WORKING);
+            return new RecentVideoStatus("recent.translating", PlayerAppearance.StatusIcon.WORKING);
         }
         if (recentSummaryVersion != transcriptVersion) {
             recentSummary = new RecentVideoStatus.Summary(completedCues(), completedTarget());
@@ -756,8 +760,8 @@ final class VideoSession {
             else if (needsTranslation(cue)) review++;
         }
         List<String> labels = new ArrayList<>(2);
-        if (untranslated > 0) labels.add(untranslated + " câu chưa dịch");
-        if (review > 0) labels.add(review + " câu cần rà soát");
+        if (untranslated > 0) labels.add(UiText.label("task.untranslated_count", "count", Integer.toString(untranslated)));
+        if (review > 0) labels.add(UiText.label("task.review_count", "count", Integer.toString(review)));
         return String.join(" · ", labels);
     }
 
@@ -1023,7 +1027,7 @@ final class VideoSession {
         cues.addAll(edited);
         transcriptVersion++;
         timeline.rebuild();
-        changed.accept("Đã lưu transcript.");
+        changed.accept(UiText.label("transcript.saved"));
     }
 
     void applyEditedTranscript(PlaybackSessionStore.Snapshot updated) {
@@ -1038,7 +1042,7 @@ final class VideoSession {
         translationGlossary = updated.translationGlossary;
         transcriptVersion++;
         timeline.rebuild();
-        changed.accept("Đã lưu phụ đề.");
+        changed.accept(UiText.label("player.subtitles_saved"));
     }
 
     boolean applyManualTranslation(long version, String target, List<String> translations) {
@@ -1061,7 +1065,7 @@ final class VideoSession {
         improvementUndoVersion = -1;
         transcriptVersion++;
         timeline.rebuild();
-        changed.accept("Đã áp dụng bản dịch thủ công cho " + cues.size() + " câu.");
+        changed.accept(UiText.label("manual.applied", "count", Integer.toString(cues.size())));
         return true;
     }
 
@@ -1083,7 +1087,7 @@ final class VideoSession {
             }
             changed.accept("Bản dịch đã hoàn tất.");
         } else {
-            changed.accept("Đã lưu bản dịch.");
+            changed.accept(UiText.label("transcript.translation_saved"));
         }
         return true;
     }
@@ -1220,22 +1224,23 @@ final class VideoSession {
         taskError = "";
         String model = inContext ? contextModel.name : useM2m ? sentenceModel.name : "ML Kit";
         startModel(model);
-        taskTiming.identify((inContext ? "Dịch theo ngữ cảnh" : "Dịch theo câu")
-                + " · " + model + "\nNgôn ngữ · "
-                + (settings.sourceLanguage == null ? "Tự động" : settings.sourceLanguage) + " → " + target
-                + (inContext ? "\nƯu tiên xử lý · " + settings.qwenProcessor.name() : ""));
+        taskTiming.identify(UiText.label(inContext ? "task.context_translation" : "timing.sentence_translation")
+                + " · " + model + "\n" + UiText.label("settings.language") + " · "
+                + (settings.sourceLanguage == null ? UiText.label("common.auto") : settings.sourceLanguage) + " → " + target
+                + (inContext ? "\n" + UiText.label("task.processor_preference") + " · " + settings.qwenProcessor.name() : ""));
         timedTranslationTarget = selected == null ? target : null;
         translationTaskTarget = target;
         activeTranslationCue = null;
-        translationProgress = new TaskProgress("Đang chuẩn bị model dịch", 0, 0, "câu");
-        changed.accept("Đang chuẩn bị model dịch…");
+        String preparingModel = UiText.label("task.preparing_translation_model");
+        translationProgress = new TaskProgress(preparingModel, 0, 0, "câu");
+        changed.accept(preparingModel);
         if (request != revision) return;
         TranslationClient.Callback callback = new TranslationClient.Callback() {
             @Override
             public void onModelUnavailable() {
                 if (request != revision) return;
                 translationModelUnavailable = true;
-                taskError = "\nLỗi gần nhất · Model dịch không khả dụng";
+                taskError = "\n" + UiText.label("task.translation_model_unavailable");
             }
 
             @Override
@@ -1251,8 +1256,8 @@ final class VideoSession {
             public void onModelDownload(boolean downloading) {
                 if (request != revision) return;
                 taskTiming.stage(downloading ? null : "Chuẩn bị model dịch");
-                translationProgress = new TaskProgress(downloading ? "Đang tải model"
-                        : "Đang chuẩn bị model dịch", 0, 0, "câu");
+                translationProgress = new TaskProgress(downloading ? UiText.label("models.downloading")
+                        : preparingModel, 0, 0, "câu");
             }
 
             @Override
@@ -1266,8 +1271,9 @@ final class VideoSession {
             public void onSentence(String engine, int index, int total, long elapsedMs) {
                 if (request != revision) return;
                 taskTiming.stage("Dịch theo câu");
-                String stage = "Dịch theo câu · " + engine + " · Câu " + index;
-                if (elapsedMs > 0) stage += " (đã chờ " + elapsedMs / 1000 + " giây)";
+                String stage = UiText.label("timing.sentence_translation") + " · " + engine + " · "
+                        + UiText.label("review.sentence", "number", Integer.toString(index));
+                if (elapsedMs > 0) stage += " (" + UiText.label("task.waited", "seconds", Long.toString(elapsedMs / 1000)) + ")";
                 activeTranslationCue = input.get(index - 1);
                 translationProgress = new TaskProgress(stage, index - 1, total, "câu");
                 changed.accept(stage);
@@ -1280,10 +1286,10 @@ final class VideoSession {
                 taskTiming.progress();
                 progressCompleted = completed;
                 progressTotal = total;
-                translationProgress = new TaskProgress(
-                        inContext ? "Hiệu đính theo ngữ cảnh" : "Dịch theo câu", completed, total, "câu");
-                String label = inContext ? "Hiệu đính · Đã xử lý " + completed + "/" + total + " câu"
-                        : "Đang dịch " + completed + "/" + total;
+                translationProgress = new TaskProgress(UiText.label(inContext ? "timing.context_review"
+                        : "timing.sentence_translation"), completed, total, "câu");
+                String label = UiText.label(inContext ? "task.review_progress" : "task.translation_progress",
+                        "progress", completed + "/" + total);
                 changed.accept(label + translator.processorStatus());
             }
 
@@ -1318,9 +1324,9 @@ final class VideoSession {
                 if (selected == null && count < input.size()) {
                     String prefix = useM2m && progressCompleted == input.size()
                             ? ""
-                            : "Dịch bị gián đoạn · ";
-                    status = prefix + "Đã dịch " + count + "/" + input.size()
-                            + " câu trong lần này · " + status;
+                            : UiText.label("task.translation_interrupted") + " · ";
+                    status = prefix + UiText.label("task.translated_this_run", "progress", count + "/" + input.size())
+                            + " · " + UiText.withoutBrief(status);
                 } else if (complete && !pending && target.equals(failedTarget)) {
                     failedTask = null;
                     failedTarget = null;
@@ -1386,13 +1392,14 @@ final class VideoSession {
         contextual.translate(contextCues, contextInput, contextToResume == null, () -> main.post(() -> {
             if (request != revision) return;
             taskTiming.stage("Nạp model");
-            translationProgress = new TaskProgress("Đang nạp mô hình", 0, 0, "câu");
-            showContextStep("Đang nạp mô hình");
+            String label = UiText.label("task.loading_model");
+            translationProgress = new TaskProgress(label, 0, 0, "câu");
+            showContextStep(label);
         }), (completed, total) -> main.post(() -> {
             if (request != revision) return;
             taskTiming.stage("Phân tích ngữ cảnh");
             taskTiming.progress();
-            String label = "Phân tích ngữ cảnh · Nhóm " + completed + "/" + total;
+            String label = UiText.label("task.analysis_progress", "progress", completed + "/" + total);
             translationProgress = new TaskProgress(label, completed, total, "");
             showContextStep(label + contextual.processorStatus());
         }), () -> main.post(() -> {
@@ -1432,17 +1439,16 @@ final class VideoSession {
                         if (selected == null) {
                             translationInterruption = "Qwen phản hồi quá chậm";
                         }
-                        taskError = "\nLỗi gần nhất · " + error.getMessage();
-                        String status = "Qwen phản hồi quá chậm trên thiết bị.";
+                        taskError = "\n" + UiText.label("task.last_error") + " · " + error.getMessage();
+                        String status = UiText.label("task.qwen_slow");
                         callback.onFinished(refined[0], status);
                         return;
                     }
                     if (selected == null) translationInterruption = "Lỗi xử lý bản dịch theo ngữ cảnh";
-                    taskError = "\nLỗi gần nhất · "
-                            + (error instanceof java.io.IOException ? "Lỗi I/O khi dịch theo ngữ cảnh"
-                            : "Lỗi xử lý bản dịch theo ngữ cảnh");
+                    taskError = "\n" + UiText.label("task.last_error") + " · "
+                            + UiText.label(error instanceof java.io.IOException ? "task.context_io_error" : "task.context_failed");
                     callback.onFinished(refined[0], error instanceof java.io.IOException
-                            ? error.getMessage() : "Không thể xử lý bản dịch theo ngữ cảnh.");
+                            ? error.getMessage() : UiText.label("task.context_failed"));
                 });
     }
 
@@ -1460,10 +1466,12 @@ final class VideoSession {
         if (contextDraft == null) return "";
         long ready = contextDraft.rows.stream().filter(this::canReviewContextRow).count();
         int retry = contextRetryCount();
-        if (ready > 0) return ready + " gợi ý mới" + (retry > 0 ? " · " + retry + " câu cần thử lại" : "");
+        if (ready > 0) return UiText.label("task.new_suggestions", "count", Long.toString(ready))
+                + (retry > 0 ? " · " + UiText.label("task.retry_sentences", "count", Integer.toString(retry)) : "");
         if (retry > 0) return ("vi".equals(targetLanguage) && cues.stream().anyMatch(TranscriptCue::hasTranslation)
-                ? (contextualTranslation ? "Đang dùng bản dịch hiện tại · " : "Đang dùng bản dịch theo câu · ") : "") + retry + " câu chưa được Qwen hiệu đính";
-        return "Không có gợi ý mới.";
+                ? UiText.label(contextualTranslation ? "task.keep_current_translation" : "task.use_sentence_translation") + " · "
+                : "") + UiText.label("task.qwen_unreviewed", "count", Integer.toString(retry));
+        return UiText.label("task.no_new_suggestions");
     }
 
     private int storeContextResults(ContextTranslationDraft draft, List<ContextTranslationDraft.Row> rows,
@@ -1522,19 +1530,20 @@ final class VideoSession {
         if (models.m2m.installed()) draftTranslator.useM2m(models.m2m);
         else draftTranslator.useInstalledMlKit();
         taskTiming.startDraft();
-        draftProgress = new TaskProgress("Chuẩn bị model dịch theo câu", 0, 0, "câu");
+        String preparingDraft = UiText.label("task.preparing_sentence_model");
+        draftProgress = new TaskProgress(preparingDraft, 0, 0, "câu");
         draftTranslator.translateCues(settings, draftInput, cues, new TranslationClient.Callback() {
             private boolean published;
 
             @Override public void onModelDownload(boolean downloading) {
                 if (request != revision || !busy) return;
-                draftProgress = new TaskProgress(downloading ? "Đang tải model"
-                        : "Chuẩn bị model dịch theo câu", 0, 0, "câu");
+                draftProgress = new TaskProgress(downloading ? UiText.label("models.downloading")
+                        : preparingDraft, 0, 0, "câu");
             }
 
             @Override public void onSentence(String engine, int index, int total, long elapsedMs) {
                 if (request != revision || !busy) return;
-                draftProgress = new TaskProgress("Dịch theo câu", index - 1, total, "câu");
+                draftProgress = new TaskProgress(UiText.label("timing.sentence_translation"), index - 1, total, "câu");
             }
 
             @Override public void onTranslated(int index, String text) {
@@ -1556,7 +1565,7 @@ final class VideoSession {
 
             @Override public void onProgress(int completed, int total, int cached, int skipped) {
                 if (request != revision || !busy) return;
-                draftProgress = new TaskProgress("Dịch theo câu", completed, total, "câu");
+                draftProgress = new TaskProgress(UiText.label("timing.sentence_translation"), completed, total, "câu");
                 if (published) publishDraftProgress(drafts.size(), batch.input.size());
             }
 
@@ -1585,9 +1594,9 @@ final class VideoSession {
     }
 
     private void publishDraftProgress(int drafted, int total) {
-        String label = "Bản nháp " + drafted + "/" + total + " câu";
+        String label = UiText.label("task.draft_progress", "progress", drafted + "/" + total);
         changed.accept(contextStep != null ? contextStep + " · " + label
-                : "Hiệu đính · Đã xử lý " + progressCompleted + "/" + total + " câu · " + label);
+                : UiText.label("task.review_progress", "progress", progressCompleted + "/" + total) + " · " + label);
     }
 
     private void showContextStep(String label) {

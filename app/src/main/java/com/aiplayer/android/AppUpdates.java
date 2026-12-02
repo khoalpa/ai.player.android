@@ -29,7 +29,6 @@ final class AppUpdates {
         }
     }
 
-    private static final String DEBUG_UPDATE_HINT = "Dùng APK debug cùng chữ ký để nâng cấp tại chỗ.";
 
     private final MainActivity activity;
     private final BooleanSupplier canNotify;
@@ -82,7 +81,7 @@ final class AppUpdates {
 
     void checkManually(CheckStatus status) {
         manualStatus = status;
-        status.render("Đang kiểm tra cập nhật…", null, null);
+        status.render(activity.ui("updates.checking"), null, null);
         check(true);
     }
 
@@ -111,20 +110,20 @@ final class AppUpdates {
         StringBuilder details = new StringBuilder();
         if (error != null) details.append(error);
         else if (result == null) details.append(summary);
-        else details.append(result.ready ? "Sẵn sàng cài đặt" : "Có bản cập nhật");
+        else details.append(result.ready ? activity.ui("updates.ready_install") : activity.ui("updates.available"));
         if (result != null) {
-            details.append("\nBản đang cài · ").append(BuildConfig.VERSION_NAME)
-                    .append(" · Bản dựng ").append(BuildConfig.VERSION_CODE);
+            details.append('\n').append(activity.ui("updates.installed")).append(" · ").append(BuildConfig.VERSION_NAME)
+                    .append(" · ").append(activity.ui("updates.build")).append(' ').append(BuildConfig.VERSION_CODE);
         }
         if (published != null) details.append("\nGitHub · ").append(published);
         else if (result != null) details.append("\n").append(result.version);
-        if (result != null && result.run == null) details.append("\n").append(DEBUG_UPDATE_HINT);
+        if (result != null && result.run == null) details.append('\n').append(activity.ui("updates.debug_hint"));
         long lastSuccess = prefs.getLong("last_successful_check", 0);
         if (lastSuccess > 0) {
             String time = new java.text.SimpleDateFormat("HH:mm · dd/MM/yyyy", java.util.Locale.getDefault())
                     .format(new java.util.Date(lastSuccess));
-            details.append(error == null ? "\nKiểm tra lúc · "
-                    : "\nKiểm tra thành công lần cuối · ").append(time);
+            details.append('\n').append(activity.ui(error == null ? "updates.checked_at" : "updates.last_success"))
+                    .append(" · ").append(time);
         }
         status.render(details.toString(), url, result);
     }
@@ -170,19 +169,19 @@ final class AppUpdates {
         notifiedCode = item.code;
         notifiedReady = item.ready;
         dialog = new AlertDialog.Builder(activity)
-                .setTitle(item.ready ? "Bản cập nhật đã sẵn sàng" : "Có bản cập nhật")
-                .setMessage(item.run == null ? item.version + "\n\n" + DEBUG_UPDATE_HINT : item.version)
+                .setTitle(item.ready ? activity.ui("updates.ready") : activity.ui("updates.available"))
+                .setMessage(item.run == null ? item.version + "\n\n" + activity.ui("updates.debug_hint") : item.version)
                 .setPositiveButton(item.action, (d, w) -> {
                     if (item.run == null) return;
                     if (item.ready && !activity.canInstallAppUpdate()) {
-                        message("Hãy hoàn tất phát video và các tác vụ trước khi cài đặt.");
+                        message(activity.ui("updates.finish_work"));
                         return;
                     }
                     if (!item.ready) awaitingInstall = true;
                     item.run.run();
                 })
-                .setNegativeButton("Để sau", (d, w) -> snooze(item))
-                .setNeutralButton("Xem thay đổi", null)
+                .setNegativeButton(activity.ui("common.later"), (d, w) -> snooze(item))
+                .setNeutralButton(activity.ui("updates.changes"), null)
                 .create();
         dialog.setOnCancelListener(d -> snooze(item));
         dialog.setOnDismissListener(d -> dialog = null);
@@ -190,7 +189,7 @@ final class AppUpdates {
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
             if (item.openNotes != null) item.openNotes.run();
             else dialog.setMessage(item.notes.trim().isEmpty()
-                    ? "Chưa có ghi chú cho phiên bản này." : item.notes);
+                    ? activity.ui("updates.no_notes") : item.notes);
         });
     }
 

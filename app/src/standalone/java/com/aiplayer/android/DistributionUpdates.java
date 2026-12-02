@@ -36,14 +36,21 @@ final class DistributionUpdates {
     private static final String APK = "app-standalone-release.apk";
     private static final String METADATA = "update.json";
     private static final long MAX_APK_BYTES = 512L * 1024 * 1024;
-    private static final String NO_RELEASE = "GitHub chưa có bản Standalone ổn định để cập nhật.";
-    private static final String MISSING_ASSETS = "Bản phát hành Standalone thiếu APK hoặc update.json.";
-    private static final String INVALID_METADATA = "Thông tin bản cập nhật Standalone không hợp lệ.";
-    private static final String CONNECTION_ERROR = "Không thể kết nối GitHub. Kiểm tra mạng rồi thử lại.";
+    private static final String NO_RELEASE = "updates.no_release";
+    private static final String MISSING_ASSETS = "updates.missing_assets";
+    private static final String INVALID_METADATA = "updates.invalid_metadata";
+    private static final String CONNECTION_ERROR = "updates.github_connection";
 
     private static final class CheckFailure extends IOException {
+        final int httpStatus;
+
         CheckFailure(String message) {
+            this(message, 0);
+        }
+
+        CheckFailure(String message, int httpStatus) {
             super(message);
+            this.httpStatus = httpStatus;
         }
     }
 
@@ -94,8 +101,8 @@ final class DistributionUpdates {
                 AppUpdates.Update available = release.code > BuildConfig.VERSION_CODE
                         ? update(release, cached(release).isFile()) : null;
                 String summary = release.code < BuildConfig.VERSION_CODE
-                        ? "Bản đang cài mới hơn bản phát hành trên GitHub." : "✓ Đã cập nhật";
-                String published = release.version + " · Bản dựng " + release.code;
+                        ? activity.ui("updates.local_newer") : activity.ui("updates.up_to_date");
+                String published = release.version + " · " + activity.ui("updates.build") + " " + release.code;
                 activity.runOnUiThread(() ->
                         ui.checked(available, null, summary, published, release.pageUrl));
             } catch (CheckFailure error) {
@@ -108,9 +115,12 @@ final class DistributionUpdates {
         });
     }
 
-    private void reportCheckFailure(Exception error, String message) {
-        Log.w("AppUpdates", "Standalone update check failed: " + message, error);
-        activity.runOnUiThread(() -> ui.checked(null, message));
+    private void reportCheckFailure(Exception error, String key) {
+        Log.w("AppUpdates", "Standalone update check failed: " + key, error);
+        activity.runOnUiThread(() -> ui.checked(null, error instanceof CheckFailure
+                && ((CheckFailure) error).httpStatus != 0
+                ? activity.ui(key, "status", Integer.toString(((CheckFailure) error).httpStatus))
+                : activity.ui(key)));
     }
 
     private Release findRelease() throws IOException, JSONException {
@@ -157,9 +167,9 @@ final class DistributionUpdates {
         int status = connection.getResponseCode();
         if (status == 404) throw new CheckFailure(notFound);
         if (status == 429 || (status == 403 && "0".equals(connection.getHeaderField("X-RateLimit-Remaining")))) {
-            throw new CheckFailure("GitHub đang giới hạn số lượt kiểm tra. Hãy thử lại sau.");
+            throw new CheckFailure("updates.github_rate_limited");
         }
-        if (status != 200) throw new CheckFailure("GitHub trả về lỗi HTTP " + status + ". Hãy thử lại sau.");
+        if (status != 200) throw new CheckFailure("updates.github_http", status);
     }
 
     private static JSONObject asset(JSONArray assets, String name) throws JSONException {
@@ -233,11 +243,11 @@ final class DistributionUpdates {
 
     private AppUpdates.Update update(Release release, boolean ready) {
         if (BuildConfig.DEBUG) {
-            return new AppUpdates.Update(release.code, "Phiên bản " + release.version,
-                    release.notes, null, "Đóng", null, false);
+            return new AppUpdates.Update(release.code, activity.ui("updates.version") + " " + release.version,
+                    release.notes, null, activity.ui("common.close"), null, false);
         }
-        return new AppUpdates.Update(release.code, "Phiên bản " + release.version, release.notes, null,
-                ready ? "Cài đặt" : "Tải APK", () -> prepare(release, ready), ready);
+        return new AppUpdates.Update(release.code, activity.ui("updates.version") + " " + release.version, release.notes, null,
+                ready ? activity.ui("updates.install") : activity.ui("updates.download_apk"), () -> prepare(release, ready), ready);
     }
 
     private File cached(Release release) {
@@ -246,11 +256,11 @@ final class DistributionUpdates {
 
     private void prepare(Release release, boolean install) {
         if (downloading) {
-            ui.message("Đang chuẩn bị bản cập nhật.");
+            ui.message(activity.ui("updates.preparing"));
             return;
         }
         downloading = true;
-        ui.message(install ? "Đang xác minh APK…" : "Đang tải APK…");
+        ui.message(install ? activity.ui("updates.verifying_apk") : activity.ui("updates.downloading_apk"));
         worker.execute(() -> {
             File file = cached(release);
             try {
@@ -263,7 +273,7 @@ final class DistributionUpdates {
                     } else if (activity.canInstallAppUpdate()) {
                         install(file);
                     } else {
-                        ui.message("Hãy hoàn tất phát video và các tác vụ trước khi cài đặt.");
+                        ui.message(activity.ui("updates.finish_work"));
                     }
                 });
             } catch (Exception error) {
@@ -272,7 +282,7 @@ final class DistributionUpdates {
                 activity.runOnUiThread(() -> {
                     downloading = false;
                     ui.ready(update(release, false));
-                    ui.message("Không thể tải hoặc xác minh APK. Hãy thử lại.");
+                    ui.message(activity.ui("updates.verify_failed"));
                 });
             }
         });
@@ -351,7 +361,7 @@ final class DistributionUpdates {
         try {
             if (!activity.getPackageManager().canRequestPackageInstalls()) {
                 requestedInstallPermission = true;
-                ui.message("Cho phép cài từ AI Player, sau đó quay lại và chọn Cài đặt.");
+                ui.message(activity.ui("updates.permission"));
                 activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.parse("package:" + activity.getPackageName())));
                 return;
@@ -361,7 +371,7 @@ final class DistributionUpdates {
                     .setDataAndType(uri, "application/vnd.android.package-archive")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
         } catch (RuntimeException error) {
-            ui.message("Không thể mở trình cài đặt Android.");
+            ui.message(activity.ui("updates.installer_failed"));
         }
     }
 

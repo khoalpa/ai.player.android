@@ -36,8 +36,8 @@ final class ModelTaskEstimate {
     String label() {
         if (samples < 2 || remaining <= 0) return null;
         double estimateMs = remaining * millisPerUnit;
-        String duration = estimateMs < 60_000 ? "dưới 1 phút"
-                : "~" + Math.round(estimateMs / 60_000) + " phút";
-        return (analysis ? "Bước này còn " : "Còn ") + duration;
+        String duration = estimateMs < 60_000 ? UiText.label("task.under_minute")
+                : UiText.label("task.approx_minutes", "count", Long.toString(Math.round(estimateMs / 60_000)));
+        return UiText.label(analysis ? "task.stage_remaining" : "task.remaining_time", "duration", duration);
     }
 }

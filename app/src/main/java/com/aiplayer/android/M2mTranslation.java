@@ -53,7 +53,7 @@ final class M2mTranslation {
                 readVocabulary();
                 tokenizer = openTokenizer(store.file(M2mModelStore.PIECES).getAbsolutePath()
                         .getBytes(StandardCharsets.UTF_8));
-                if (tokenizer == 0) throw new IOException("Không mở được bộ tách từ M2M100.");
+                if (tokenizer == 0) throw new IOException(UiText.label("models.m2m_tokenizer_failed"));
                 environment = OrtEnvironment.getEnvironment();
                 try (OrtSession.SessionOptions settings = new OrtSession.SessionOptions()) {
                     settings.setIntraOpNumThreads(Math.min(4, Runtime.getRuntime().availableProcessors()));
@@ -75,7 +75,7 @@ final class M2mTranslation {
                 }
                 return null;
             } catch (LinkageError error) {
-                throw new IOException("Thiếu thư viện chạy M2M100 trên thiết bị.", error);
+                throw new IOException(UiText.label("models.m2m_runtime_missing"), error);
             }
         });
     }
@@ -88,7 +88,7 @@ final class M2mTranslation {
         return ExecutorTasks.submit(worker, () -> {
             Integer sourceId = languages.get("__" + source + "__");
             Integer targetId = languages.get("__" + target + "__");
-            if (sourceId == null || targetId == null) throw new IOException("M2M100 chưa hỗ trợ cặp ngôn ngữ này.");
+            if (sourceId == null || targetId == null) throw new IOException(UiText.label("models.m2m_pair_unsupported"));
             List<String> results = new ArrayList<>();
             List<String> sentences = normalizeChinese && "zh".equals(source)
                     ? ChineseTranslationInput.sentences(text) : Collections.singletonList(text);
@@ -104,7 +104,7 @@ final class M2mTranslation {
     private String translateFragment(int source, int target, String text, int beamWidth) throws Exception {
         checkCancelled();
         byte[][] pieces = encode(tokenizer, text.getBytes(StandardCharsets.UTF_8));
-        if (pieces == null || pieces.length > 1022) throw new IOException("Câu vượt giới hạn của M2M100.");
+        if (pieces == null || pieces.length > 1022) throw new IOException(UiText.label("models.m2m_sentence_too_long"));
         long[] input = new long[pieces.length + 2];
         long[] mask = new long[input.length];
         Arrays.fill(mask, 1);
@@ -141,7 +141,7 @@ final class M2mTranslation {
             generated[length] = best;
             text.append(outputPieces.getOrDefault(best, "⁇"));
         }
-        throw new IOException("M2M100 chưa hoàn tất bản dịch của câu này.");
+        throw new IOException(UiText.label("models.m2m_sentence_incomplete"));
     }
 
     private String decodeBeam(int target, OnnxTensor attention, OnnxTensor hidden, int beamWidth) throws Exception {
@@ -177,7 +177,7 @@ final class M2mTranslation {
             }
             return text.toString().replace('▁', ' ').trim();
         }
-        throw new IOException("M2M100 chưa hoàn tất bản dịch của câu này.");
+        throw new IOException(UiText.label("models.m2m_sentence_incomplete"));
     }
 
     private NextTokens nextTokens(Map<String, OnnxTensor> inputs, long[] prefix, int count) throws Exception {

@@ -5,7 +5,6 @@ import org.junit.Test;
 import java.util.Arrays;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertTrue;
 
 public class RecentVideoStatusTest {
     @Test
@@ -13,7 +12,7 @@ public class RecentVideoStatusTest {
         RecentVideoStatus status = RecentVideoStatus.from(VideoSession.Task.TRANSCRIPT, 4, 4);
 
         assertEquals(PlayerAppearance.StatusIcon.ERROR, status.icon);
-        assertTrue(status.text.contains("Tạo lại transcript lỗi"));
+        assertEquals("recent.regenerate_failed", status.key);
     }
 
     @Test
@@ -33,8 +32,10 @@ public class RecentVideoStatusTest {
         RecentVideoStatus vietnamese = summary.statusFor("vi", VideoSession.Task.TRANSLATION, "vi");
         RecentVideoStatus japanese = summary.statusFor("ja", VideoSession.Task.TRANSLATION, "vi");
         assertEquals(PlayerAppearance.StatusIcon.ERROR, vietnamese.icon);
-        assertTrue(vietnamese.text.contains("1/2"));
+        assertEquals("recent.partial_failed", vietnamese.key);
+        assertEquals(1, vietnamese.translated);
+        assertEquals(2, vietnamese.total);
         assertEquals(PlayerAppearance.StatusIcon.SUCCESS, japanese.icon);
-        assertEquals(RecentVideoStatus.from(null, 2, 0).text, japanese.text);
+        assertEquals("recent.untranslated", japanese.key);
     }
 }

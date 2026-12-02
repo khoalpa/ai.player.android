@@ -343,7 +343,7 @@ final class PlayerHomeView extends ScrollView {
                 RecentVideoStatus status = activeStatus.apply(video.uri);
                 if (status == null) status = saved;
                 processing.setVisibility(status == null ? INVISIBLE : VISIBLE);
-                String label = status == null ? "" : status.text;
+                String label = status == null ? "" : status.label((MainActivity) context);
                 if (!TextUtils.equals(processing.getText(), label)) processing.setText(label);
                 PlayerAppearance.StatusIcon icon = status == null ? null : status.icon;
                 if (icon != shownIcon) {
@@ -354,8 +354,8 @@ final class PlayerHomeView extends ScrollView {
                 int color = icon == PlayerAppearance.StatusIcon.ERROR ? error
                         : icon == PlayerAppearance.StatusIcon.WARNING ? warning : muted;
                 if (processing.getCurrentTextColor() != color) processing.setTextColor(color);
-                card.setContentDescription("Phát " + filename.getText() + ", " + timestamp.getText()
-                        + (status == null ? "" : ", " + status.text));
+                card.setContentDescription(ui("player.play_video") + " · " + filename.getText() + ", " + timestamp.getText()
+                        + (status == null ? "" : ", " + label));
             }
         }
         StatusUpdate statusUpdate = new StatusUpdate();

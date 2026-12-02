@@ -26,8 +26,10 @@ public final class VideoWorkService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
+        notificationLanguages = new InterfaceLanguages(this);
         getSystemService(NotificationManager.class).createNotificationChannel(
-                new NotificationChannel(CHANNEL, "Xử lý transcript", NotificationManager.IMPORTANCE_LOW));
+                new NotificationChannel(CHANNEL, notificationLanguages.text("task.transcript_processing"),
+                        NotificationManager.IMPORTANCE_LOW));
         wakeLock = getSystemService(PowerManager.class).newWakeLock(
                 PowerManager.PARTIAL_WAKE_LOCK, "AIPlayer:VideoProcessing");
         wakeLock.acquire(6 * 60 * 60 * 1000L);
@@ -48,14 +50,14 @@ public final class VideoWorkService extends Service {
             }
         } catch (RuntimeException ex) {
             VideoWork work = VideoWork.existing();
-            if (work != null) work.cancelWork("Không thể chạy tác vụ nền. Hãy mở lại ứng dụng và thử lại.");
+            if (work != null) work.stopBackgroundWork("task.background_failed");
             stopSelf();
             return START_NOT_STICKY;
         }
         running = this;
         VideoWork work = VideoWork.existing();
         if (intent != null && CANCEL.equals(intent.getAction()) && work != null) {
-            work.cancelWork("Đã hủy tác vụ.");
+            work.cancelWork(UiText.brief(UiText.label("task.stopped")));
         }
         refresh();
         return START_NOT_STICKY;
@@ -76,9 +78,12 @@ public final class VideoWorkService extends Service {
         }
     }
 
+    private InterfaceLanguages notificationLanguages;
+
     private Notification notification() {
         VideoWork work = VideoWork.existing();
-        String message = work == null || work.status() == null ? "Đang xử lý video" : work.status();
+        String message = work == null || work.status() == null ? notificationLanguages.text("task.video_processing")
+                : UiText.render(StorageSpace.display(this, work.status(), notificationLanguages), notificationLanguages::text);
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -86,14 +91,14 @@ public final class VideoWorkService extends Service {
                 new Intent(this, VideoWorkService.class).setAction(CANCEL),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.stat_notify_sync)
-                .setContentTitle("AI Player · Xử lý transcript").setContentText(message)
+                .setContentTitle("AI Player · " + notificationLanguages.text("task.video_processing")).setContentText(message)
                 .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
-                .addAction(new Notification.Action.Builder(null, "Hủy", cancel).build()).build();
+                .addAction(new Notification.Action.Builder(null, notificationLanguages.text("common.cancel"), cancel).build()).build();
     }
 
     @Override public void onTimeout(int startId, int fgsType) {
         VideoWork work = VideoWork.existing();
-        if (work != null) work.cancelWork("Đã hết thời gian xử lý nền. Có thể tạo lại transcript hoặc dịch tiếp.");
+        if (work != null) work.stopBackgroundWork("task.background_timeout");
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
     }

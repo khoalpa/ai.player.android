@@ -1,6 +1,5 @@
 package com.aiplayer.android;
 
-import android.content.Context;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -17,6 +16,7 @@ import java.util.function.Consumer;
 
 final class CueSpeech {
     private final TextToSpeech engine;
+    private final MainActivity activity;
     private final Consumer<String> status;
     private final Runnable playbackChanged;
     private boolean ready;
@@ -30,15 +30,16 @@ final class CueSpeech {
     private boolean speaking;
     private long utteranceSequence;
 
-    CueSpeech(Context context, Consumer<String> status) {
+    CueSpeech(MainActivity context, Consumer<String> status) {
         this(context, status, () -> {});
     }
 
-    CueSpeech(Context context, Consumer<String> status, Runnable playbackChanged) {
+    CueSpeech(MainActivity context, Consumer<String> status, Runnable playbackChanged) {
         this(context, status, playbackChanged, () -> {});
     }
 
-    CueSpeech(Context context, Consumer<String> status, Runnable playbackChanged, Runnable initialized) {
+    CueSpeech(MainActivity context, Consumer<String> status, Runnable playbackChanged, Runnable initialized) {
+        activity = context;
         this.status = status;
         this.playbackChanged = playbackChanged;
         engine = new TextToSpeech(context, result -> main.post(() -> {
@@ -83,7 +84,7 @@ final class CueSpeech {
             if (!id.equals(activeUtterance)) return;
             activeUtterance = null;
             setSpeaking(false);
-            if (failed) status.accept("Không đọc được đoạn hiện tại.");
+            if (failed) status.accept(activity.ui("voice.read_failed"));
         });
     }
 
@@ -126,9 +127,9 @@ final class CueSpeech {
     void preview(String text, String language, float volume, String voiceName) {
         stop();
         if (initializing) {
-            status.accept("Đang khởi tạo giọng đọc. Hãy thử lại sau.");
+            status.accept(activity.ui("voice.initializing"));
         } else if (!supports(language) || !selectVoice(language, voiceName)) {
-            status.accept("Thiết bị chưa có giọng đọc cho ngôn ngữ này.");
+            status.accept(activity.ui("voice.unavailable"));
         } else {
             speak(text, volume);
         }
@@ -163,17 +164,17 @@ final class CueSpeech {
     }
 
     String voiceDataStatus(String language) {
-        if (initializing) return "Đang kiểm tra…";
-        if (!ready) return "Chưa xác định";
+        if (initializing) return activity.ui("models.checking");
+        if (!ready) return activity.ui("voice.unknown");
         List<Voice> available = voices(language);
         for (Voice voice : available) {
-            if (!voice.isNetworkConnectionRequired()) return "Có giọng ngoại tuyến";
+            if (!voice.isNetworkConnectionRequired()) return activity.ui("voice.offline");
         }
         int availability = engine.isLanguageAvailable(Locale.forLanguageTag(language));
-        if (availability == TextToSpeech.LANG_MISSING_DATA) return "Thiếu dữ liệu";
-        if (!available.isEmpty()) return "Có giọng cần mạng";
-        if (availability == TextToSpeech.LANG_NOT_SUPPORTED) return "Chưa hỗ trợ";
-        return "Chưa xác định";
+        if (availability == TextToSpeech.LANG_MISSING_DATA) return activity.ui("voice.missing_data");
+        if (!available.isEmpty()) return activity.ui("voice.network");
+        if (availability == TextToSpeech.LANG_NOT_SUPPORTED) return activity.ui("voice.unsupported");
+        return activity.ui("voice.unknown");
     }
 
     private boolean selectVoice(String language, String voiceName) {
@@ -195,7 +196,7 @@ final class CueSpeech {
         if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, parameters, activeUtterance)
                 == TextToSpeech.ERROR) {
             activeUtterance = null;
-            status.accept("Không đọc được đoạn hiện tại.");
+            status.accept(activity.ui("voice.read_failed"));
         }
     }
 

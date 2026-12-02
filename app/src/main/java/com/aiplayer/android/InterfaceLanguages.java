@@ -49,7 +49,7 @@ final class InterfaceLanguages {
     private final File directory;
     private final Map<String, Pack> packs = new LinkedHashMap<>();
     private final Pack english;
-    private Pack selected;
+    private volatile Pack selected;
 
     InterfaceLanguages(Context context) {
         preferences = context.getSharedPreferences("interface_language", Context.MODE_PRIVATE);

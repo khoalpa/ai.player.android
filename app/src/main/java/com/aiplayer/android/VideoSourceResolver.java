@@ -79,6 +79,6 @@ final class VideoSourceResolver {
                 // Ignore thumbnails and non-video media sources.
             }
         }
-        throw new IllegalArgumentException("Bài đăng không cung cấp video công khai trực tiếp");
+        throw new IllegalArgumentException(UiText.label("player.no_direct_public_video"));
     }
 }

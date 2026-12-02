@@ -103,7 +103,7 @@ Khi chọn **Tạo transcript** hoặc **Nhận dạng lại**, mục **Model ch
 1. Trong **Cài đặt → Ngôn ngữ và phụ đề**, chọn ngôn ngữ nguồn và đích. Mặc định là tiếng Nhật sang tiếng Việt. Vosk hỗ trợ nhận dạng tiếng Nhật, Anh, Việt, Hàn và Trung.
 2. Chọn **Tạo transcript** và chọn track âm thanh nếu video có nhiều track. Vosk dùng mốc thời gian của từng từ để ghép lời thoại thành câu theo dấu câu và khoảng ngắt. Với lời thoại dài, ứng dụng ưu tiên tách ở chỗ ngắt tự nhiên để phụ đề dễ đọc. Nếu đã có phụ đề theo thời gian, dùng **Nhập phụ đề (SRT/VTT)** trong menu **⋯**.
 3. Danh sách transcript trong trình phát hiển thị lời gốc theo câu. Khi có bản dịch, mỗi câu đã dịch hiển thị cả lời gốc và bản dịch. Chạm vào câu để tua đến mốc thời gian tương ứng.
-4. Cả nút **Phụ đề** và **Phát âm** đều hiển thị trạng thái **Tắt**, **Gốc** hoặc **Dịch**. Chạm vào từng nút để đổi chế độ. Cả hai bám theo mốc thời gian của câu. Vào **Cài đặt → Model và giọng đọc → Giọng đọc**, chọn ngôn ngữ rồi dùng **Đổi giọng** hoặc **Nghe thử**.
+4. Cả nút **Phụ đề** và **Phát âm** đều hiển thị trạng thái **Tắt**, **Gốc** hoặc **Bản dịch**. Chạm vào từng nút để đổi chế độ. Cả hai bám theo mốc thời gian của câu. Vào **Cài đặt → Model và giọng đọc → Giọng đọc**, chọn ngôn ngữ rồi dùng **Đổi giọng** hoặc **Nghe thử**.
 
 ### Dịch thủ công
 
@@ -141,7 +141,7 @@ Mở **⋮ → Cài đặt → Ngôn ngữ giao diện** (**⋮ → Settings →
 | **Sửa** | Chọn **⋮ → Sửa** với ngôn ngữ tự thêm. Với **English** hoặc **Tiếng Việt** có sẵn, chọn **Lưu thành bản sao** trước khi chỉnh sửa. |
 | **Xóa** | Chọn **⋮ → Xóa** ở ngôn ngữ tự thêm và xác nhận. Nếu đang dùng ngôn ngữ đó, giao diện chuyển sang **English**. |
 
-Mỗi ngôn ngữ dùng một tệp JSON UTF-8. Khi chỉnh tệp bên ngoài AI Player, giữ nguyên các khóa trong `labels` và biến chèn như `{count}`. Nhãn chưa dịch trong bộ tùy chỉnh dùng nội dung Tiếng Anh. Một số bài hướng dẫn và thông báo chuyên biệt hiện vẫn hiển thị bằng tiếng Việt.
+Mỗi ngôn ngữ dùng một tệp JSON UTF-8. Khi chỉnh tệp bên ngoài AI Player, giữ nguyên các khóa trong `labels` và biến chèn như `{count}`. Nhãn chưa dịch trong bộ tùy chỉnh dùng nội dung Tiếng Anh. Màn **Hướng dẫn** có nội dung Tiếng Anh và Tiếng Việt. Một số thông báo chuyên biệt vẫn hiển thị bằng tiếng Việt.
 
 ## Dữ liệu và bộ nhớ
 

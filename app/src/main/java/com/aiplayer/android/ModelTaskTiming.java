@@ -36,13 +36,13 @@ final class ModelTaskTiming {
 
     String metadata(boolean running) {
         if (id == null) return "";
-        String text = configuration + "\nBắt đầu · " + formatTime(startedAt)
-                + "\nCập nhật tiến độ lần cuối · " + formatTime(lastProgressWallTime);
+        String text = configuration + "\n" + UiText.label("timing.started") + " · " + formatTime(startedAt)
+                + "\n" + UiText.label("timing.last_progress") + " · " + formatTime(lastProgressWallTime);
         long idle = SystemClock.elapsedRealtime() - lastProgressAt;
         if (running && idle >= 300_000) {
-            text += "\nChưa có cập nhật tiến độ trong " + DateUtils.formatElapsedTime(idle / 1_000);
+            text += "\n" + UiText.label("timing.idle", "time", DateUtils.formatElapsedTime(idle / 1_000));
         }
-        return text + "\nMã tác vụ · " + id;
+        return text + "\n" + UiText.label("timing.id") + " · " + id;
     }
 
     static String formatTime(long time) {
@@ -108,10 +108,25 @@ final class ModelTaskTiming {
     String activeStage() { return activeStage; }
 
     static String details(Map<String, Long> stages, String activeStage) {
-        StringBuilder text = new StringBuilder("Tổng xử lý · ").append(total(stages));
-        stages.forEach((stage, duration) -> text.append('\n').append(stage)
+        StringBuilder text = new StringBuilder(UiText.label("timing.total")).append(" · ").append(total(stages));
+        stages.forEach((stage, duration) -> text.append('\n').append(stageLabel(stage))
                 .append(" · ").append(DateUtils.formatElapsedTime(duration / 1_000))
-                .append(stage.equals(activeStage) ? " · Đang chạy" : ""));
+                .append(stage.equals(activeStage) ? " · " + UiText.label("timing.running") : ""));
         return text.toString();
+    }
+
+    static String stageLabel(String stage) {
+        switch (stage) {
+            case DRAFT_STAGE: return UiText.label("timing.draft_mlkit");
+            case "Nạp model Vosk": return UiText.label("timing.load_vosk");
+            case "Nhận dạng": return UiText.label("models.recognition");
+            case "Xử lý transcript": return UiText.label("timing.transcript");
+            case "Chuẩn bị model dịch": return UiText.label("timing.prepare_translation");
+            case "Dịch theo câu": return UiText.label("timing.sentence_translation");
+            case "Nạp model": return UiText.label("timing.load_model");
+            case "Phân tích ngữ cảnh": return UiText.label("timing.context_analysis");
+            case "Hiệu đính theo ngữ cảnh": return UiText.label("timing.context_review");
+            default: return stage;
+        }
     }
 }

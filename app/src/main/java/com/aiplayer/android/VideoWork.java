@@ -74,27 +74,30 @@ final class VideoWork {
         }
 
         String countLabel() {
-            if (!analysisOutcome.isEmpty()) return "Đã lưu " + completed + "/" + total + " câu dịch";
+            if (!analysisOutcome.isEmpty()) return UiText.label("task.saved_translations",
+                    "completed", Integer.toString(completed), "total", Integer.toString(total));
             if (completed <= 0) return null;
-            return stopped ? "Đã lưu " + completed + "/" + total + " câu" : completed + " câu";
+            return stopped ? UiText.label("task.saved_sentences", "completed", Integer.toString(completed), "total", Integer.toString(total))
+                    : UiText.label("task.sentence_count", "count", Integer.toString(completed));
         }
 
         String translationStatus() {
             String count = countLabel();
-            String title = stopped ? "Đã dừng" : "Đã dịch xong";
-            return count == null ? title : title + " · " + count;
+            String title = UiText.label(stopped ? "task.stopped" : "task.translation_done");
+            return UiText.brief(count == null ? title : title + " · " + count);
         }
 
         String translationSaveStatus() {
-            if (savingTranslation) return "● Đang lưu";
-            if (Boolean.FALSE.equals(translationSaved)) return "! Không lưu được kết quả";
+            if (savingTranslation) return "● " + UiText.label("task.saving");
+            if (Boolean.FALSE.equals(translationSaved)) return "! " + UiText.label("task.save_failed");
             if (stopped) {
-                return completed > 0 ? "✓ Đã lưu " + completed + "/" + total + " câu"
-                        : "○ Chưa có câu dịch được xác nhận đã lưu";
+                return completed > 0 ? "✓ " + UiText.label("task.saved_sentences",
+                        "completed", Integer.toString(completed), "total", Integer.toString(total))
+                        : "○ " + UiText.label("task.no_saved_translation");
             }
-            if (failed) return "○ Chưa hoàn tất";
-            return Boolean.TRUE.equals(translationSaved) ? "✓ Đã hoàn tất"
-                    : "○ Chưa có xác nhận lưu";
+            if (failed) return "○ " + UiText.label("task.incomplete");
+            return Boolean.TRUE.equals(translationSaved) ? "✓ " + UiText.label("task.completed")
+                    : "○ " + UiText.label("task.save_unconfirmed");
         }
     }
 
@@ -272,7 +275,7 @@ final class VideoWork {
             } catch (RuntimeException ex) {
                 serviceRequested = false;
                 session.cancel();
-                lastStatus = "Không thể chạy tác vụ nền. Hãy mở lại ứng dụng và thử lại.";
+                lastStatus = UiText.label("task.background_failed");
                 saveCheckpoint();
                 if (observer != null) observer.accept(lastStatus);
                 return;
@@ -334,12 +337,20 @@ final class VideoWork {
     void serviceStopped() {
         serviceRequested = false;
         if (session.busy) {
-            cancelWork("Tác vụ đã dừng. Có thể tạo lại transcript hoặc dịch tiếp các đoạn còn thiếu.");
+            stopBackgroundWork("task.background_stopped");
         }
         releaseIfIdle();
     }
 
     void cancelWork(String message) {
+        cancelWork(message, true);
+    }
+
+    void stopBackgroundWork(String reasonKey) {
+        cancelWork(UiText.label(reasonKey), false);
+    }
+
+    private void cancelWork(String message, boolean showTranslationSummary) {
         VideoSession.Task task = session.runningTask;
         Uri video = session.videoUri();
         String target = session.runningTranslationTarget();
@@ -349,7 +360,7 @@ final class VideoWork {
                     System.currentTimeMillis(), true, false, 0, 0, session.taskTiming.snapshot(), session.taskDiagnostics(false));
             if (task == VideoSession.Task.TRANSLATION && target != null) saveTranslationResult(result, target);
             addResult(result);
-            if (task == VideoSession.Task.TRANSLATION) message = result.translationStatus();
+            if (showTranslationSummary && task == VideoSession.Task.TRANSLATION) message = result.translationStatus();
         }
         changed(message);
     }
@@ -379,7 +390,7 @@ final class VideoWork {
                 }
                 saveResults();
                 boolean latestStop = result.stopped && result.completed > 0 && !session.busy
-                        && "Đã dừng".equals(lastStatus) && taskHistory.get(0) == result
+                        && UiText.brief(UiText.label("task.stopped")).equals(lastStatus) && taskHistory.get(0) == result
                         && result.video.equals(session.videoUri());
                 if (latestStop) lastStatus = result.translationStatus();
                 if (observer != null) observer.accept(latestStop ? lastStatus : null);

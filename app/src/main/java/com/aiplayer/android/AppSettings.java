@@ -14,11 +14,11 @@ final class AppSettings {
     static final int DEFAULT_SUBTITLE_OPACITY = 75;
 
     enum SubtitleColor {
-        WHITE("Trắng", 0xffffffff),
-        YELLOW("Vàng nhạt", 0xfffff176),
-        BLUE("Xanh dương nhạt", 0xff81d4fa),
-        GREEN("Xanh lá nhạt", 0xffa5d6a7),
-        PINK("Hồng nhạt", 0xfff8bbd0);
+        WHITE("settings.color_white", 0xffffffff),
+        YELLOW("settings.color_pale_yellow", 0xfffff176),
+        BLUE("settings.color_pale_blue", 0xff81d4fa),
+        GREEN("settings.color_pale_green", 0xffa5d6a7),
+        PINK("settings.color_pale_pink", 0xfff8bbd0);
 
         final String label;
         final int argb;
@@ -37,10 +37,10 @@ final class AppSettings {
     }
 
     enum SubtitleBackground {
-        BLACK("Đen", 0xff000000),
-        CHARCOAL("Xám đậm", 0xff333333),
-        NAVY("Xanh đen", 0xff172033),
-        WHITE("Trắng", 0xffffffff);
+        BLACK("settings.color_black", 0xff000000),
+        CHARCOAL("settings.color_charcoal", 0xff333333),
+        NAVY("settings.color_navy", 0xff172033),
+        WHITE("settings.color_white", 0xffffffff);
 
         final String label;
         final int argb;

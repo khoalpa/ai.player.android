@@ -52,8 +52,8 @@ final class ImprovementReview {
                 || stage == Stage.PREPARE || stage == Stage.GENERATE;
     }
 
-    String title() {
-        return translation ? "Cải thiện bản dịch" : "Cải thiện bản gốc";
+    String titleKey() {
+        return translation ? "transcript.improve_translation" : "transcript.improve_original";
     }
 
     static String fingerprint(TranscriptCue cue) {

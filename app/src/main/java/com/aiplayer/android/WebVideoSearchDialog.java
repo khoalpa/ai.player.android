@@ -91,9 +91,9 @@ final class WebVideoSearchDialog {
         root = new FrameLayout(activity);
         content = WebVideoDialogLayout.body(activity);
         root.addView(content, new FrameLayout.LayoutParams(-1, -2));
-        WebVideoDialogLayout.header(content, settings, "Mở trang để tìm video", false, this::close);
+        WebVideoDialogLayout.header(content, settings, activity.ui("player.open_page"), false, this::close);
         android.widget.TextView hint = new android.widget.TextView(activity);
-        hint.setText("Nhấn phát trên trang, sau đó chọn Kiểm tra nguồn.");
+        hint.setText(activity.ui("player.web_play_help"));
         WebVideoDialogLayout.add(content, hint, 8);
         var configuration = activity.getResources().getConfiguration();
         int webHeight = Math.max(96, Math.min(540, configuration.screenHeightDp
@@ -102,11 +102,11 @@ final class WebVideoSearchDialog {
                 -1, WebVideoDialogLayout.dp(activity, webHeight), 1);
         inlineWeb.topMargin = WebVideoDialogLayout.dp(activity, 8);
         content.addView(web, inlineWeb);
-        var browser = WebVideoDialogLayout.button(activity, settings, "Mở trình duyệt", false, () -> {
+        var browser = WebVideoDialogLayout.button(activity, settings, activity.ui("player.open_browser"), false, () -> {
             close();
             openOriginal.run();
         });
-        var inspect = WebVideoDialogLayout.button(activity, settings, "Kiểm tra nguồn", true, () -> {});
+        var inspect = WebVideoDialogLayout.button(activity, settings, activity.ui("player.web_inspect"), true, () -> {});
         if (configuration.screenWidthDp >= 360 && configuration.fontScale <= 1.15f) {
             var footer = new android.widget.LinearLayout(activity);
             var browserParams = new android.widget.LinearLayout.LayoutParams(0, -2, 1);
@@ -119,7 +119,7 @@ final class WebVideoSearchDialog {
             WebVideoDialogLayout.add(content, browser, 8);
         }
         WebVideoDialogLayout.add(content, WebVideoDialogLayout.button(activity, settings,
-                "Mở rộng trang", false, this::expandPage), PlayerAppearance.CONTROL_GAP_DP);
+                activity.ui("player.web_expand"), false, this::expandPage), PlayerAppearance.CONTROL_GAP_DP);
         dialog = new PlayerAppearance.DialogBuilder(activity, settings).create();
         dialog.setView(root, 0, 0, 0, 0);
         web.setWebChromeClient(new WebChromeClient() {
@@ -173,7 +173,7 @@ final class WebVideoSearchDialog {
                         urls.addAll(recent);
                     }
                     if (urls.isEmpty()) {
-                        hint.setText("Chưa thấy nguồn video. Hãy thử nhấn phát hoặc mở trình duyệt.");
+                        hint.setText(activity.ui("player.web_no_source"));
                         return;
                     }
                     dialog.dismiss();
@@ -195,7 +195,7 @@ final class WebVideoSearchDialog {
         content.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
         web.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1));
         collapseButton = WebVideoDialogLayout.button(web.getContext(), settings,
-                "Thu nhỏ", false, this::leaveFullscreen);
+                activity.ui("player.web_minimize"), false, this::leaveFullscreen);
         var buttonParams = new FrameLayout.LayoutParams(-2, -2,
                 android.view.Gravity.TOP | android.view.Gravity.START);
         int margin = WebVideoDialogLayout.dp(web.getContext(), PlayerAppearance.CONTROL_GAP_DP);
@@ -210,7 +210,7 @@ final class WebVideoSearchDialog {
         button.setImageResource(R.drawable.ic_control_rotate);
         button.setColorFilter(android.graphics.Color.WHITE);
         button.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-        button.setContentDescription("Xoay màn hình ngang/dọc");
+        button.setContentDescription(activity.ui("player.rotate"));
         PlayerAppearance.styleSurface(button, 0xcc222222, false);
         button.setOnClickListener(view -> activity.toggleVideoOrientation());
         rotateButton = button;

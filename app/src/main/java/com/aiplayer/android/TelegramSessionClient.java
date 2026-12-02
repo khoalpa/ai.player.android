@@ -7,6 +7,13 @@ package com.aiplayer.android;
  * app credentials in logs, SharedPreferences, repository files, or analytics.
  */
 interface TelegramSessionClient {
+    String SAVE_RESTRICTED = UiText.label("telegram.save_export_restricted");
+    String SAVE_PERMISSION_UNVERIFIED = UiText.label("telegram.save_permission_unverified");
+
+    static boolean isSavePermissionError(String error) {
+        return SAVE_RESTRICTED.equals(error) || SAVE_PERMISSION_UNVERIFIED.equals(error);
+    }
+
     interface Completion { void finished(String error); }
     interface MessageVideoResult {
         void finished(String localFilePath, String error);

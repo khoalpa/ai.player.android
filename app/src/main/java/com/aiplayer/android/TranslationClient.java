@@ -182,7 +182,8 @@ final class TranslationClient {
                             translateNext(text -> m2mEngine.translate(sourceLanguage, targetLanguage, text),
                                     languagePair, cues, callback, new TranslationState(cues.size(), Engine.M2M));
                         }).addOnFailureListener(error -> {
-                            if (!closed) callback.onFinished(0, "Không mở được " + m2mModel.name + ". " + error.getMessage());
+                            if (!closed) callback.onFinished(0, UiText.label("models.open_named_failed",
+                                    "name", m2mModel.name, "detail", error.getMessage()));
                         });
                         return;
                     }
@@ -205,7 +206,7 @@ final class TranslationClient {
                             .addOnFailureListener(ex -> {
                                 if (closed) return;
                                 if (ex instanceof java.util.concurrent.TimeoutException) {
-                                    callback.onFinished(0, "Quá thời gian chuẩn bị model ML Kit.");
+                                    callback.onFinished(0, UiText.label("models.mlkit_prepare_timeout"));
                                     return;
                                 }
                                 callback.onModelUnavailable();
@@ -215,7 +216,7 @@ final class TranslationClient {
                             });
                 })
                 .addOnFailureListener(ex -> {
-                    if (!closed) callback.onFinished(0, "Không nhận diện được ngôn ngữ nguồn: " + ex.getMessage());
+                    if (!closed) callback.onFinished(0, UiText.label("models.source_detection_failed", "detail", ex.getMessage()));
                 });
     }
 
@@ -448,14 +449,13 @@ final class TranslationClient {
                     + (otherFailures > 0 ? " · " + otherFailures + " câu lỗi khác" : "") + ".");
             return;
         }
-        callback.onFinished(
-                completed - state.failed,
-                "Đã dịch offline " + state.translated + "/" + state.total
-                        + " câu, cache " + state.cached
-                        + ", bỏ qua " + state.skipped
-                        + (state.failed > 0 ? ", lỗi " + state.failed : "")
-                        + "."
-        );
+        String summary = UiText.label("task.offline_result",
+                "translated", Integer.toString(state.translated), "total", Integer.toString(state.total),
+                "cached", Integer.toString(state.cached), "skipped", Integer.toString(state.skipped));
+        if (state.failed > 0) {
+            summary += " · " + UiText.label("task.offline_failures", "count", Integer.toString(state.failed));
+        }
+        callback.onFinished(completed - state.failed, state.failed == 0 ? UiText.brief(summary) : summary);
     }
 
     private void reportProgress(Callback callback, TranslationState state) {

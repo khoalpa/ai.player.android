@@ -6,12 +6,25 @@ import java.util.Objects;
 import static com.aiplayer.android.PlayerAppearance.StatusIcon.*;
 
 final class RecentVideoStatus {
-    final String text;
+    final String key;
     final PlayerAppearance.StatusIcon icon;
+    final int total;
+    final int translated;
 
-    RecentVideoStatus(String text, PlayerAppearance.StatusIcon icon) {
-        this.text = text;
+    RecentVideoStatus(String key, PlayerAppearance.StatusIcon icon) {
+        this(key, icon, 0, 0);
+    }
+
+    private RecentVideoStatus(String key, PlayerAppearance.StatusIcon icon, int total, int translated) {
+        this.key = key;
         this.icon = icon;
+        this.total = total;
+        this.translated = translated;
+    }
+
+    String label(MainActivity activity) {
+        return activity.ui(key).replace("{translated}", Integer.toString(translated))
+                .replace("{total}", Integer.toString(total));
     }
 
     static final class Summary {
@@ -45,24 +58,23 @@ final class RecentVideoStatus {
     static RecentVideoStatus from(VideoSession.Task failed, int total, int translated) {
         if (total == 0) {
             return failed == VideoSession.Task.TRANSCRIPT
-                    ? new RecentVideoStatus("Tạo transcript lỗi", ERROR)
-                    : new RecentVideoStatus("Chưa có transcript", NEUTRAL);
+                    ? new RecentVideoStatus("recent.transcript_failed", ERROR)
+                    : new RecentVideoStatus("recent.no_transcript", NEUTRAL);
         }
         if (failed == VideoSession.Task.TRANSCRIPT) {
-            return new RecentVideoStatus("Có transcript · Tạo lại transcript lỗi", ERROR);
+            return new RecentVideoStatus("recent.regenerate_failed", ERROR);
         }
         if (translated == total && failed != VideoSession.Task.TRANSLATION) {
-            return new RecentVideoStatus("Có transcript · Đã dịch", SUCCESS);
+            return new RecentVideoStatus("recent.translated", SUCCESS);
         }
         if (translated > 0) {
-            String progress = "Có transcript · Dịch " + translated + "/" + total + " câu";
-            return new RecentVideoStatus(failed == VideoSession.Task.TRANSLATION
-                    ? progress + " · Lần dịch gần nhất bị lỗi" : progress,
-                    failed == VideoSession.Task.TRANSLATION ? ERROR : WARNING);
+            boolean translationFailed = failed == VideoSession.Task.TRANSLATION;
+            return new RecentVideoStatus(translationFailed ? "recent.partial_failed" : "recent.partial",
+                    translationFailed ? ERROR : WARNING, total, translated);
         }
         if (failed == VideoSession.Task.TRANSLATION) {
-            return new RecentVideoStatus("Có transcript · Dịch lỗi", ERROR);
+            return new RecentVideoStatus("recent.translation_failed", ERROR);
         }
-        return new RecentVideoStatus("Có transcript · Chưa dịch", SUCCESS);
+        return new RecentVideoStatus("recent.untranslated", SUCCESS);
     }
 }

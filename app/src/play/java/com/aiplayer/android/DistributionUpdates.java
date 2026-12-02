@@ -20,7 +20,7 @@ import com.google.android.play.core.install.model.UpdateAvailability;
 
 final class DistributionUpdates {
     private static final AppUpdateOptions FLEXIBLE = AppUpdateOptions.defaultOptions(AppUpdateType.FLEXIBLE);
-    private static final String ERROR = "Không thể kiểm tra cập nhật qua Google Play. Hãy thử lại.";
+    private static final String ERROR = "updates.play_check_failed";
 
     private final MainActivity activity;
     private final AppUpdateManager manager;
@@ -41,7 +41,7 @@ final class DistributionUpdates {
                 new ActivityResultContracts.StartIntentSenderForResult(), result -> {
                     if (result.getResultCode() != Activity.RESULT_OK) {
                         trackDownload(false);
-                        if (result.getResultCode() != Activity.RESULT_CANCELED) ui.message(ERROR);
+                        if (result.getResultCode() != Activity.RESULT_CANCELED) ui.message(activity.ui(ERROR));
                     }
                 });
         listener = state -> {
@@ -54,7 +54,7 @@ final class DistributionUpdates {
                     trackDownload(false);
                     ui.clear();
                     if (state.installStatus() == InstallStatus.FAILED) {
-                        ui.message("Tải bản cập nhật thất bại. Hãy thử lại.");
+                        ui.message(activity.ui("updates.play_download_failed"));
                     }
                     break;
                 default:
@@ -87,24 +87,24 @@ final class DistributionUpdates {
             } else if (info.installStatus() == InstallStatus.DOWNLOADING
                     || info.installStatus() == InstallStatus.PENDING
                     || info.installStatus() == InstallStatus.INSTALLING) {
-                ui.checked(null, "Google Play đang xử lý bản cập nhật.");
+                ui.checked(null, activity.ui("updates.play_processing"));
             } else if (info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE
                     && versionCode > BuildConfig.VERSION_CODE
                     && info.isUpdateTypeAllowed(FLEXIBLE)) {
                 ui.checked(update(versionCode, false), null);
             } else if (info.updateAvailability() == UpdateAvailability.UPDATE_NOT_AVAILABLE) {
-                ui.checked(null, null, "Google Play chưa có bản cập nhật cho thiết bị này.", null, null);
+                ui.checked(null, null, activity.ui("updates.play_unavailable"), null, null);
             } else {
-                ui.checked(null, ERROR);
+                ui.checked(null, activity.ui(ERROR));
             }
-        }).addOnFailureListener(error -> ui.checked(null, ERROR));
+        }).addOnFailureListener(error -> ui.checked(null, activity.ui(ERROR)));
     }
 
     private AppUpdates.Update update(int code, boolean ready) {
-        return new AppUpdates.Update(code, "Bản dựng " + code, "", this::openReleaseNotes,
-                ready ? "Khởi động lại để cập nhật" : "Cập nhật",
+        return new AppUpdates.Update(code, activity.ui("updates.build") + " " + code, "", this::openReleaseNotes,
+                ready ? activity.ui("updates.restart") : activity.ui("updates.update"),
                 ready ? () -> manager.completeUpdate().addOnFailureListener(
-                        error -> ui.message("Không thể cài bản cập nhật. Hãy thử lại."))
+                        error -> ui.message(activity.ui("updates.install_failed")))
                         : () -> startUpdate(code), ready);
     }
 
@@ -118,7 +118,7 @@ final class DistributionUpdates {
                 activity.startActivity(new Intent(Intent.ACTION_VIEW,
                         Uri.parse("https://play.google.com/store/apps/details?id=" + id)));
             } catch (ActivityNotFoundException unavailable) {
-                ui.message("Không thể mở trang AI Player trên Google Play.");
+                ui.message(activity.ui("updates.open_play_failed"));
             }
         }
     }
@@ -133,7 +133,7 @@ final class DistributionUpdates {
             if (info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE
                     && info.isUpdateTypeAllowed(FLEXIBLE) && info.availableVersionCode() != expectedCode) {
                 ui.ready(update(info.availableVersionCode(), false));
-                ui.message("Google Play đã đổi phiên bản khả dụng. Hãy kiểm tra lại.");
+                ui.message(activity.ui("updates.play_changed"));
                 return;
             }
             if (info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE
@@ -143,8 +143,8 @@ final class DistributionUpdates {
                 ui.clear();
                 return;
             }
-            ui.message(ERROR);
-        }).addOnFailureListener(error -> ui.message(ERROR));
+            ui.message(activity.ui(ERROR));
+        }).addOnFailureListener(error -> ui.message(activity.ui(ERROR)));
     }
 
     private void trackDownload(boolean started) {

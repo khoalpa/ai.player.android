@@ -81,24 +81,25 @@ final class SavedVideosDialog {
                     dialog.dismiss();
                     open.accept(file);
                 });
-                row.options.setContentDescription("Tùy chọn " + title);
+                row.options.setContentDescription(activity.ui("player.video_options", "name", title));
                 row.options.setOnClickListener(anchor -> {
                     android.widget.PopupMenu menu = new android.widget.PopupMenu(activity, anchor);
                     boolean canDelete = !inUse || !Uri.fromFile(file).equals(current);
                     CharSequence deleteLabel = canDelete
-                            ? PlayerAppearance.dangerLabel(activity, "Xóa video") : "Xóa video";
+                            ? PlayerAppearance.dangerLabel(activity, activity.ui("player.delete_video")) : activity.ui("player.delete_video");
                     menu.getMenu().add(deleteLabel).setEnabled(canDelete)
                             .setOnMenuItemClickListener(item -> {
                                 new PlayerAppearance.DialogBuilder(activity, settings)
-                                        .positiveRole(PlayerAppearance.ButtonRole.CONFIRM_DELETE).setTitle("Xóa video?")
-                                        .setMessage(title + "\nDung lượng dự kiến thu hồi · " + size).setNegativeButton("Hủy", null)
-                                        .setPositiveButton("Xóa", (window, which) -> {
+                                        .positiveRole(PlayerAppearance.ButtonRole.CONFIRM_DELETE).setTitle(activity.ui("player.delete_video_confirm"))
+                                        .setMessage(title + "\n" + activity.ui("models.reclaim_size", "size", size))
+                                        .setNegativeButton(activity.ui("common.cancel"), null)
+                                        .setPositiveButton(activity.ui("common.delete"), (window, which) -> {
                                             if (delete.test(file)) {
                                                 previews.remove(file);
                                                 files.remove(file);
                                                 notifyDataSetChanged();
                                             } else android.widget.Toast.makeText(activity,
-                                                    "Không thể xóa video", android.widget.Toast.LENGTH_SHORT).show();
+                                                    activity.ui("player.delete_video_failed"), android.widget.Toast.LENGTH_SHORT).show();
                                         }).show();
                                 return true;
                             });
@@ -259,8 +260,8 @@ final class SavedVideosDialog {
             timing.setPadding(watched > 0 || duration > 0 ? dp(4) : 0, 0, 0, 0);
             timing.setText(duration > 0 ? formatPosition(watched) + " / " + formatPosition(duration)
                     : watched > 0 ? formatPosition(watched) : "");
-            status.setText(watched <= 0 ? "Chưa xem"
-                    : duration > 0 && watched >= duration ? "Đã xem hết" : "Đang xem");
+            status.setText(watched <= 0 ? activity.ui("player.not_watched")
+                    : duration > 0 && watched >= duration ? activity.ui("player.finished") : activity.ui("player.watching"));
         }
     }
 }

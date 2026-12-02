@@ -211,7 +211,11 @@ final class VoskModelStore {
             openModel(modelDir, callback, "download");
         } catch (Exception ex) {
             deleteRecursive(tempDir);
-            if (!callback.isCancelled()) callback.onError("Không tải được model Vosk: " + ex.getMessage());
+            if (!callback.isCancelled()) {
+                String detail = ex.getMessage();
+                callback.onError(StorageSpace.isLowSpace(detail) ? detail
+                        : UiText.label("models.vosk_download_failed", "detail", detail));
+            }
         } finally {
             activeConnection = null;
             activeDownload = null;
@@ -238,14 +242,14 @@ final class VoskModelStore {
                 String packageName = downloadPackage(language);
                 String root = packageName.substring(0, packageName.length() - 4);
                 try (android.content.res.AssetFileDescriptor descriptor = resolver.openAssetFileDescriptor(uri, "r")) {
-                    if (descriptor == null) throw new IOException("Không đọc được tệp ZIP.");
+                    if (descriptor == null) throw new IOException(UiText.label("models.vosk_zip_unreadable"));
                     try (InputStream raw = new ModelDownloadStream(descriptor.createInputStream(),
                             descriptor.getLength(), callback::isCancelled, callback::onDownloadProgress);
                          ZipInputStream zip = new ZipInputStream(raw)) {
                         extractArchive(zip, staging, root, callback);
                     }
                 }
-                if (!isModelReady(staging)) throw new IOException("Gói Vosk thiếu conf/model.conf.");
+                if (!isModelReady(staging)) throw new IOException(UiText.label("models.vosk_zip_incomplete"));
                 checkCancelled(callback);
                 Model validated = new Model(staging.getAbsolutePath());
                 validated.close();
@@ -266,7 +270,7 @@ final class VoskModelStore {
                 deleteRecursive(backup);
                 deletionVersion++;
             } catch (Exception error) {
-                failure = error.getMessage() == null ? "Không nhập được model Vosk." : error.getMessage();
+                failure = error.getMessage() == null ? UiText.label("models.vosk_import_failed") : error.getMessage();
             } finally {
                 deleteRecursive(staging);
                 finished.accept(failure);
@@ -300,12 +304,12 @@ final class VoskModelStore {
             if (parent != null) {
                 parent.mkdirs();
             }
-            if (entry.getSize() > 0) StorageSpace.require(context, tempDir, entry.getSize());
+            if (entry.getSize() > 0) StorageSpace.require(tempDir, entry.getSize());
             try (FileOutputStream out = new FileOutputStream(outFile)) {
                 int read;
                 while ((read = zip.read(buffer)) != -1) {
                     checkCancelled(callback);
-                    StorageSpace.require(context, tempDir, read);
+                    StorageSpace.require(tempDir, read);
                     out.write(buffer, 0, read);
                 }
             }
@@ -321,7 +325,7 @@ final class VoskModelStore {
         } catch (Exception ex) {
             if (callback.isCancelled()) return;
             deleteRecursive(modelDir);
-            callback.onError("Không mở được model Vosk. Hãy thử lại để tải lại model: " + ex.getMessage());
+            callback.onError(UiText.label("models.vosk_open_failed", "detail", ex.getMessage()));
         }
     }
 

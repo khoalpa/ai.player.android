@@ -19,6 +19,7 @@ import java.util.function.Supplier;
 final class VideoDownloadFlow {
     private final Context context;
     private MainActivity activity;
+    private InterfaceLanguages languages;
     private AppSettings settings;
     private final SavedVideoStore store;
     private Supplier<TelegramSessionClient> telegram;
@@ -47,6 +48,7 @@ final class VideoDownloadFlow {
     void attach(MainActivity activity, AppSettings settings, Supplier<TelegramSessionClient> telegram,
                 Runnable login, Consumer<URL> openTelegram, Consumer<File> openVideo, Runnable onTransferChanged) {
         this.activity = activity;
+        languages = activity.interfaceLanguages();
         this.settings = settings;
         this.telegram = telegram;
         this.login = login;
@@ -54,6 +56,8 @@ final class VideoDownloadFlow {
         this.openVideo = openVideo;
         this.onTransferChanged = onTransferChanged;
     }
+
+    private String ui(String key) { return languages.text(key); }
 
     boolean isDownloading() { return active != null; }
 
@@ -72,9 +76,10 @@ final class VideoDownloadFlow {
     }
 
     String activeLabel() {
-        if (active.searching) return "Đang tìm video trên trang";
-        if (active.checking) return "Đang kiểm tra liên kết";
-        return active.percent < 0 ? "Đang tải video…" : "Đang tải video · " + active.percent + "%";
+        if (active.searching) return ui("player.searching_page");
+        if (active.checking) return ui("player.checking_link");
+        return active.percent < 0 ? ui("player.downloading_video_wait")
+                : ui("player.downloading_video_progress").replace("{percent}", Integer.toString(active.percent));
     }
 
     void show() {
@@ -99,7 +104,7 @@ final class VideoDownloadFlow {
     private void showInput() {
         completed = null;
         LinearLayout form = WebVideoDialogLayout.body(activity);
-        WebVideoDialogLayout.header(form, settings, "Tải video từ URL", false, this::dismiss);
+        WebVideoDialogLayout.header(form, settings, activity.ui("player.download_url"), false, this::dismiss);
         EditText field = new EditText(activity);
         field.setSingleLine(true);
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -115,10 +120,10 @@ final class VideoDownloadFlow {
         form.addView(problem);
         LinearLayout actions = new LinearLayout(activity);
         actions.setOrientation(LinearLayout.VERTICAL);
-        if (error != null) problem.setText(error);
+        if (error != null) problem.setText(activity.displayFailure(error));
         boolean knownPage = isKnownPage();
         var load = WebVideoDialogLayout.button(activity, settings,
-                knownPage ? "Tìm video trên trang" : "Tải video", true, () -> {});
+                activity.ui(knownPage ? "player.find_on_page" : "player.download_video"), true, () -> {});
         field.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
@@ -127,47 +132,47 @@ final class VideoDownloadFlow {
                 clearError();
                 problem.setText("");
                 actions.setVisibility(android.view.View.GONE);
-                load.setText(isKnownPage() ? "Tìm video trên trang" : "Tải video");
+                load.setText(activity.ui(isKnownPage() ? "player.find_on_page" : "player.download_video"));
                 updateSourceLabel(sourceLabel);
             }
             @Override public void afterTextChanged(android.text.Editable value) {}
         });
         updateSourceLabel(sourceLabel);
         if (StorageSpace.isLowSpace(error)) {
-            addAction(actions, "Dữ liệu và bộ nhớ", () -> {
+            addAction(actions, ui("settings.storage"), () -> {
                 dismiss();
                 activity.openStorageFromDownload();
             });
         }
         if (knownPage) {
-            sourceLabel.setText("Liên kết mở một trang xem video.");
-            problem.setText("Chọn Tìm video trên trang để kiểm tra nguồn phát.");
-            addAction(actions, "Mở trang để tìm video", this::openWebSearch);
-            addAction(actions, "Mở trình duyệt", this::openOriginalPage);
+            sourceLabel.setText(activity.ui("player.page_link"));
+            problem.setText(activity.ui("player.find_on_page_help"));
+            addAction(actions, activity.ui("player.open_page"), this::openWebSearch);
+            addAction(actions, activity.ui("player.open_browser"), this::openOriginalPage);
         }
         if (failedSource != null && isTelegram(failedSource)) {
             if (failedViaAccount && allowPublicFallback) {
-                addAction(actions, "Thử bản công khai", () -> {
+                addAction(actions, ui("player.try_public"), () -> {
                     VideoSourceResolver.Source source = failedSource;
                     if (source != null) begin(source, false);
                 });
             } else if (!connected()) {
-                addAction(actions, "Đăng nhập Telegram", () -> {
+                addAction(actions, ui("telegram.sign_in_action"), () -> {
                     if (failedSource == null) return;
                     awaitingLogin = failedSource;
                     dismiss();
                     login.run();
                 });
             }
-            addAction(actions, "Mở trong Telegram", () -> {
+            addAction(actions, ui("telegram.open_external"), () -> {
                 if (failedSource != null) openTelegram.accept(failedSource.url);
             });
         }
-        var paste = WebVideoDialogLayout.button(activity, settings, "Dán", false, () -> {
+        var paste = WebVideoDialogLayout.button(activity, settings, ui("common.paste"), false, () -> {
             ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
             android.content.ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
             if (clip == null || clip.getItemCount() == 0) {
-                problem.setText("Bộ nhớ tạm chưa có liên kết.");
+                problem.setText(ui("player.clipboard_no_link"));
                 return;
             }
             field.setText(clip.getItemAt(0).coerceToText(activity));
@@ -186,13 +191,13 @@ final class VideoDownloadFlow {
             try {
                 VideoSourceResolver.Source source = VideoSourceResolver.classify(address);
                 if (source.kind == VideoSourceResolver.Kind.UNSUPPORTED_PAGE) {
-                    problem.setText("Hãy dùng liên kết bài đăng Telegram hoặc chia sẻ tệp từ Telegram.");
+                    problem.setText(ui("player.use_telegram_post"));
                     return;
                 }
                 begin(source, connected() && (source.kind == VideoSourceResolver.Kind.TELEGRAM_PRIVATE_POST
                         || failedSource == null || failedViaAccount));
             } catch (Exception invalid) {
-                problem.setText("Hãy nhập link video HTTPS hoặc link bài đăng Telegram hợp lệ.");
+                problem.setText(ui("player.invalid_video_link"));
             }
         });
         display(new PlayerAppearance.DialogBuilder(activity, settings)
@@ -211,19 +216,19 @@ final class VideoDownloadFlow {
 
     private void updateSourceLabel(TextView label) {
         if (isKnownPage()) {
-            label.setText("Liên kết mở một trang xem video.");
+            label.setText(ui("player.page_link"));
             return;
         }
         try {
             VideoSourceResolver.Kind kind = VideoSourceResolver.classify(address).kind;
             if (kind == VideoSourceResolver.Kind.TELEGRAM_PRIVATE_POST) {
-                label.setText("Bài đăng Telegram riêng tư · Cần đăng nhập bằng tài khoản có quyền truy cập.");
+                label.setText(ui("player.private_post_login"));
                 return;
             }
         } catch (Exception invalid) {
             // Keep the supported-source hint while the address is incomplete.
         }
-        label.setText("Dùng URL HTTPS trỏ đến tệp video hoặc liên kết bài đăng Telegram có video.");
+        label.setText(ui("player.source_input_help"));
     }
 
     private static boolean isTelegram(VideoSourceResolver.Source source) {
@@ -248,8 +253,8 @@ final class VideoDownloadFlow {
     void saveTelegramForPlayback(VideoSourceResolver.Source source,
                                  java.util.function.BiConsumer<File, String> completion) {
         if (active != null || !connected()) {
-            completion.accept(null, active != null ? "Đang có một lượt tải video khác."
-                    : "Cần kết nối Telegram để xác minh quyền lưu video.");
+            completion.accept(null, active != null ? ui("player.another_download")
+                    : ui("player.telegram_verify_save"));
             return;
         }
         begin(source, true, completion);
@@ -274,18 +279,18 @@ final class VideoDownloadFlow {
                 return;
             }
             AlertDialog.Builder saved = new PlayerAppearance.DialogBuilder(activity, settings)
-                    .setTitle("Video đã có trong thư viện")
-                    .setMessage(store.displayName(existing)).setNegativeButton("Đóng", null)
-                    .setPositiveButton("Mở video đã lưu", (d, w) -> openVideo.accept(existing));
+                    .setTitle(ui("player.already_saved"))
+                    .setMessage(store.displayName(existing)).setNegativeButton(ui("common.close"), null)
+                    .setPositiveButton(ui("player.open_saved"), (d, w) -> openVideo.accept(existing));
             if (source.kind == VideoSourceResolver.Kind.DIRECT_FILE) {
-                saved.setNeutralButton("Tải lại", (d, w) -> begin(source, false, null, true));
+                saved.setNeutralButton(ui("common.reload"), (d, w) -> begin(source, false, null, true));
             }
             display(saved.create());
             return;
         }
         if (source.kind == VideoSourceResolver.Kind.TELEGRAM_PRIVATE_POST && !account) {
             failedSource = source;
-            error = "Cần đăng nhập Telegram bằng tài khoản có quyền truy cập bài đăng này.";
+            error = ui("player.telegram_private_login");
             showInput();
             return;
         }
@@ -296,8 +301,8 @@ final class VideoDownloadFlow {
         active = transfer;
         transfer.checking = !telegramSource;
         transfer.status = telegramSource
-                ? (transfer.viaAccount ? "Đang tải bằng tài khoản Telegram…" : "Đang tìm video công khai…")
-                : "Đang kết nối…";
+                ? (transfer.viaAccount ? ui("player.download_telegram_account") : ui("player.finding_public"))
+                : ui("player.connecting");
         showProgress();
         onTransferChanged.run();
         if (!telegramSource) {
@@ -310,13 +315,12 @@ final class VideoDownloadFlow {
                     if (failure != null) {
                         boolean fallback = source.kind == VideoSourceResolver.Kind.TELEGRAM_PUBLIC_POST
                                 && !StorageSpace.isLowSpace(failure)
-                                && !failure.startsWith("Bài đăng hạn chế")
-                                && !failure.startsWith("Không xác nhận được quyền lưu");
+                                && !TelegramSessionClient.isSavePermissionError(failure);
                         fail(transfer, failure, fallback);
                         return;
                     }
                     transfer.title = new File(path).getName();
-                    updateProgress(transfer, "Đang lưu video Telegram…");
+                    updateProgress(transfer, ui("player.saving_telegram"));
                     new TdlibSavedVideoImporter(context).importFile(path, () -> transfer.cancelled,
                             (file, problem) -> finish(transfer, file, problem, null));
                 }
@@ -336,7 +340,7 @@ final class VideoDownloadFlow {
                     fail(transfer, errorMessage(failure), false);
                     return;
                 }
-                updateProgress(transfer, "Đang tải video công khai…");
+                updateProgress(transfer, ui("player.downloading_public"));
                 download(transfer, media);
             });
         }
@@ -358,7 +362,7 @@ final class VideoDownloadFlow {
         WebVideoFinder finder = new WebVideoFinder();
         Transfer transfer = new Transfer(pageSource, false);
         transfer.searching = true;
-        transfer.status = "Đang kiểm tra nguồn video trên trang.";
+        transfer.status = ui("player.checking_page_source");
         transfer.cancelRequest = finder::cancel;
         pageResults = null;
         active = transfer;
@@ -406,13 +410,13 @@ final class VideoDownloadFlow {
     private void showPageResults() {
         var sources = pageResults;
         LinearLayout actions = WebVideoDialogLayout.body(activity);
-        WebVideoDialogLayout.header(actions, settings, "Video trên trang", true, () -> {
+        WebVideoDialogLayout.header(actions, settings, ui("player.page_video"), true, () -> {
             pageResults = null;
             showInput();
         });
         if (sources.isEmpty()) {
             TextView message = new TextView(activity);
-            message.setText("Chưa tìm thấy nguồn video. Mở trang, nhấn phát rồi chọn Kiểm tra nguồn.");
+            message.setText(ui("player.page_source_missing"));
             WebVideoDialogLayout.add(actions, message, 8);
         }
         for (var source : sources) {
@@ -436,15 +440,15 @@ final class VideoDownloadFlow {
             labelParams.setMarginEnd(WebVideoDialogLayout.dp(activity, 8));
             row.addView(labels, labelParams);
             var select = WebVideoDialogLayout.button(activity, settings,
-                    source.kind == WebVideoFinder.Kind.FILE ? "Tải" : "Phát",
+                    source.kind == WebVideoFinder.Kind.FILE ? ui("player.download_action") : ui("player.play_action"),
                     source == sources.get(0), () -> selectPageSource(source));
             row.addView(select, new LinearLayout.LayoutParams(-2, -2));
             WebVideoDialogLayout.add(actions, row, 8);
         }
-        var openPage = WebVideoDialogLayout.button(activity, settings, "Mở trang để tìm video",
+        var openPage = WebVideoDialogLayout.button(activity, settings, ui("player.open_page"),
                 sources.isEmpty(), this::openWebSearch);
         WebVideoDialogLayout.add(actions, openPage, 16);
-        if (!sources.isEmpty()) addAction(actions, "Tìm lại", this::findPageVideo);
+        if (!sources.isEmpty()) addAction(actions, ui("player.search_again"), this::findPageVideo);
         display(new PlayerAppearance.DialogBuilder(activity, settings)
                 .setView(WebVideoDialogLayout.scroll(actions)).create());
     }
@@ -465,7 +469,7 @@ final class VideoDownloadFlow {
             activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
                     android.net.Uri.parse(pageSource.url.toExternalForm())));
         } catch (android.content.ActivityNotFoundException unavailable) {
-            android.widget.Toast.makeText(context, "Không có trình duyệt để mở trang.",
+            android.widget.Toast.makeText(context, ui("player.no_browser"),
                     android.widget.Toast.LENGTH_SHORT).show();
         }
     }
@@ -474,26 +478,26 @@ final class VideoDownloadFlow {
         if (active != transfer) return;
         if (transfer.checking) {
             transfer.checking = false;
-            if (visible()) dialog.setTitle("Đang tải video");
+            if (visible()) dialog.setTitle(ui("player.downloading_video"));
         }
         transfer.percent = total > 0 ? (int) Math.min(100, 100.0 * bytes / total) : -1;
         String size = android.text.format.Formatter.formatShortFileSize(context, bytes);
-        updateProgress(transfer, "Đã tải "
-                + (transfer.percent >= 0 ? transfer.percent + "% · " : "") + size);
+        String progress = (transfer.percent >= 0 ? transfer.percent + "% · " : "") + size;
+        updateProgress(transfer, ui("models.download_progress").replace("{progress}", progress));
     }
 
     private void showProgress() {
         display(new PlayerAppearance.DialogBuilder(activity, settings)
-                .setTitle(active.searching ? "Đang tìm video trên trang"
-                        : active.checking ? "Đang kiểm tra liên kết" : "Đang tải video")
+                .setTitle(active.searching ? ui("player.searching_page")
+                        : active.checking ? ui("player.checking_link") : ui("player.downloading_video"))
                 .setMessage(progressMessage(active.status))
-                .setPositiveButton(active.searching ? "Hủy tìm" : "Hủy tải", (d, w) -> cancel())
-                .setNegativeButton("Đóng tiến độ", null).create());
+                .setPositiveButton(active.searching ? ui("player.cancel_search") : ui("player.cancel_download"), (d, w) -> cancel())
+                .setNegativeButton(ui("player.close_progress"), null).create());
         PlayerAppearance.styleDialogTaskCancel(dialog.getButton(AlertDialog.BUTTON_POSITIVE));
     }
 
-    private static String progressMessage(String status) {
-        return status + "\n\nTác vụ tiếp tục khi bạn đóng hộp tiến độ.";
+    private String progressMessage(String status) {
+        return status + "\n\n" + ui("player.download_background");
     }
 
     private void updateProgress(Transfer transfer, String status) {
@@ -533,15 +537,15 @@ final class VideoDownloadFlow {
             return;
         }
         if (visible()) showCompleted();
-        else android.widget.Toast.makeText(context, "Đã lưu video", android.widget.Toast.LENGTH_SHORT).show();
+        else android.widget.Toast.makeText(context, ui("player.video_saved"), android.widget.Toast.LENGTH_SHORT).show();
     }
 
-    private static String errorMessage(Exception error) {
-        if (error instanceof UnknownHostException) return "Không kết nối được máy chủ. Hãy kiểm tra mạng.";
-        if (error instanceof SocketTimeoutException) return "Kết nối quá thời gian chờ. Hãy thử lại.";
-        if (error instanceof java.net.ConnectException) return "Không kết nối được máy chủ tải video. Hãy thử lại.";
+    private String errorMessage(Exception error) {
+        if (error instanceof UnknownHostException) return ui("player.host_unreachable");
+        if (error instanceof SocketTimeoutException) return ui("player.connection_timeout");
+        if (error instanceof java.net.ConnectException) return ui("player.video_server_unreachable");
         String message = error.getMessage();
-        return TextUtils.isEmpty(message) ? "Không thể tải video. Hãy thử lại." : message;
+        return TextUtils.isEmpty(message) ? ui("player.download_retry") : message;
     }
 
     private void fail(Transfer transfer, String message, boolean fallback) {
@@ -573,14 +577,14 @@ final class VideoDownloadFlow {
 
     private void showCompleted() {
         File file = completed;
-        display(new PlayerAppearance.DialogBuilder(activity, settings).setTitle("Đã lưu video")
+        display(new PlayerAppearance.DialogBuilder(activity, settings).setTitle(ui("player.video_saved"))
                 .setMessage(store.displayName(file))
-                .setNegativeButton("Tải link khác", (d, w) -> {
+                .setNegativeButton(ui("player.try_another_link"), (d, w) -> {
                     completed = null;
                     dismiss();
                     showInput();
                 })
-                .setPositiveButton("Mở video", (d, w) -> {
+                .setPositiveButton(ui("home.open"), (d, w) -> {
                     completed = null;
                     openVideo.accept(file);
                 }).create());

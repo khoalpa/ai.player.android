@@ -37,7 +37,7 @@ final class TranslationOptionsDialog {
         form.addView(sentenceFields);
         List<String> codes = activity.targetLanguages();
         if (retry && !codes.contains(retryTarget)) return;
-        Spinner target = activity.languages(sentenceFields, "Ngôn ngữ đích", codes, settings.targetLanguage);
+        Spinner target = activity.languages(sentenceFields, activity.ui("transcript.target_language"), codes, settings.targetLanguage);
         boolean m2mSupported = ContextModelStore.supported();
         String source = LanguageUtils.normalizeLanguage(session.sourceLanguage, "auto");
         String initialTarget = retry ? retryTarget : settings.targetLanguage;
@@ -46,7 +46,7 @@ final class TranslationOptionsDialog {
         boolean preferM2m = activity.getPreferences(android.content.Context.MODE_PRIVATE)
                 .getBoolean("sentence_engine_m2m", directToVietnamese && models.m2m.installed());
         List<String> engines = availableEngines(m2mSupported, source, initialTarget);
-        Spinner sentenceEngine = activity.selection(sentenceFields, "Model dịch", engines,
+        Spinner sentenceEngine = activity.selection(sentenceFields, activity.ui("transcript.translation_model"), engines,
                 preferM2m && engines.contains(M2mModelStore.NAME) ? 1 : 0);
         ArrayAdapter<?> engineAdapter = (ArrayAdapter<?>) sentenceEngine.getAdapter();
         TextView sentenceModelStatus = activity.processingLabel(sentenceFields, "");
@@ -56,12 +56,12 @@ final class TranslationOptionsDialog {
         }
         CheckBox replaceSentences = new CheckBox(activity);
         if (!retry && session.targetLanguage != null) {
-            replaceSentences.setText("Dịch lại các câu tự động");
+            replaceSentences.setText(activity.ui("transcript.replace_automatic"));
             sentenceFields.addView(replaceSentences);
         }
 
-        AlertDialog dialog = activity.sheet(retry ? "Dịch tiếp" : "Dịch transcript", form)
-                .setNegativeButton("Đóng", null).setPositiveButton("Dịch", null).create();
+        AlertDialog dialog = activity.sheet(retry ? activity.ui("transcript.continue_translation") : activity.ui("transcript.translate_transcript"), form)
+                .setNegativeButton(activity.ui("common.close"), null).setPositiveButton(activity.ui("transcript.translate"), null).create();
         activity.showSheet(dialog);
         Button submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         android.widget.ImageButton cancelInstall = PlayerAppearance.taskCancelButton(submit.getContext());
@@ -86,25 +86,25 @@ final class TranslationOptionsDialog {
                 sentenceEngine.setSelection(Math.max(0, engines.indexOf(selected)));
             }
             M2mModelStore model = selectedModel(sentenceEngine, models);
-            String pair = ("auto".equals(source) ? "Tự động" : MainActivity.languageName(source))
-                    + " → " + MainActivity.languageName(destination);
+            String pair = ("auto".equals(source) ? activity.ui("common.auto") : activity.languageName(source))
+                    + " → " + activity.languageName(destination);
             String route;
             if (source.equals(destination)) {
-                route = "Cùng ngôn ngữ";
+                route = activity.ui("models.same_language");
             } else if (model != null || (!"auto".equals(source) && !TranslationClient.usesEnglishPivot(source, destination))
                     || "en".equals(destination)) {
-                route = "Dịch trực tiếp";
+                route = activity.ui("models.direct");
             } else {
-                route = "auto".equals(source) ? "Có thể qua tiếng Anh" : "Qua tiếng Anh";
+                route = "auto".equals(source) ? activity.ui("models.maybe_via_english") : activity.ui("models.via_english");
             }
             sentenceModelStatus.setText(pair + " · " + route
-                    + (model == null ? "" : "\n" + models.m2mStatus(model)));
+                    + (model == null ? "" : "\n" + activity.m2mStatus(models, model)));
             OfflineModels.M2mInstall install = model == null ? null : models.m2mInstall(model);
             boolean installing = install != null && install.active;
             submit.setVisibility(installing ? View.GONE : View.VISIBLE);
             cancelInstall.setVisibility(installing ? View.VISIBLE : View.GONE);
             cancelInstall.setEnabled(!session.busy && installing && !install.cancelled);
-            submit.setText(model != null && !model.installed() ? "Tải model" : "Dịch");
+            submit.setText(model != null && !model.installed() ? activity.ui("models.download") : activity.ui("transcript.translate"));
             submit.setEnabled(!session.busy);
         };
         AdapterView.OnItemSelectedListener refreshSelection = new AdapterView.OnItemSelectedListener() {

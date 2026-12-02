@@ -90,13 +90,13 @@ final class TelegramContentScreen {
         if (links.size() == 1) {
             open(links.get(0), this::input);
         } else if (links.isEmpty()) {
-            Toast.makeText(activity, "Nội dung chia sẻ chưa có liên kết Telegram.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(activity, activity.ui("telegram.shared_no_link"), Toast.LENGTH_SHORT).show();
         } else {
             dismiss();
             dialog = new PlayerAppearance.DialogBuilder(activity, settings)
-                    .setTitle("Chọn liên kết Telegram")
+                    .setTitle(activity.ui("telegram.choose_link"))
                     .setItems(links.toArray(new String[0]), (d, which) -> open(links.get(which), this::input))
-                    .setNegativeButton("Đóng", null).show();
+                    .setNegativeButton(activity.ui("common.close"), null).show();
         }
     }
 
@@ -155,19 +155,19 @@ final class TelegramContentScreen {
 
     void input() {
         dismiss();
-        OpenSourceSheet input = new OpenSourceSheet(activity, settings, "Mở Telegram");
+        OpenSourceSheet input = new OpenSourceSheet(activity, settings, activity.ui("telegram.open_app"));
         LinearLayout row = new LinearLayout(activity);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
         EditText field = new EditText(activity);
         field.setSingleLine(true);
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         field.setTextSize(settings.textSize(16));
-        field.setHint("Liên kết hoặc @username");
-        field.setContentDescription("Liên kết hoặc @username");
+        field.setHint(activity.ui("telegram.link_hint"));
+        field.setContentDescription(activity.ui("telegram.link_hint"));
         field.setText(draft);
         row.addView(field, new LinearLayout.LayoutParams(0, -2, 1));
 
-        Button paste = input.button("Dán", false);
+        Button paste = input.button(activity.ui("common.paste"), false);
         LinearLayout.LayoutParams pasteParams = new LinearLayout.LayoutParams(-2, -2);
         pasteParams.setMarginStart(dp(PlayerAppearance.CONTROL_GAP_DP));
         row.addView(paste, pasteParams);
@@ -181,9 +181,9 @@ final class TelegramContentScreen {
             field.setSelection(field.length());
         });
         input.content().addView(row, new LinearLayout.LayoutParams(-1, -2));
-        input.addAction("Lịch sử liên kết", R.drawable.ic_control_library, false,
+        input.addAction(activity.ui("telegram.link_history"), R.drawable.ic_control_library, false,
                 () -> showHistory(field.getText().toString()));
-        Button open = input.addAction("Mở liên kết", 0, true, () -> {
+        Button open = input.addAction(activity.ui("telegram.open_link"), 0, true, () -> {
             draft = field.getText().toString();
             openInput(draft, field);
         });
@@ -204,7 +204,7 @@ final class TelegramContentScreen {
             open(TelegramLink.parse(value), this::input);
         } catch (Exception invalid) {
             List<String> links = TelegramLink.extract(value);
-            if (links.isEmpty()) field.setError("Hãy nhập URL Telegram hoặc @username.");
+            if (links.isEmpty()) field.setError(activity.ui("telegram.link_required"));
             else share(value);
         }
     }
@@ -213,7 +213,7 @@ final class TelegramContentScreen {
         try {
             open(TelegramLink.parse(address), back);
         } catch (Exception invalid) {
-            Toast.makeText(activity, "Liên kết Telegram không hợp lệ.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(activity, activity.ui("telegram.invalid_link"), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -229,7 +229,7 @@ final class TelegramContentScreen {
             }
         };
         LinearLayout layout = column();
-        PlayerAppearance.addPageHeader(layout, settings, "Nội dung Telegram", back);
+        PlayerAppearance.addPageHeader(layout, settings, activity.ui("telegram.content"), back);
         ScrollView scroll = new ScrollView(activity) {
             private float touchStart;
 
@@ -282,20 +282,20 @@ final class TelegramContentScreen {
         });
         screen.show();
         if (screen.getWindow() != null) screen.getWindow().setLayout(-1, -1);
-        label(body, link.isPrivatePost() ? "Bài đăng riêng tư" : link.url.toString());
+        label(body, link.isPrivatePost() ? activity.ui("telegram.private_post") : link.url.toString());
         if (!link.isComment()) showSaved(body, link);
         LinearLayout content = column(0);
         body.addView(content);
 
         if (link.isComment()) {
-            label(content, "Bản xem trước bình luận chưa khả dụng.");
+            label(content, activity.ui("telegram.no_comment_preview"));
             addTelegramFallback(content, link);
         } else if (link.isPrivatePost()) {
             loadAccount(link, content, request);
         } else if (link.isInvite()) {
             showInvite(link, content, request);
         } else if (link.isPublicPost() || link.channel != null || link.isBotProfile()) {
-            label(content, "Đang tải nội dung Telegram…");
+            label(content, activity.ui("telegram.loading"));
             jobs.add(network.submit(() -> {
                 try {
                     TelegramPublicContent result = TelegramPublicContent.load(link);
@@ -319,8 +319,8 @@ final class TelegramContentScreen {
                             return;
                         }
                         content.removeAllViews();
-                        label(content, "Chưa tải được bản xem trước Telegram.");
-                        addTelegramOpenActions(content, "Thử lại", link, () -> {
+                        label(content, activity.ui("telegram.preview_failed"));
+                        addTelegramOpenActions(content, activity.ui("common.retry"), link, () -> {
                             Bundle state = saveState();
                             open(link, back);
                             if (state != null) applySavedPosition(state);
@@ -329,7 +329,7 @@ final class TelegramContentScreen {
                             LinearLayout recent = column(0);
                             content.addView(recent);
                             if (connected()) {
-                                action(recent, "Tải bằng tài khoản Telegram",
+                                action(recent, activity.ui("telegram.load_with_account"),
                                         () -> loadRecentPosts(link, recent, request));
                             } else {
                                 loadRecentPosts(link, recent, request);
@@ -339,16 +339,16 @@ final class TelegramContentScreen {
                 }
             }));
         } else {
-            label(content, "Liên kết này chưa có nội dung xem trước.");
+            label(content, activity.ui("telegram.no_preview"));
             addTelegramFallback(content, link);
         }
     }
 
     private void showPublicPostUnavailable(TelegramLink link, LinearLayout body, int request, Runnable back) {
         body.removeAllViews();
-        label(body, "Chưa tải được bản xem trước Telegram.");
-        addTelegramOpenActions(body, "Thử lại", link, () -> open(link, back));
-        action(body, connected() ? "Tải bằng tài khoản Telegram" : "Kết nối Telegram", () -> {
+        label(body, activity.ui("telegram.preview_failed"));
+        addTelegramOpenActions(body, activity.ui("common.retry"), link, () -> open(link, back));
+        action(body, connected() ? activity.ui("telegram.load_with_account") : activity.ui("telegram.connect_account"), () -> {
             if (!valid(request)) return;
             if (connected()) {
                 loadAccount(link, body, request);
@@ -365,11 +365,11 @@ final class TelegramContentScreen {
         Runnable retry = () -> loadAccount(link, body, request);
         if (!(session.get() instanceof TdJsonTelegramSessionClient) || !connected()) {
             pendingPostLoad = retry;
-            label(body, "Kết nối tài khoản Telegram có quyền truy cập để xem bài đăng.");
-            addTelegramOpenActions(body, "Kết nối Telegram", link, login);
+            label(body, activity.ui("telegram.connect_for_post"));
+            addTelegramOpenActions(body, activity.ui("telegram.connect_account"), link, login);
             return;
         }
-        label(body, "Đang tải bài bằng tài khoản Telegram…");
+        label(body, activity.ui("telegram.loading_with_account"));
         TdJsonTelegramSessionClient client = (TdJsonTelegramSessionClient) session.get();
         client.previewMessage(link, (result, denied) -> {
             if (!valid(request)) return;
@@ -379,11 +379,11 @@ final class TelegramContentScreen {
             } else if (result != null) {
                 renderPosts(body, result.posts, request, true);
             } else if (denied) {
-                label(body, "Tài khoản Telegram hiện tại không có quyền truy cập bài đăng.");
-                action(body, "Mở trong Telegram", true, () -> activity.openTelegramPost(link.source.url));
+                label(body, activity.ui("telegram.no_permission"));
+                action(body, activity.ui("telegram.open_external"), true, () -> activity.openTelegramPost(link.source.url));
             } else {
-                label(body, "Chưa tải được bài đăng bằng tài khoản Telegram.");
-                addTelegramOpenActions(body, "Thử lại", link, retry);
+                label(body, activity.ui("telegram.account_load_failed"));
+                addTelegramOpenActions(body, activity.ui("common.retry"), link, retry);
             }
         });
     }
@@ -424,8 +424,8 @@ final class TelegramContentScreen {
         TelegramSessionClient active = session.get();
         if (!(active instanceof TdJsonTelegramSessionClient) || !connected()) {
             pendingChannelLoad = retry;
-            label(controls, "Lời mời tham gia Telegram");
-            action(controls, "Đăng nhập Telegram", true, login);
+            label(controls, activity.ui("telegram.invite"));
+            action(controls, activity.ui("telegram.sign_in_action"), true, login);
             addTelegramFallback(controls, link);
             return;
         }
@@ -433,9 +433,9 @@ final class TelegramContentScreen {
         String address = "https://t.me" + link.url.getRawPath().replaceFirst("/$", "")
                 .replaceFirst("^/joinchat/", "/+");
         if (retrying) {
-            addTelegramOpenActions(controls, "Đang kiểm tra…", link, retry).setEnabled(false);
+            addTelegramOpenActions(controls, activity.ui("models.checking"), link, retry).setEnabled(false);
         } else {
-            label(controls, "Đang kiểm tra lời mời…");
+            label(controls, activity.ui("telegram.checking_invite"));
         }
         client.checkInvite(address, info -> {
             if (!valid(request)) return;
@@ -458,18 +458,18 @@ final class TelegramContentScreen {
                 }
                 controls.removeAllViews();
                 if (info.optJSONObject("subscription_info") != null) {
-                    label(controls, "Lời mời này yêu cầu trả phí.");
+                    label(controls, activity.ui("telegram.paid_invite"));
                     addTelegramFallback(controls, link);
                 } else {
                     boolean approval = info.optBoolean("creates_join_request");
-                    label(controls, "Lời mời tham gia Telegram");
-                    addTelegramOpenActions(controls, approval ? "Gửi yêu cầu tham gia" : "Tham gia", link, () -> {
+                    label(controls, activity.ui("telegram.invite"));
+                    addTelegramOpenActions(controls, approval ? activity.ui("telegram.join_request") : "Tham gia", link, () -> {
                         if (session.get() != client || !connected()) {
                             retry.run();
                             return;
                         }
                         controls.removeAllViews();
-                        label(controls, approval ? "Đang gửi yêu cầu…" : "Đang tham gia…");
+                        label(controls, approval ? activity.ui("telegram.join_request_pending") : activity.ui("telegram.joining"));
                         client.joinInvite(address, result -> {
                             if (!valid(request)) return;
                             if (session.get() != client || !connected()) {
@@ -504,7 +504,7 @@ final class TelegramContentScreen {
                     JSONObject type = info.optJSONObject("type");
                     boolean channel = type == null ? info.optBoolean("is_channel")
                             : "inviteLinkChatTypeChannel".equals(type.optString("@type"));
-                    addTelegramOpenActions(controls, channel ? "Mở kênh" : "Mở nhóm", link,
+                    addTelegramOpenActions(controls, channel ? activity.ui("telegram.open_channel") : activity.ui("telegram.open_group"), link,
                             () -> openInvitedChat(client, chatId, link, body, request));
                 } else {
                     showJoin.run();
@@ -515,8 +515,8 @@ final class TelegramContentScreen {
 
     private void showJoinPending(LinearLayout controls, TelegramLink link, Runnable retry) {
         controls.removeAllViews();
-        label(controls, "Đang chờ phê duyệt");
-        action(controls, "Kiểm tra lại", retry);
+        label(controls, activity.ui("telegram.waiting_approval"));
+        action(controls, activity.ui("common.check_again"), retry);
         addTelegramFallback(controls, link);
     }
 
@@ -525,11 +525,11 @@ final class TelegramContentScreen {
         String error = response.optString("message");
         if ("INVITE_HASH_EXPIRED".equals(error) || "INVITE_HASH_INVALID".equals(error)
                 || "INVITE_HASH_EMPTY".equals(error)) {
-            label(controls, "Lời mời không còn hiệu lực.");
+            label(controls, activity.ui("telegram.invite_expired"));
             addTelegramFallback(controls, link);
         } else {
-            label(controls, "Chưa xác nhận được trạng thái lời mời.");
-            addTelegramOpenActions(controls, "Thử lại", link, retry);
+            label(controls, activity.ui("telegram.invite_unknown"));
+            addTelegramOpenActions(controls, activity.ui("common.retry"), link, retry);
         }
     }
 
@@ -551,7 +551,7 @@ final class TelegramContentScreen {
                     return;
                 }
                 footer.removeAllViews();
-                label(footer, before == 0 ? "Đang tải nội dung Telegram…" : "Đang tải bài cũ hơn…");
+                label(footer, before == 0 ? activity.ui("telegram.loading") : activity.ui("telegram.loading_older"));
                 client.previewInvitedChat(chatId, before, (result, oldest) -> {
                     if (!valid(request)) return;
                     if (session.get() != client || !connected()) {
@@ -561,16 +561,16 @@ final class TelegramContentScreen {
                     }
                     footer.removeAllViews();
                     if (result == null) {
-                        label(footer, before == 0 ? "Chưa tải được nội dung Telegram."
-                                : "Chưa tải được bài cũ hơn.");
-                        action(footer, "Thử lại", true, () -> load(before));
+                        label(footer, before == 0 ? activity.ui("telegram.load_failed")
+                                : activity.ui("telegram.older_failed"));
+                        action(footer, activity.ui("common.retry"), true, () -> load(before));
                         return;
                     }
                     if (before == 0 && !result.title.isEmpty()) label(posts, result.title);
                     renderPage(result);
                     if (oldest == 0) {
-                        label(footer, before == 0 ? "Chưa có bài đăng để hiển thị."
-                                : "Không còn bài cũ hơn mà tài khoản này có thể xem.");
+                        label(footer, before == 0 ? activity.ui("telegram.no_posts")
+                                : activity.ui("telegram.no_older_access"));
                         finishRestoreIfMissing();
                     } else if (before == 0 && result.posts.size() == 1) {
                         load(oldest);
@@ -583,7 +583,7 @@ final class TelegramContentScreen {
                             }
                             finishRestoreIfMissing();
                         }
-                        action(footer, "Tải bài cũ hơn", true, () -> load(oldest));
+                        action(footer, activity.ui("telegram.load_older"), true, () -> load(oldest));
                     }
                 });
             }
@@ -598,7 +598,7 @@ final class TelegramContentScreen {
                         image(card, post.image, post.previewFile, request, null);
                         if (!post.text.isEmpty()) postText(card, post, null);
                         if (!post.attachment.isEmpty()) label(card, post.attachment);
-                        if (post.video) label(card, "Mở trong Telegram để phát video này.");
+                        if (post.video) label(card, activity.ui("telegram.play_external"));
                     } else {
                         renderPosts(posts, java.util.Collections.singletonList(post), request);
                     }
@@ -626,8 +626,8 @@ final class TelegramContentScreen {
         image(body, data.image, request);
         if (!data.description.isEmpty()) label(body, data.description);
         if (link.isBotProfile()) {
-            label(body, "Mở cuộc trò chuyện trong Telegram để gửi tin nhắn cho bot.");
-            action(body, "Mở bot trong Telegram", () -> activity.openTelegramBot(link));
+            label(body, activity.ui("telegram.bot_help"));
+            action(body, activity.ui("telegram.open_bot"), () -> activity.openTelegramBot(link));
         } else if (link.channel != null && data.posts.isEmpty()) {
             LinearLayout recent = column(0);
             body.addView(recent);
@@ -637,7 +637,7 @@ final class TelegramContentScreen {
             showRecentPosts(link, body, data.posts, request, null);
             addTelegramFallback(body, link);
         } else {
-            if (data.posts.size() > 1) label(body, "Các mục trong album");
+            if (data.posts.size() > 1) label(body, activity.ui("telegram.album_items"));
             renderPosts(body, data.posts, request);
         }
     }
@@ -646,24 +646,24 @@ final class TelegramContentScreen {
         if (!valid(request)) return;
         body.removeAllViews();
         if (!(session.get() instanceof TdJsonTelegramSessionClient) || !connected()) {
-            label(body, "Bản xem trước web chưa có danh sách bài. Kết nối Telegram để tải bài gần đây.");
-            action(body, "Kết nối Telegram", () -> {
+            label(body, activity.ui("telegram.preview_no_posts"));
+            action(body, activity.ui("telegram.connect_account"), () -> {
                 pendingChannelLoad = () -> loadRecentPosts(link, body, request);
                 login.run();
             });
             return;
         }
-        label(body, "Đang tải bài gần đây qua Telegram…");
+        label(body, activity.ui("telegram.loading_recent"));
         TdJsonTelegramSessionClient client = (TdJsonTelegramSessionClient) session.get();
         client.previewRecentPosts(link.channel, result -> {
             if (!valid(request) || session.get() != client || !connected()) return;
             body.removeAllViews();
             if (result == null) {
-                label(body, "Chưa truy cập được bài gần đây bằng tài khoản đã kết nối.");
-                action(body, "Thử lại", () -> loadRecentPosts(link, body, request));
+                label(body, activity.ui("telegram.recent_failed"));
+                action(body, activity.ui("common.retry"), () -> loadRecentPosts(link, body, request));
             } else if (result.posts.isEmpty()) {
-                label(body, "Telegram chưa trả về bài đăng có thể hiển thị.");
-                action(body, "Tải lại", () -> loadRecentPosts(link, body, request));
+                label(body, activity.ui("telegram.no_displayable_posts"));
+                action(body, activity.ui("common.reload"), () -> loadRecentPosts(link, body, request));
             } else {
                 showRecentPosts(link, body, result.posts, request, client);
             }
@@ -697,7 +697,7 @@ final class TelegramContentScreen {
                 loading = true;
                 failed = false;
                 footer.removeAllViews();
-                label(footer, "Đang tải bài cũ hơn…");
+                label(footer, activity.ui("telegram.loading_older"));
                 TdJsonTelegramSessionClient pageClient = useAccount && connected()
                         && session.get() instanceof TdJsonTelegramSessionClient
                         ? (TdJsonTelegramSessionClient) session.get() : null;
@@ -708,7 +708,7 @@ final class TelegramContentScreen {
                     if (result == null || (useAccount && (session.get() != pageClient || !connected()))) {
                         failed = true;
                         label(footer, "Không tải được bài cũ hơn.");
-                        action(footer, "Thử lại", this::next);
+                        action(footer, activity.ui("common.retry"), this::next);
                         return;
                     }
                     List<TelegramPublicContent.Post> older = pagination.acceptOlder(result.posts);
@@ -720,12 +720,12 @@ final class TelegramContentScreen {
                         }
                         ended = true;
                         finishRestoreIfMissing();
-                        label(footer, useAccount ? "Đã hết bài có thể hiển thị."
-                                : "Bản xem trước web không có thêm bài.");
+                        label(footer, useAccount ? activity.ui("telegram.no_more_posts")
+                                : activity.ui("telegram.web_no_more_posts"));
                         return;
                     }
                     renderPosts(posts, older, request);
-                    action(footer, "Tải bài cũ hơn", this::next);
+                    action(footer, activity.ui("telegram.load_older"), this::next);
                     continueRestore();
                 };
                 if (useAccount) {
@@ -763,7 +763,7 @@ final class TelegramContentScreen {
         }
         Pages pages = new Pages();
         renderPosts(posts, items, request);
-        action(footer, "Tải bài cũ hơn", pages::next);
+        action(footer, activity.ui("telegram.load_older"), pages::next);
         pages.continueRestore();
         ScrollView scroll = contentScroll;
         loadNearEnd = () -> {
@@ -790,7 +790,7 @@ final class TelegramContentScreen {
 
     private void renderPosts(LinearLayout body, List<TelegramPublicContent.Post> posts,
                              int request, boolean accountPost) {
-        if (accountPost && posts.size() > 1) label(body, "Các mục trong album");
+        if (accountPost && posts.size() > 1) label(body, activity.ui("telegram.album_items"));
         int shown = 0;
         boolean hasVideo = false;
         for (TelegramPublicContent.Post post : posts) {
@@ -840,29 +840,29 @@ final class TelegramContentScreen {
                         : frame -> showEmbeddedPlayer(frame, item, page, false);
                 image(card, post.image, post.previewFile, request, mediaAction);
                 if (accountPost && (post.video || local != null) && (local != null || post.saveVerified)) {
-                    action(card, "Phát video", true, () -> openInMainPlayer(item, post.saveVerified));
+                    action(card, activity.ui("player.play_video"), true, () -> openInMainPlayer(item, post.saveVerified));
                 }
                 if (post.video && mediaAction == null) {
                     label(card, playbackRestriction == null
-                            ? "Bài này chưa có nguồn phát trong AI Player." : playbackRestriction);
+                            ? activity.ui("telegram.no_playback_source") : playbackRestriction);
                     addTelegramFallback(card, item);
                 }
                 if (post.video && local == null && !post.canSave) {
-                    label(card, "Telegram hạn chế lưu video này.");
+                    label(card, activity.ui("telegram.save_restricted"));
                 }
                 if (!post.text.isEmpty()) postText(card, post, translation);
-                if (!post.attachment.isEmpty() && !"Ảnh".equals(post.attachment)) {
+                if (!post.attachment.isEmpty() && !activity.ui("telegram.photo").equals(post.attachment)) {
                     label(card, post.attachment);
                 } else if (!post.video && post.text.isEmpty() && post.image.isEmpty()
                         && post.previewFile == 0 && post.attachment.isEmpty()) {
-                    label(card, "Tệp đính kèm chưa có bản xem trước.");
+                    label(card, activity.ui("telegram.no_attachment_preview"));
                 }
             } catch (Exception invalid) {
                 // A malformed preview item does not prevent the rest of the page from loading.
             }
         }
-        if (shown == 0) label(body, "Chưa có bài đăng để hiển thị.");
-        else if (accountPost && !hasVideo) label(body, "Bài đăng này không có video.");
+        if (shown == 0) label(body, activity.ui("telegram.no_posts"));
+        else if (accountPost && !hasVideo) label(body, activity.ui("telegram.no_video"));
     }
 
     private Button addPostMenu(LinearLayout header, TelegramLink link, boolean canShareFile,
@@ -875,11 +875,11 @@ final class TelegramContentScreen {
         menu.setStateListAnimator(null);
         menu.setPadding(0, 0, 0, 0);
         menu.setGravity(android.view.Gravity.CENTER);
-        menu.setContentDescription("Tùy chọn bài đăng");
+        menu.setContentDescription(activity.ui("telegram.post_options"));
         menu.setOnClickListener(view -> {
             android.widget.PopupMenu popup = new android.widget.PopupMenu(activity, view);
             if (translation != null && TelegramPostTranslation.supports(translation.source)) {
-                popup.getMenu().add("Đổi ngôn ngữ nguồn").setEnabled(!translation.busy)
+                popup.getMenu().add(activity.ui("telegram.change_source")).setEnabled(!translation.busy)
                         .setOnMenuItemClickListener(item -> {
                             translation.chooseSource();
                             return true;
@@ -887,20 +887,20 @@ final class TelegramContentScreen {
             }
             boolean canRequestSave = connected() && (canDownload || canVerify);
             if (saved(link) != null || canRequestSave) {
-                popup.getMenu().add("Mở trong trình phát chính").setOnMenuItemClickListener(item -> {
+                popup.getMenu().add(activity.ui("telegram.open_main_player")).setOnMenuItemClickListener(item -> {
                     openInMainPlayer(link, canRequestSave);
                     return true;
                 });
             }
             File file = canShareFile ? saved(link) : null;
-            if (file != null) popup.getMenu().add("Chia sẻ video").setOnMenuItemClickListener(item -> {
+            if (file != null) popup.getMenu().add(activity.ui("telegram.share_video")).setOnMenuItemClickListener(item -> {
                 shareSavedVideo(file);
                 return true;
             });
-            popup.getMenu().add("Chia sẻ liên kết bài gốc").setOnMenuItemClickListener(item -> {
+            popup.getMenu().add(activity.ui("telegram.share_original")).setOnMenuItemClickListener(item -> {
                 android.content.Intent send = new android.content.Intent(android.content.Intent.ACTION_SEND)
                         .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, link.url.toString());
-                launchShareSheet(send, "Chia sẻ liên kết bài gốc");
+                launchShareSheet(send, activity.ui("telegram.share_original"));
                 return true;
             });
             if (canDownload) popup.getMenu().add("Tải video").setOnMenuItemClickListener(item -> {
@@ -908,21 +908,21 @@ final class TelegramContentScreen {
                 return true;
             });
             if (canVerify && connected() && session.get() instanceof TdJsonTelegramSessionClient) {
-                popup.getMenu().add("Kiểm tra quyền lưu").setOnMenuItemClickListener(item -> {
+                popup.getMenu().add(activity.ui("telegram.check_save")).setOnMenuItemClickListener(item -> {
                     int request = generation;
                     TdJsonTelegramSessionClient client = (TdJsonTelegramSessionClient) session.get();
                     client.checkSavePermission(link, allowed -> {
                         if (!valid(request) || session.get() != client) return;
                         AlertDialog.Builder result = new PlayerAppearance.DialogBuilder(activity, settings)
-                                .setTitle("Quyền lưu video").setNegativeButton("Đóng", null);
+                                .setTitle(activity.ui("telegram.save_permission")).setNegativeButton(activity.ui("common.close"), null);
                         if (allowed) result.setPositiveButton("Tải video", (d, w) -> startDownload(link));
-                        else result.setMessage("Telegram chưa xác nhận quyền lưu video.");
+                        else result.setMessage(activity.ui("telegram.save_unconfirmed"));
                         result.show();
                     });
                     return true;
                 });
             }
-            popup.getMenu().add("Xem bài gốc").setOnMenuItemClickListener(item -> {
+            popup.getMenu().add(activity.ui("telegram.view_original_post")).setOnMenuItemClickListener(item -> {
                 activity.openTelegramPost(link.source.url);
                 return true;
             });
@@ -947,9 +947,9 @@ final class TelegramContentScreen {
             return;
         }
         if (!canRequestSave) {
-            new PlayerAppearance.DialogBuilder(activity, settings).setTitle("Mở trong trình phát chính")
-                    .setMessage("Telegram chưa cho phép lưu video này. Bạn có thể tiếp tục xem trong bài viết.")
-                    .setPositiveButton("Đóng", null).show();
+            new PlayerAppearance.DialogBuilder(activity, settings).setTitle(activity.ui("telegram.open_main_player"))
+                    .setMessage(activity.ui("telegram.save_not_allowed"))
+                    .setPositiveButton(activity.ui("common.close"), null).show();
             return;
         }
         int request = generation;
@@ -958,16 +958,16 @@ final class TelegramContentScreen {
             if (file != null) {
                 handoff.open(file);
             } else {
-                new PlayerAppearance.DialogBuilder(activity, settings).setTitle("Chưa mở được video")
-                        .setMessage(error).setNegativeButton("Đóng", null)
-                        .setPositiveButton("Mở trong Telegram", (dialog, which) ->
+                new PlayerAppearance.DialogBuilder(activity, settings).setTitle(activity.ui("telegram.video_open_failed"))
+                        .setMessage(activity.displayFailure(error)).setNegativeButton(activity.ui("common.close"), null)
+                        .setPositiveButton(activity.ui("telegram.open_external"), (dialog, which) ->
                                 activity.openTelegramPost(link.source.url)).show();
             }
         });
     }
 
     private void addTelegramFallback(LinearLayout container, TelegramLink link) {
-        action(container, "Mở trong Telegram", () -> activity.openTelegramPost(link.source.url));
+        action(container, activity.ui("telegram.open_external"), () -> activity.openTelegramPost(link.source.url));
     }
 
     private Button addTelegramOpenActions(LinearLayout container, String title, TelegramLink link, Runnable open) {
@@ -975,7 +975,7 @@ final class TelegramContentScreen {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setBaselineAligned(false);
         Button inPlayer = actionButton(title, true, open);
-        Button inTelegram = actionButton("Mở trong Telegram", false,
+        Button inTelegram = actionButton(activity.ui("telegram.open_external"), false,
                 () -> activity.openTelegramPost(link.source.url));
         inPlayer.setMaxLines(2);
         inTelegram.setMaxLines(2);
@@ -990,7 +990,7 @@ final class TelegramContentScreen {
     private void shareSavedVideo(File file) {
         try {
             if (!file.isFile() || !store.directory().getCanonicalFile().equals(file.getCanonicalFile().getParentFile())) {
-                Toast.makeText(activity, "Tệp video đã lưu không còn khả dụng.", Toast.LENGTH_SHORT).show();
+                Toast.makeText(activity, activity.ui("telegram.saved_unavailable"), Toast.LENGTH_SHORT).show();
                 return;
             }
             android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(activity,
@@ -1004,9 +1004,9 @@ final class TelegramContentScreen {
                     .putExtra(android.content.Intent.EXTRA_STREAM, uri)
                     .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
             send.setClipData(android.content.ClipData.newRawUri(filename, uri));
-            launchShareSheet(send, "Chia sẻ video");
+            launchShareSheet(send, activity.ui("telegram.share_video"));
         } catch (java.io.IOException | IllegalArgumentException error) {
-            Toast.makeText(activity, "Không thể chia sẻ tệp video đã lưu.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(activity, activity.ui("telegram.share_failed"), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -1014,7 +1014,7 @@ final class TelegramContentScreen {
         try {
             activity.startActivity(android.content.Intent.createChooser(send, title));
         } catch (android.content.ActivityNotFoundException error) {
-            Toast.makeText(activity, "Không có ứng dụng nhận nội dung chia sẻ.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(activity, activity.ui("telegram.no_share_app"), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -1055,7 +1055,7 @@ final class TelegramContentScreen {
         close.setText("×");
         close.setTextSize(22);
         close.setTextColor(android.graphics.Color.WHITE);
-        close.setContentDescription("Đóng trình phát");
+        close.setContentDescription(activity.ui("player.close_player"));
         close.setGravity(android.view.Gravity.CENTER);
         close.setPadding(0, 0, 0, 0);
         close.setStateListAnimator(null);
@@ -1183,7 +1183,7 @@ final class TelegramContentScreen {
 
             void load() {
                 status.removeAllViews();
-                label(status, "Đang chuẩn bị video…");
+                label(status, activity.ui("player.preparing_video"));
                 if (file != null) {
                     open(android.net.Uri.fromFile(file));
                     return;
@@ -1193,7 +1193,7 @@ final class TelegramContentScreen {
                     prepareTelegramFile(client);
                     return;
                 }
-                failure("Cần kết nối Telegram để chuẩn bị video.");
+                failure(activity.ui("telegram.connect_to_prepare"));
             }
 
             void prepareTelegramFile(TelegramSessionClient client) {
@@ -1203,7 +1203,8 @@ final class TelegramContentScreen {
                     @Override public void progress(long bytes, long total) {
                         if (isCancelled() || total <= 0) return;
                         status.removeAllViews();
-                        label(status, "Đang chuẩn bị video · " + Math.min(100, (int) (100.0 * bytes / total)) + "%");
+                        label(status, activity.ui("telegram.preparing_video_progress", "percent",
+                                Integer.toString(Math.min(100, (int) (100.0 * bytes / total)))));
                     }
 
                     @Override public void finished(String path, String error) {
@@ -1215,7 +1216,7 @@ final class TelegramContentScreen {
                         }
                         File cached = path == null ? null : new File(path);
                         if (session.get() != client || !connected() || cached == null || !cached.isFile()) {
-                            failure("Tệp video Telegram chưa sẵn sàng.");
+                            failure(activity.ui("telegram.video_not_ready"));
                             return;
                         }
                         open(android.net.Uri.fromFile(cached));
@@ -1236,13 +1237,12 @@ final class TelegramContentScreen {
 
             void failure(String reason) {
                 status.removeAllViews();
-                label(status, reason);
+                label(status, activity.displayFailure(reason));
                 addTelegramFallback(status, link);
-                if (!reason.startsWith("Bài đăng hạn chế lưu")
-                        && !reason.startsWith("Không xác nhận được quyền lưu")) {
-                    action(status, "Thử lại", this::load);
+                if (!TelegramSessionClient.isSavePermissionError(reason)) {
+                    action(status, activity.ui("common.retry"), this::load);
                 }
-                if (page != null && !unavailableEmbeds.containsKey(link.url.toString())) action(status, "Thử trình xem Telegram", () -> {
+                if (page != null && !unavailableEmbeds.containsKey(link.url.toString())) action(status, activity.ui("telegram.try_viewer"), () -> {
                     showEmbeddedPlayer(frame, link, page, true);
                 });
             }
@@ -1254,7 +1254,7 @@ final class TelegramContentScreen {
             }
 
             @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
-                if (playback == inline) failure("Trình phát chưa mở được video. Hãy thử lại.");
+                if (playback == inline) failure(activity.ui("telegram.viewer_failed"));
             }
         }
         Playback media = new Playback();
@@ -1280,9 +1280,9 @@ final class TelegramContentScreen {
         try {
             web = new android.webkit.WebView(activity);
         } catch (RuntimeException error) {
-            label(layout, "Không khởi tạo được trình xem Telegram.");
+            label(layout, activity.ui("telegram.viewer_start_failed"));
             addTelegramFallback(layout, link);
-            action(layout, "Thử lại", () -> showEmbeddedPlayer(frame, link, page, hasNativeOption));
+            action(layout, activity.ui("common.retry"), () -> showEmbeddedPlayer(frame, link, page, hasNativeOption));
             return;
         }
         android.webkit.WebSettings options = web.getSettings();
@@ -1299,7 +1299,7 @@ final class TelegramContentScreen {
         addInlineMedia(layout, web, () -> 16f / 9f);
         Runnable load = () -> {
             status.removeAllViews();
-            label(status, "Đang mở trình xem Telegram…");
+            label(status, activity.ui("telegram.viewer_opening"));
             web.setVisibility(View.VISIBLE);
             web.loadUrl(page);
         };
@@ -1314,7 +1314,7 @@ final class TelegramContentScreen {
                 container.addView(view, new android.widget.FrameLayout.LayoutParams(-1, -1));
                 android.widget.ImageButton rotate = new android.widget.ImageButton(activity);
                 rotate.setImageResource(R.drawable.ic_control_rotate);
-                rotate.setContentDescription("Xoay ngang/dọc");
+                rotate.setContentDescription(activity.ui("player.rotate"));
                 PlayerAppearance.styleVideoControl(rotate, settings);
                 rotate.setOnClickListener(button -> rotateVideo(inline));
                 container.addView(rotate, new android.widget.FrameLayout.LayoutParams(dp(48), dp(48),
@@ -1341,9 +1341,9 @@ final class TelegramContentScreen {
                     inline.pause = () -> stopInlinePlayback();
                     inline.release = () -> {};
                     status.removeAllViews();
-                    label(status, "Trình xem Telegram đã dừng.");
+                    label(status, activity.ui("telegram.viewer_stopped"));
                     addTelegramFallback(status, link);
-                    action(status, "Thử lại", () -> showEmbeddedPlayer(frame, link, page, hasNativeOption));
+                    action(status, activity.ui("common.retry"), () -> showEmbeddedPlayer(frame, link, page, hasNativeOption));
                 }
                 return true;
             }
@@ -1356,7 +1356,7 @@ final class TelegramContentScreen {
             }
 
             private void unavailable() {
-                unavailable("Video chưa thể phát trong AI Player.");
+                unavailable(activity.ui("telegram.video_not_playable"));
             }
 
             private void unavailable(String message) {
@@ -1396,7 +1396,7 @@ final class TelegramContentScreen {
                             if (playback != inline || view.getParent() != layout || web.getVisibility() != View.VISIBLE
                                     || !page.equals(view.getUrl())) return;
                             if ("true".equals(blocked)) {
-                                unavailable("Telegram chặn hiển thị kênh này trong trình xem nhúng.");
+                                unavailable(activity.ui("telegram.viewer_blocked"));
                             } else {
                                 status.removeAllViews();
                             }
@@ -1407,9 +1407,9 @@ final class TelegramContentScreen {
                 if (playback != inline) return;
                 web.setVisibility(View.GONE);
                 status.removeAllViews();
-                label(status, "Không tải được trình xem Telegram.");
+                label(status, activity.ui("telegram.viewer_load_failed"));
                 addTelegramFallback(status, link);
-                action(status, "Thử lại", load);
+                action(status, activity.ui("common.retry"), load);
             }
 
             @Override public void onReceivedError(android.webkit.WebView view,
@@ -1448,7 +1448,7 @@ final class TelegramContentScreen {
         LinearLayout row = new LinearLayout(activity);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
         Button expand = postTextAction();
-        expand.setText(content.getMaxLines() == 6 ? "Xem thêm" : "Thu gọn");
+        expand.setText(content.getMaxLines() == 6 ? activity.ui("common.show_more") : activity.ui("common.collapse"));
         expand.setPadding(0, 0, dp(12), 0);
         expand.setVisibility(View.GONE);
         expand.setOnClickListener(view -> {
@@ -1456,7 +1456,7 @@ final class TelegramContentScreen {
             if (collapsed) expandedPosts.add(post.url);
             else expandedPosts.remove(post.url);
             content.setMaxLines(collapsed ? Integer.MAX_VALUE : 6);
-            expand.setText(collapsed ? "Thu gọn" : "Xem thêm");
+            expand.setText(collapsed ? activity.ui("common.collapse") : activity.ui("common.show_more"));
         });
         row.addView(expand, new LinearLayout.LayoutParams(-2, -2));
         row.addView(new View(activity), new LinearLayout.LayoutParams(0, 0, 1));
@@ -1515,7 +1515,7 @@ final class TelegramContentScreen {
             source = language;
             if ("vi".equals(source)) return;
             if (source == null) {
-                showAction("Chọn ngôn ngữ để dịch", this::chooseSource);
+                showAction(activity.ui("telegram.choose_translation"), this::chooseSource);
                 return;
             }
             menu.setVisibility(View.VISIBLE);
@@ -1527,7 +1527,7 @@ final class TelegramContentScreen {
                 }
                 translatedPosts.remove(post.url);
             }
-            showAction("Dịch sang tiếng Việt", this::beginTranslation);
+            showAction(activity.ui("telegram.translate_to_vi"), this::beginTranslation);
         }
 
         void chooseSource() {
@@ -1542,7 +1542,7 @@ final class TelegramContentScreen {
             languages.sort((a, b) -> collator.compare(name.apply(a), name.apply(b)));
             String[] names = languages.stream().map(name).toArray(String[]::new);
             postLanguageDialog = new PlayerAppearance.DialogBuilder(activity, settings)
-                    .setTitle("Chọn ngôn ngữ nguồn")
+                    .setTitle(activity.ui("telegram.choose_source"))
                     .setSingleChoiceItems(names, languages.indexOf(source), (picker, which) -> {
                         picker.dismiss();
                         if (!valid(request)) return;
@@ -1553,7 +1553,7 @@ final class TelegramContentScreen {
                         setPostText(content, post.text, post.links);
                         originalLinks.setVisibility(View.GONE);
                         beginTranslation();
-                    }).setNegativeButton("Hủy", null).create();
+                    }).setNegativeButton(activity.ui("common.cancel"), null).create();
             postLanguageDialog.setOnDismissListener(picker -> {
                 if (postLanguageDialog == picker) postLanguageDialog = null;
             });
@@ -1566,27 +1566,27 @@ final class TelegramContentScreen {
                 showTranslation(cached, true);
                 return;
             }
-            showAction("Đang dịch…", null);
+            showAction(activity.ui("task.translating"), null);
             postTranslation.modelsReady(source).addOnCompleteListener(result -> {
                 if (!valid(request)) return;
                 if (!result.isSuccessful()) {
-                    showAction("Thử dịch lại", this::beginTranslation);
+                    showAction(activity.ui("telegram.translation_retry"), this::beginTranslation);
                 } else if (result.getResult()) {
                     translate(false);
                 } else {
-                    showAction("Tải model dịch", () -> translate(true));
+                    showAction(activity.ui("telegram.download_translation_model"), () -> translate(true));
                 }
             });
         }
 
         private void translate(boolean downloadModel) {
-            showAction(downloadModel ? "Đang tải model và dịch…" : "Đang dịch…", null);
+            showAction(downloadModel ? activity.ui("telegram.downloading_and_translating") : activity.ui("task.translating"), null);
             postTranslation.translate(post.url, post.text, source, downloadModel).addOnCompleteListener(result -> {
                 if (!valid(request)) return;
                 if (result.isSuccessful()) {
                     showTranslation(result.getResult(), true);
                 } else {
-                    showAction("Thử dịch lại", this::beginTranslation);
+                    showAction(activity.ui("telegram.translation_retry"), this::beginTranslation);
                 }
             });
         }
@@ -1615,7 +1615,7 @@ final class TelegramContentScreen {
             } else {
                 originalLinks.setVisibility(View.GONE);
             }
-            showAction(show ? "Xem bản gốc" : "Dịch sang tiếng Việt", () -> showTranslation(translated, !show));
+            showAction(show ? activity.ui("telegram.view_original") : activity.ui("telegram.translate_to_vi"), () -> showTranslation(translated, !show));
         }
 
         private void showAction(String label, Runnable click) {
@@ -1695,7 +1695,7 @@ final class TelegramContentScreen {
 
     private void showSaved(LinearLayout body, TelegramLink link) {
         File file = saved(link);
-        if (file != null) action(body, "Phát video đã lưu", () -> openInMainPlayer(link, false));
+        if (file != null) action(body, activity.ui("telegram.play_saved"), () -> openInMainPlayer(link, false));
     }
 
     private File saved(TelegramLink link) { return store.findBySource(SavedVideoStore.telegramKey(link.source)); }
@@ -1728,7 +1728,7 @@ final class TelegramContentScreen {
             android.widget.ImageButton button = new android.widget.ImageButton(activity);
             button.setImageResource(android.R.drawable.ic_media_play);
             button.setColorFilter(android.graphics.Color.WHITE);
-            button.setContentDescription("Phát video");
+            button.setContentDescription(activity.ui("player.play_video"));
             if (settings.buttonStyle == AppSettings.BUTTON_FLAT) {
                 PlayerAppearance.styleVideoControl(button, settings);
             } else {
@@ -1804,13 +1804,13 @@ final class TelegramContentScreen {
             image.setImageBitmap(bitmap);
             image.setVisibility(View.VISIBLE);
             if (expandable) {
-                image.setContentDescription("Xem ảnh toàn màn hình");
+                image.setContentDescription(activity.ui("telegram.full_image"));
                 image.setOnClickListener(view -> {
                     ImageView full = new ImageView(activity);
                     full.setScaleType(ImageView.ScaleType.FIT_CENTER);
                     full.setImageBitmap(bitmap);
                     AlertDialog viewer = new PlayerAppearance.DialogBuilder(activity, settings).setView(full)
-                            .setNegativeButton("Đóng", null).show();
+                            .setNegativeButton(activity.ui("common.close"), null).show();
                     if (viewer.getWindow() != null) viewer.getWindow().setLayout(-1, -1);
                 });
             }
@@ -1855,7 +1855,7 @@ final class TelegramContentScreen {
             try {
                 TelegramLink link = TelegramLink.parse(url);
                 String status = !link.isComment() && saved(link) != null
-                        ? "Đã lưu" : history.getString("state:" + url, "");
+                        ? activity.ui("telegram.saved") : history.getString("state:" + url, "");
                 LinearLayout entry = column(0);
                 LinearLayout row = new LinearLayout(activity);
                 row.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -1872,23 +1872,25 @@ final class TelegramContentScreen {
                 remove.setImageResource(R.drawable.ic_control_delete);
                 remove.setImageTintList(PlayerAppearance.IconRole.DELETE.tint(activity));
                 remove.setBackgroundColor(android.graphics.Color.TRANSPARENT);
-                remove.setContentDescription("Xóa khỏi lịch sử");
+                remove.setContentDescription(activity.ui("home.remove_history"));
                 remove.setOnClickListener(view -> {
                     items.remove(url);
                     writeHistory(items);
                     history.edit().remove("state:" + url).apply();
                     list.removeView(entry);
-                    if (list.getChildCount() == 0) label(list, "Chưa có liên kết Telegram.");
+                    if (list.getChildCount() == 0) label(list, activity.ui("telegram.no_links"));
                 });
                 row.addView(remove, new LinearLayout.LayoutParams(dp(48), dp(48)));
                 entry.addView(row, new LinearLayout.LayoutParams(-1, -2));
-                if (!status.isEmpty() && !"Tải lỗi".equals(status)) label(entry, status);
+                if (!status.isEmpty() && !"Tải lỗi".equals(status)) {
+                    label(entry, "Chờ tải".equals(status) ? activity.ui("telegram.waiting_download") : status);
+                }
                 list.addView(entry, new LinearLayout.LayoutParams(-1, -2));
             } catch (Exception invalid) {
                 // Ignore obsolete entries.
             }
         }
-        if (list.getChildCount() == 0) label(list, "Chưa có liên kết Telegram.");
+        if (list.getChildCount() == 0) label(list, activity.ui("telegram.no_links"));
         ScrollView scroll = new ScrollView(activity);
         scroll.addView(list);
         LinearLayout page = column(0);
@@ -1896,7 +1898,7 @@ final class TelegramContentScreen {
             draft = inputDraft;
             input();
         };
-        PlayerAppearance.addPageHeader(page, settings, "Lịch sử Telegram", back);
+        PlayerAppearance.addPageHeader(page, settings, activity.ui("telegram.history"), back);
         page.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
         AlertDialog historyDialog = new PlayerAppearance.DialogBuilder(activity, settings).setView(page).create();
         historyDialog.setOnCancelListener(ignored -> back.run());

@@ -34,7 +34,7 @@ final class TdlibSavedVideoImporter {
                 if (length <= 0 || length > VideoUrlPolicy.MAX_BYTES)
                     throw new IOException("Dung lượng video không hợp lệ hoặc vượt 2 GB");
                 File directory = new SavedVideoStore(context).directory();
-                StorageSpace.require(context, directory, length + StorageSpace.VIDEO_RESERVE);
+                StorageSpace.require(directory, length + StorageSpace.VIDEO_RESERVE);
                 String name = "telegram_" + System.currentTimeMillis() + "_" +
                         UUID.randomUUID().toString().substring(0, 8) + ".mp4";
                 partial = new File(directory, name + ".part");
@@ -45,17 +45,17 @@ final class TdlibSavedVideoImporter {
                     byte[] buffer = new byte[65536];
                     int count;
                     while ((count = source.read(buffer)) != -1) {
-                        if (cancelled.getAsBoolean()) throw new IOException("Đã hủy tải video");
+                        if (cancelled.getAsBoolean()) throw new IOException(UiText.label("player.download_cancelled"));
                         bytes += count;
-                        if (bytes > VideoUrlPolicy.MAX_BYTES) throw new IOException("Video vượt giới hạn 2 GB");
-                        StorageSpace.require(context, directory, count + StorageSpace.WRITE_RESERVE);
+                        if (bytes > VideoUrlPolicy.MAX_BYTES) throw new IOException(UiText.label("player.video_limit"));
+                        StorageSpace.require(directory, count + StorageSpace.WRITE_RESERVE);
                         target.write(buffer, 0, count);
                     }
                     target.getFD().sync();
                 }
-                if (cancelled.getAsBoolean()) throw new IOException("Đã hủy tải video");
+                if (cancelled.getAsBoolean()) throw new IOException(UiText.label("player.download_cancelled"));
                 SavedVideoStore.validateVideo(partial);
-                if (cancelled.getAsBoolean()) throw new IOException("Đã hủy tải video");
+                if (cancelled.getAsBoolean()) throw new IOException(UiText.label("player.download_cancelled"));
                 if (bytes != length || !partial.renameTo(output))
                     throw new IOException("Không thể lưu tệp video Telegram");
                 main.post(() -> callback.completed(output, null));

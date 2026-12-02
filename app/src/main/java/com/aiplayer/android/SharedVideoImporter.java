@@ -32,7 +32,7 @@ final class SharedVideoImporter {
             File partial = null;
             try {
                 if (uri == null || !"content".equals(uri.getScheme()))
-                    throw new IllegalArgumentException("Chỉ hỗ trợ video được chia sẻ qua content URI");
+                    throw new IllegalArgumentException(UiText.label("player.shared_content_required"));
                 ContentResolver resolver = context.getContentResolver();
                 String ext = SharedVideoImportPolicy.extension(resolver.getType(uri));
                 SavedVideoStore store = new SavedVideoStore(context);
@@ -51,23 +51,23 @@ final class SharedVideoImporter {
                     // Some providers do not expose their metadata.
                 }
                 if (claimed > VideoUrlPolicy.MAX_BYTES)
-                    throw new IOException("Video vượt giới hạn 2 GB");
-                if (claimed > 0) StorageSpace.require(context, dir, claimed + StorageSpace.VIDEO_RESERVE);
+                    throw new IOException(UiText.label("player.video_limit"));
+                if (claimed > 0) StorageSpace.require(dir, claimed + StorageSpace.VIDEO_RESERVE);
                 String stem = "shared_" + System.currentTimeMillis() + "_" +
                         UUID.randomUUID().toString().substring(0, 8);
                 partial = new File(dir, stem + ext + ".part");
                 File output = new File(dir, stem + ext);
                 long copied = 0;
                 try (InputStream in = resolver.openInputStream(uri)) {
-                    if (in == null) throw new IOException("Không mở được video chia sẻ");
+                    if (in == null) throw new IOException(UiText.label("player.shared_open_failed"));
                     try (FileOutputStream out = new FileOutputStream(partial)) {
                         byte[] buffer = new byte[65536];
                         int count;
                         while ((count = in.read(buffer)) != -1) {
                             copied += count;
                             if (copied > VideoUrlPolicy.MAX_BYTES)
-                                throw new IOException("Video vượt giới hạn 2 GB");
-                            StorageSpace.require(context, dir, count + StorageSpace.WRITE_RESERVE);
+                                throw new IOException(UiText.label("player.video_limit"));
+                            StorageSpace.require(dir, count + StorageSpace.WRITE_RESERVE);
                             out.write(buffer, 0, count);
                         }
                         out.getFD().sync();
@@ -75,7 +75,7 @@ final class SharedVideoImporter {
                 }
                 SavedVideoStore.validateVideo(partial);
                 if (copied == 0 || !partial.renameTo(output))
-                    throw new IOException("Không thể lưu video chia sẻ");
+                    throw new IOException(UiText.label("player.shared_save_failed"));
                 store.remember(output, "Chia sẻ", null, title);
                 main.post(() -> callback.complete(output, null));
             } catch (Exception error) {

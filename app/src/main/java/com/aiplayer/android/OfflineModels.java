@@ -130,7 +130,8 @@ final class OfflineModels {
                 failure = "Mạng hiện tại không phân giải được máy chủ tải model. "
                         + "Hãy thử Wi-Fi khác hoặc chọn Nhập tệp model.";
             } catch (Exception error) {
-                failure = error.getMessage() == null ? "Không tải được " + model.name + "." : error.getMessage();
+                failure = error.getMessage() == null
+                        ? UiText.label("models.named_download_failed", "name", model.name) : error.getMessage();
             }
             String result = failure;
             main.post(() -> {
@@ -139,15 +140,6 @@ final class OfflineModels {
                 changed.run();
             });
         }, model.id + "-download").start();
-    }
-
-    String m2mStatus(M2mModelStore model) {
-        M2mInstall install = m2mInstall(model);
-        if (install.active) return install.cancelled ? "Đang dừng"
-                : (install.importing ? "Đã nhập " : "Đã tải ") + install.bytes / 1_000_000 + " MB";
-        if (install.error != null) return install.error;
-        if (model.installed()) return "Đã cài đặt";
-        return "Cần tải khoảng " + model.downloadSize;
     }
 
     void deleteM2mModel(M2mModelStore model) {
@@ -215,7 +207,7 @@ final class OfflineModels {
                 else installing.importModel(resolver, uri, () -> contextCancelRequested, progress);
             } catch (Exception error) {
                 failure = error.getMessage();
-                if (failure == null) failure = "Không tải được model dịch theo ngữ cảnh.";
+                if (failure == null) failure = UiText.label("models.context_download_failed");
             }
             String result = failure;
             main.post(() -> {
