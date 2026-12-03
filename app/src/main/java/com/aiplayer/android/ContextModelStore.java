@@ -116,6 +116,16 @@ final class ContextModelStore {
         return partial().length();
     }
 
+    long storedBytes() {
+        return file.length() + partialBytes() + new File(file.getParentFile(), filename + ".import").length();
+    }
+
+    void deletePartial() throws IOException {
+        synchronized (DOWNLOAD_LOCK) {
+            Files.deleteIfExists(partial().toPath());
+        }
+    }
+
     void download(BooleanSupplier cancelled, Progress progress) throws Exception {
         synchronized (DOWNLOAD_LOCK) {
             checkCancelled(cancelled);

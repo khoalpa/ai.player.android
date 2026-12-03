@@ -1916,7 +1916,13 @@ public final class MainActivity extends ComponentActivity {
             String language = pendingVoskImport;
             pendingVoskImport = null;
             if (language != null && result == RESULT_OK && data != null && data.getData() != null && !session.busy) {
-                work.models.importVoskModel(language, getContentResolver(), data.getData());
+                work.models.importVoskModel(language, getContentResolver(), data.getData(), failure -> {
+                    if (destroyed) return;
+                    String message = failure == null
+                            ? ui("models.vosk_import_success", "name", VoskModelStore.modelName(language))
+                            : displayFailure(failure);
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+                });
             }
             return;
         }
@@ -3388,6 +3394,7 @@ public final class MainActivity extends ComponentActivity {
         long videoBytes;
         long transcriptBytes;
         long modelBytes;
+        long translationModelBytes;
         long cacheBytes;
         long deviceTotal;
         long deviceFree;
@@ -3395,7 +3402,7 @@ public final class MainActivity extends ComponentActivity {
         long measuredAt;
 
         long total() {
-            return videoBytes + transcriptBytes + modelBytes + cacheBytes;
+            return videoBytes + transcriptBytes + modelBytes + translationModelBytes + cacheBytes;
         }
     }
 
@@ -3410,6 +3417,7 @@ public final class MainActivity extends ComponentActivity {
                 for (File file : videos) usage.videoBytes += file.length();
                 for (PlaybackSessionStore.StoredTranscript entry : entries) usage.transcriptBytes += entry.bytes;
                 usage.modelBytes = work.models.vosk.downloadedBytes();
+                usage.translationModelBytes = work.models.translationModelBytes();
                 usage.cacheBytes = session.transcriptCacheBytes(false);
                 try {
                     android.os.StatFs volume = new android.os.StatFs(getFilesDir().getAbsolutePath());
@@ -3586,7 +3594,7 @@ public final class MainActivity extends ComponentActivity {
                 && !OfflineModels.pending(models.translation) && models.downloadedTranslations.isEmpty();
         if (!noTranslationModels) {
             TextView scope = new TextView(this);
-            scope.setText(ui("storage.excludes_offline_models"));
+            scope.setText(ui("storage.excludes_mlkit"));
             form.addView(scope);
         }
         PlayerAppearance.IconRole[] roles = {PlayerAppearance.IconRole.VIDEO, PlayerAppearance.IconRole.TRANSCRIPT,
@@ -3594,15 +3602,16 @@ public final class MainActivity extends ComponentActivity {
         int[] colors = new int[roles.length];
         for (int i = 0; i < roles.length; i++) colors[i] = roles[i].color(this);
         storageBar(form, usage.total(),
-                new long[]{usage.videoBytes, usage.transcriptBytes, usage.modelBytes, usage.cacheBytes}, colors);
+                new long[]{usage.videoBytes, usage.transcriptBytes, usage.modelBytes + usage.translationModelBytes,
+                        usage.cacheBytes}, colors);
         storageEntry(form, R.drawable.ic_control_library, ui("player.saved"), ui("storage.video_count", "count", Integer.toString(usage.videos)) + " · ",
                 usage.videoBytes, usage.total(), roles[0], () -> showSavedVideos(true));
         storageEntry(form, R.drawable.ic_control_captions, ui("transcript.title"), ui("storage.video_count", "count", Integer.toString(transcriptCount)) + " · ",
                 usage.transcriptBytes, usage.total(), roles[1], this::showTranscriptStorage);
         storageEntry(form, R.drawable.ic_control_download, ui("storage.recognition_models"), "", usage.modelBytes,
                 usage.total(), roles[2], () -> showModels(ModelTab.RECOGNITION, this::showStorage));
-        settingsEntry(form, R.drawable.ic_control_download, ui("models.offline_models"),
-                noTranslationModels ? storageSize(0) : ui("storage.unknown_size"),
+        storageEntry(form, R.drawable.ic_control_download, ui("models.offline_models"), "",
+                usage.translationModelBytes, usage.total(), roles[2],
                 () -> showModels(ModelTab.TRANSLATION, this::showStorage));
         Button clear = storageEntry(form, R.drawable.ic_control_info, ui("storage.cache_cleanup"), "",
                 usage.cacheBytes, usage.total(), roles[3], () ->
@@ -4510,7 +4519,7 @@ public final class MainActivity extends ComponentActivity {
         return card;
     }
 
-    private void openVoiceDataSettings() {
+    void openVoiceDataSettings() {
         if (modelVoicePreview != null) modelVoicePreview.stop();
         for (String action : new String[]{"com.android.settings.TTS_SETTINGS",
                 android.speech.tts.TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA,
@@ -4543,7 +4552,6 @@ public final class MainActivity extends ComponentActivity {
         if (defaultModel == null && SOURCE_LANGUAGES.contains(source)) {
             modelText(ui("models.default_missing"), false);
         }
-        if (models.voskImportError != null) modelText(displayFailure(models.voskImportError), false);
         boolean recognitionAvailable = !session.busy && !OfflineModels.pending(models.recognition);
         List<String> ordered = new ArrayList<>(recognition);
         ordered.sort(java.util.Comparator.comparingLong((String language) -> sizes.getOrDefault(language, -1L))
@@ -4551,16 +4559,23 @@ public final class MainActivity extends ComponentActivity {
         for (String language : ordered) {
             boolean downloaded = models.vosk.isDownloaded(language);
             OfflineModels.Operation operation = models.recognition.get(language);
-            if (downloaded && operation == OfflineModels.Operation.DOWNLOAD_FAILED) operation = null;
             String model = VoskModelStore.modelName(language);
             String role = model + (language.equals(defaultModel) ? " · " + ui("models.default_next") : "");
-            if (language.equals(models.voskImportLanguage)) {
-                String progress = models.recognitionPercent < 0 ? "" : " · " + models.recognitionPercent + "%";
-                LinearLayout row = modelRowDetails(language, ui("models.importing") + progress, role, -1,
+            boolean importing = language.equals(models.voskImportLanguage);
+            if (importing || language.equals(models.voskDownloadLanguage)) {
+                String importStage = models.voskImportStage;
+                String status = models.recognitionCancelling() ? ui("models.cancelling")
+                        : importStage != null ? ui(importStage) : ui(importing ? "models.importing" : "models.downloading");
+                if (!models.recognitionCancelling() && importStage == null && models.recognitionPercent >= 0) {
+                    status += " · " + models.recognitionPercent + "%";
+                }
+                LinearLayout row = modelRowDetails(language, status, role, -1,
                         PlayerAppearance.StatusIcon.WORKING);
                 ImageButton cancelImport = PlayerAppearance.taskCancelButton(this);
-                cancelImport.setOnClickListener(view -> models.cancelVoskImport());
-                cancelImport.setEnabled(!models.voskImportCancelling());
+                cancelImport.setContentDescription(ui(importing ? "models.cancel_import" : "models.cancel_download",
+                        "name", model));
+                cancelImport.setOnClickListener(view -> models.cancelRecognitionInstall());
+                cancelImport.setEnabled(!models.recognitionCancelling());
                 row.addView(cancelImport, new LinearLayout.LayoutParams(dp(48), dp(48)));
                 continue;
             }
@@ -4580,6 +4595,7 @@ public final class MainActivity extends ComponentActivity {
         OfflineModels.M2mInstall install = models.m2mInstall(model);
         boolean supported = ContextModelStore.supported();
         boolean installed = model.installed();
+        long partialBytes = install.active ? 0 : model.partialBytes();
         long bytes = installed ? model.installedBytes() : -1;
         String status = installed ? ui("models.downloaded") : ui("models.not_downloaded_size", "size", model.downloadSize);
         PlayerAppearance.StatusIcon icon = installed ? PlayerAppearance.StatusIcon.SUCCESS
@@ -4595,9 +4611,16 @@ public final class MainActivity extends ComponentActivity {
             status = installed ? ui("models.downloaded") + " · " + failure : status + "\n" + failure;
             icon = PlayerAppearance.StatusIcon.ERROR;
         }
+        String repairError = installed && supported && !install.active ? model.repairError() : null;
+        if (repairError != null) {
+            status = ui("models.repair_needed") + "\n" + displayFailure(repairError);
+            if (install.error != null) status += "\n" + displayFailure(install.error);
+            icon = PlayerAppearance.StatusIcon.ERROR;
+        }
+        if (partialBytes > 0) status += "\n" + ui("models.partial_size", "size", storageSize(partialBytes));
         LinearLayout row = modelRowDetails(model.name, status, "", bytes, icon,
                 ui("models.direct"), null, false, ui("models.direct"));
-        if (!supported) return;
+        if (!supported && partialBytes == 0) return;
         addModelStorageShortcut(install.error);
         if (install.active) {
             ImageButton cancelInstall = PlayerAppearance.taskCancelButton(this);
@@ -4614,6 +4637,11 @@ public final class MainActivity extends ComponentActivity {
         menu.setOnClickListener(anchor -> {
             PlayerPopupMenu popup = new PlayerPopupMenu(anchor, settings);
             if (session.busy || install.active) return;
+            if (!supported) {
+                addPartialModelDelete(popup, partialBytes, () -> models.deleteM2mModel(model, true));
+                popup.show();
+                return;
+            }
             if (!model.installed()) {
                 addModelDownloadItem(popup, install.error != null, () -> {
                     if (!session.busy && !install.active && !model.installed()) models.toggleM2mDownload(model);
@@ -4650,11 +4678,12 @@ public final class MainActivity extends ComponentActivity {
                             .setMessage(ui("models.reclaim_size", "size", storageSize(model.installedBytes())))
                             .setNegativeButton(ui("common.cancel"), null)
                             .setPositiveButton(ui("common.delete"), (dialog, which) -> {
-                                if (!session.busy) models.deleteM2mModel(model);
+                                if (!session.busy) models.deleteM2mModel(model, false);
                             }).show();
                     return true;
                 });
             }
+            addPartialModelDelete(popup, partialBytes, () -> models.deleteM2mModel(model, true));
             popup.show();
         });
     }
@@ -4693,8 +4722,10 @@ public final class MainActivity extends ComponentActivity {
         if (unavailable != null) {
             modelText(unavailable, false);
         }
-        boolean showLight = unavailable == null || models.contextModel(true).installed();
-        boolean showFull = unavailable == null || models.contextModel(false).installed();
+        ContextModelStore light = models.contextModel(true);
+        ContextModelStore full = models.contextModel(false);
+        boolean showLight = unavailable == null || light.installed() || light.partialBytes() > 0;
+        boolean showFull = unavailable == null || full.installed() || full.partialBytes() > 0;
         if (showLight) renderImprovementModel(models, true, unavailable == null);
         if (showLight && showFull) addTranslationModelDivider();
         if (showFull) renderImprovementModel(models, false, unavailable == null);
@@ -4704,6 +4735,7 @@ public final class MainActivity extends ComponentActivity {
         ContextModelStore model = models.contextModel(light);
         boolean installed = model.installed();
         boolean active = models.contextPending() && models.contextOperationModel == model;
+        long partialBytes = active ? 0 : model.partialBytes();
         String error = models.contextOperationModel == model ? models.contextError : null;
         String status = installed ? ui("models.downloaded") : ui("models.not_downloaded_size", "size", model.sizeLabel);
         PlayerAppearance.StatusIcon icon = installed ? PlayerAppearance.StatusIcon.SUCCESS
@@ -4718,6 +4750,7 @@ public final class MainActivity extends ComponentActivity {
             status += "\n" + displayFailure(error);
             icon = PlayerAppearance.StatusIcon.ERROR;
         }
+        if (partialBytes > 0) status += "\n" + ui("models.partial_size", "size", storageSize(partialBytes));
         LinearLayout row = modelRowDetails(model.name, status, "", installed && !active ? model.file.length() : -1,
                 icon, ui("models.improvement"), null, false);
         addModelStorageShortcut(error);
@@ -4766,12 +4799,31 @@ public final class MainActivity extends ComponentActivity {
                             .setMessage(ui("models.reclaim_size", "size", storageSize(model.file.length())))
                             .setNegativeButton(ui("common.cancel"), null)
                             .setPositiveButton(ui("common.delete"), (dialog, which) -> {
-                                if (!session.busy) models.deleteContextModel(model);
+                                if (!session.busy) models.deleteContextModel(model, false);
                             }));
                     return true;
                 });
             }
+            addPartialModelDelete(popup, partialBytes, () -> models.deleteContextModel(model, true));
             popup.show();
+        });
+    }
+
+    private void addPartialModelDelete(PlayerPopupMenu popup, long bytes, Runnable delete) {
+        if (bytes <= 0) return;
+        String title = ui("models.delete_partial");
+        addModelMenuItem(popup, PlayerAppearance.dangerLabel(this, title),
+                R.drawable.ic_control_delete, PlayerAppearance.IconRole.DELETE).setOnMenuItemClickListener(item -> {
+            if (session.busy) return true;
+            showSheet(new PlayerAppearance.DialogBuilder(this, settings)
+                    .positiveRole(PlayerAppearance.ButtonRole.CONFIRM_DELETE)
+                    .setTitle(title)
+                    .setMessage(ui("models.reclaim_size", "size", storageSize(bytes)))
+                    .setNegativeButton(ui("common.cancel"), null)
+                    .setPositiveButton(ui("common.delete"), (dialog, which) -> {
+                        if (!session.busy) delete.run();
+                    }));
+            return true;
         });
     }
     private void addTranslationModelDivider() {
@@ -4959,8 +5011,9 @@ public final class MainActivity extends ComponentActivity {
                           int percent, boolean enabled, long bytes, Runnable download, Runnable delete, Runnable importFile,
                           String exportModel) {
         String name = languageName(language);
-        String spaceError = modelTab == ModelTab.RECOGNITION
-                ? work.models.recognitionSpaceErrors.get(language) : null;
+        boolean recognition = modelTab == ModelTab.RECOGNITION;
+        String downloadError = recognition ? work.models.recognitionErrors.get(language) : null;
+        String loadError = recognition && downloaded ? work.models.vosk.loadError(language) : null;
         String status = downloaded ? ui("models.downloaded") : bundled ? ui("models.bundled") : ui("models.not_downloaded");
         PlayerAppearance.StatusIcon icon = downloaded || bundled ? PlayerAppearance.StatusIcon.SUCCESS
                 : role.isEmpty() ? PlayerAppearance.StatusIcon.NEUTRAL : PlayerAppearance.StatusIcon.WARNING;
@@ -4976,8 +5029,8 @@ public final class MainActivity extends ComponentActivity {
                     icon = PlayerAppearance.StatusIcon.WORKING;
                     break;
                 case DOWNLOAD_FAILED:
-                    status = spaceError == null
-                            ? ui("models.download_error") : displayFailure(spaceError);
+                    status = downloadError == null
+                            ? ui("models.download_error") : displayFailure(downloadError);
                     icon = PlayerAppearance.StatusIcon.ERROR;
                     break;
                 case DELETE_FAILED:
@@ -4986,16 +5039,33 @@ public final class MainActivity extends ComponentActivity {
                     break;
             }
         }
+        if (operation == null && loadError != null) {
+            status = displayFailure(loadError);
+            icon = PlayerAppearance.StatusIcon.ERROR;
+        }
+        String importError = recognition ? work.models.voskImportErrors.get(language) : null;
+        if (importError != null && operation == null) {
+            status += "\n" + displayFailure(importError);
+            icon = PlayerAppearance.StatusIcon.ERROR;
+        }
         LinearLayout row = modelRowDetails(language, status, role, downloaded ? bytes : -1, icon);
         if ((bundled && !downloaded && importFile == null) || operation == OfflineModels.Operation.DOWNLOADING
                 || operation == OfflineModels.Operation.DELETING) return;
         boolean retry = operation == OfflineModels.Operation.DOWNLOAD_FAILED;
         Button menu = iconButton(row, R.drawable.ic_control_more, ui("models.actions", "name", name), false, null);
         menu.setEnabled(enabled);
-        if (!downloaded) addModelStorageShortcut(spaceError);
+        addModelStorageShortcut(downloadError);
         menu.setOnClickListener(anchor -> {
             PlayerPopupMenu popup = new PlayerPopupMenu(anchor, settings);
-            if (!downloaded && !bundled) addModelDownloadItem(popup, retry, download);
+            if (loadError != null) {
+                addModelMenuItem(popup, ui("models.redownload"), R.drawable.ic_control_download,
+                        PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
+                    if (!session.busy) download.run();
+                    return true;
+                });
+            } else if (!downloaded && !bundled) {
+                addModelDownloadItem(popup, retry, download);
+            }
             if (importFile != null) {
                 addModelMenuItem(popup, downloaded ? ui("models.reinstall") : ui("models.import"), R.drawable.ic_control_download,
                         PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
@@ -8036,6 +8106,10 @@ public final class MainActivity extends ComponentActivity {
     @Override
     protected void onPause() {
         appUpdates.pause();
+        if (telegramContent != null) {
+            telegramContent.saveReadingPosition();
+            telegramContent.stopPostSpeech();
+        }
         if (sentenceSplitDialog != null) sentenceSplitDialog.dismiss();
         if (modelVoicePreview != null) modelVoicePreview.stop();
         super.onPause();

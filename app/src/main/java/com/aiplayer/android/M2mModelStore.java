@@ -63,6 +63,7 @@ final class M2mModelStore {
     private final String[] paths;
     private final String[] hashes;
     private final long[] limits;
+    volatile String loadError;
 
     static boolean supportsPair(String source, String target) {
         return ("auto".equals(source) || LANGUAGES.contains(source)) && LANGUAGES.contains(target);
@@ -77,7 +78,7 @@ final class M2mModelStore {
                 large ? "m2m100-1.2b-int8-3efcf0e" : "m2m100-int8-9c374f0"), large);
     }
 
-    private M2mModelStore(File directory, boolean large) {
+    M2mModelStore(File directory, boolean large) {
         this.directory = directory;
         this.large = large;
         name = large ? LARGE_NAME : NAME;
@@ -117,10 +118,58 @@ final class M2mModelStore {
         return true;
     }
 
+    String repairError() {
+        if (loadError != null) return loadError;
+        for (int i = 0; i < paths.length; i++) {
+            File modelFile = file(paths[i]);
+            if (!validFileSize(i, modelFile)) {
+                return UiText.label("models.m2m_integrity_failed", "name", modelFile.getName());
+            }
+        }
+        return null;
+    }
+
+    private boolean validFileSize(int index, File modelFile) {
+        long size = modelFile.length();
+        return modelFile.isFile() && size > 0 && size <= limits[index];
+    }
+
     long installedBytes() {
         long bytes = 0;
         for (String path : paths) bytes += file(path).length();
         return bytes;
+    }
+
+    long partialBytes() {
+        return (installed() ? 0 : installedBytes()) + partialFileBytes(directory);
+    }
+
+    long storedBytes() {
+        return folderBytes(directory) + folderBytes(backup())
+                + folderBytes(new File(directory.getParentFile(), directory.getName() + ".import"));
+    }
+
+    private long folderBytes(File folder) {
+        long bytes = partialFileBytes(folder);
+        for (String path : paths) bytes += new File(folder, new File(path).getName()).length();
+        return bytes;
+    }
+
+    private long partialFileBytes(File folder) {
+        long bytes = 0;
+        for (String path : paths) bytes += new File(folder, new File(path).getName() + ".part").length();
+        return bytes;
+    }
+
+    synchronized void deletePartial() throws IOException {
+        restoreBackup();
+        if (!installed()) {
+            clearFiles(directory);
+            return;
+        }
+        for (String path : paths) {
+            Files.deleteIfExists(new File(directory, new File(path).getName() + ".part").toPath());
+        }
     }
 
     ModelExport exportModel() throws IOException {
@@ -140,10 +189,11 @@ final class M2mModelStore {
         for (int i = 0; i < paths.length; i++) {
             checkCancelled(cancelled);
             File destination = file(paths[i]);
-            if (!destination.isFile()) transfer(i, destination, total, cancelled, progress);
+            if (!validFileSize(i, destination)) transfer(i, destination, total, cancelled, progress);
             total += destination.length();
         }
         progress.update(total, total);
+        loadError = null;
     }
 
     private void transfer(int index, File destination, long completed, BooleanSupplier cancelled,
@@ -186,7 +236,7 @@ final class M2mModelStore {
             checkCancelled(cancelled);
             File destination = file(paths[i]);
             Uri document = selected.get(destination.getName());
-            if (!destination.isFile() && document != null) {
+            if (!validFileSize(i, destination) && document != null) {
                 try (InputStream input = resolver.openInputStream(document)) {
                     if (input == null) throw new IOException(UiText.label("models.read_named_file", "name", destination.getName()));
                     copy(i, destination, input, -1, total, cancelled, progress);
@@ -199,6 +249,8 @@ final class M2mModelStore {
             for (String path : paths) if (!file(path).isFile()) missing.add(file(path).getName());
             throw new IOException(UiText.label("models.files_missing", "names", String.join(", ", missing)));
         }
+        String invalid = repairError();
+        if (invalid != null) throw new IOException(invalid);
         progress.update(total, total);
     }
 
@@ -257,6 +309,7 @@ final class M2mModelStore {
                 throw error;
             }
             clearFiles(backup);
+            loadError = null;
         } finally {
             replacement.delete();
         }
@@ -292,7 +345,8 @@ final class M2mModelStore {
                 throw new IOException(UiText.label("models.m2m_integrity_failed", "name", destination.getName()));
             }
             checkCancelled(cancelled);
-            Files.move(partial.toPath(), destination.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            Files.move(partial.toPath(), destination.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(partial.toPath());
         }
@@ -305,6 +359,7 @@ final class M2mModelStore {
     synchronized void delete() throws IOException {
         clearFiles(backup());
         clearFiles(directory);
+        loadError = null;
     }
 
     private void clearFiles(File folder) throws IOException {

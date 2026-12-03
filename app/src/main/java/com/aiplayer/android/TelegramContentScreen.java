@@ -49,7 +49,21 @@ final class TelegramContentScreen {
     private final Runnable login;
     private final Consumer<VideoSourceResolver.Source> download;
     private final SharedPreferences history;
+    private final TelegramReadingHistory readingHistory;
+    private String readingAccount;
+    private TelegramReadingHistory.Position resumedPosition;
+    private Runnable readingBack;
+    private Runnable refreshReadingHistory;
+    private String speechPost;
+    private String speechKey = "";
+    private int savedSentence;
     private final TelegramPostTranslation postTranslation;
+    private CueSpeech postSpeech;
+    private boolean speechInitialized;
+    private PostTranslationControls readingPost;
+    private List<String> sentences = java.util.Collections.emptyList();
+    private int sentenceIndex;
+    private boolean reading;
     private final ExecutorService network = Executors.newFixedThreadPool(3);
     private final List<Future<?>> jobs = new ArrayList<>();
     private Dialog dialog;
@@ -62,6 +76,7 @@ final class TelegramContentScreen {
     private String pendingPost;
     private int pendingPostOffset;
     private final Map<String, View> postCards = new LinkedHashMap<>();
+    private final java.util.Set<String> detectingPostLanguages = new java.util.HashSet<>();
     private final java.util.Set<String> translatedPosts = new java.util.HashSet<>();
     private final java.util.Set<String> expandedPosts = new java.util.HashSet<>();
     private Consumer<TelegramLink> openPostLink;
@@ -82,6 +97,7 @@ final class TelegramContentScreen {
         this.login = login;
         this.download = download;
         history = activity.getSharedPreferences("telegram_link_history", Context.MODE_PRIVATE);
+        readingHistory = new TelegramReadingHistory(history, HISTORY_LIMIT);
         postTranslation = new TelegramPostTranslation(activity);
     }
 
@@ -126,6 +142,9 @@ final class TelegramContentScreen {
         }
         state.putStringArrayList("translated", new ArrayList<>(translatedPosts));
         state.putStringArrayList("expanded", new ArrayList<>(expandedPosts));
+        state.putString("speechPost", speechPost);
+        state.putString("speechKey", speechKey);
+        state.putInt("speechSentence", savedSentence);
         return state;
     }
 
@@ -145,6 +164,9 @@ final class TelegramContentScreen {
         ArrayList<String> expanded = state.getStringArrayList("expanded");
         if (translated != null) translatedPosts.addAll(translated);
         if (expanded != null) expandedPosts.addAll(expanded);
+        speechPost = state.getString("speechPost");
+        speechKey = state.getString("speechKey", "");
+        savedSentence = state.getInt("speechSentence");
     }
 
     private static Rect postBounds(ScrollView scroll, View card) {
@@ -223,6 +245,9 @@ final class TelegramContentScreen {
         currentAddress = draft;
         remember(draft);
         int request = generation;
+        resolveReadingAccount(account -> {
+            if (generation == request) readingAccount = account;
+        });
         openPostLink = target -> {
             if (valid(request) && !link.url.equals(target.url)) {
                 open(target, () -> open(link, back));
@@ -252,16 +277,33 @@ final class TelegramContentScreen {
                 loadNearEnd.run();
             }
             if (playback != null) playback.checkVisibility();
+            if (readingPost != null) {
+                Rect bounds = postBounds(scroll, readingPost.card);
+                int midpoint = y + scroll.getHeight() / 2;
+                if ((y > oldY && bounds.bottom <= midpoint) || (y < oldY && bounds.top >= midpoint)) {
+                    stopPostSpeech();
+                }
+            }
         });
         LinearLayout body = column(0);
         scroll.addView(body);
         scroll.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
             if (contentScroll != scroll || scroll.getHeight() == 0) return;
             if (pendingPost != null) {
+                if (translatedPosts.contains(pendingPost) && detectingPostLanguages.contains(pendingPost)) return;
                 View card = postCards.get(pendingPost);
                 if (card != null && card.isAttachedToWindow() && card.getHeight() > 0) {
                     int offset = Math.min(pendingPostOffset, card.getHeight() - 1);
-                    scroll.scrollTo(0, postBounds(scroll, card).top + offset);
+                    int target = postBounds(scroll, card).top + offset;
+                    if (resumedPosition != null && target + scroll.getHeight() > body.getHeight()) {
+                        // A standalone post can end before the original channel viewport did.
+                        int minimumHeight = target + scroll.getHeight();
+                        if (body.getMinimumHeight() < minimumHeight) {
+                            body.setMinimumHeight(minimumHeight);
+                            return;
+                        }
+                    }
+                    scroll.scrollTo(0, target);
                     pendingPost = null;
                     pendingScroll = -1;
                 }
@@ -292,6 +334,8 @@ final class TelegramContentScreen {
             addTelegramFallback(content, link);
         } else if (link.isPrivatePost()) {
             loadAccount(link, content, request);
+        } else if (link.url.getPath().matches("/c/[1-9][0-9]{0,12}")) {
+            loadPrivateChannel(link, content, request);
         } else if (link.isInvite()) {
             showInvite(link, content, request);
         } else if (link.isPublicPost() || link.channel != null || link.isBotProfile()) {
@@ -347,7 +391,11 @@ final class TelegramContentScreen {
     private void showPublicPostUnavailable(TelegramLink link, LinearLayout body, int request, Runnable back) {
         body.removeAllViews();
         label(body, activity.ui("telegram.preview_failed"));
-        addTelegramOpenActions(body, activity.ui("common.retry"), link, () -> open(link, back));
+        addResumeFallback(body, back);
+        addTelegramOpenActions(body, activity.ui("common.retry"), link, () -> {
+            if (resumedPosition != null) resumeReading(resumedPosition, back);
+            else open(link, back);
+        });
         action(body, connected() ? activity.ui("telegram.load_with_account") : activity.ui("telegram.connect_account"), () -> {
             if (!valid(request)) return;
             if (connected()) {
@@ -380,9 +428,11 @@ final class TelegramContentScreen {
                 renderPosts(body, result.posts, request, true);
             } else if (denied) {
                 label(body, activity.ui("telegram.no_permission"));
+                addResumeFallback(body, null);
                 action(body, activity.ui("telegram.open_external"), true, () -> activity.openTelegramPost(link.source.url));
             } else {
                 label(body, activity.ui("telegram.account_load_failed"));
+                addResumeFallback(body, null);
                 addTelegramOpenActions(body, activity.ui("common.retry"), link, retry);
             }
         });
@@ -391,6 +441,31 @@ final class TelegramContentScreen {
     private boolean connected() {
         TelegramSessionClient client = session.get();
         return client != null && client.authorizationState() == TelegramAuthorizationFlow.State.READY;
+    }
+
+    private void resolveReadingAccount(Consumer<String> callback) {
+        TelegramSessionClient client = session.get();
+        if (client == null) {
+            callback.accept("guest");
+        } else if (client instanceof TdJsonTelegramSessionClient && connected()) {
+            ((TdJsonTelegramSessionClient) client).readingAccount(id -> {
+                if (session.get() == client && connected() && id > 0) callback.accept(Long.toString(id));
+            });
+        }
+    }
+
+    private void loadPrivateChannel(TelegramLink link, LinearLayout body, int request) {
+        if (!valid(request)) return;
+        body.removeAllViews();
+        if (!(session.get() instanceof TdJsonTelegramSessionClient) || !connected()) {
+            label(body, activity.ui("telegram.connect_for_post"));
+            pendingChannelLoad = () -> loadPrivateChannel(link, body, request);
+            action(body, activity.ui("telegram.connect_account"), login);
+            return;
+        }
+        long channelId = Long.parseLong(link.url.getPath().substring(3));
+        openInvitedChat((TdJsonTelegramSessionClient) session.get(), -1_000_000_000_000L - channelId,
+                link, body, request);
     }
 
     private void showInvite(TelegramLink link, LinearLayout body, int request) {
@@ -609,6 +684,11 @@ final class TelegramContentScreen {
     }
 
     void onReady() {
+        if (refreshReadingHistory != null) refreshReadingHistory.run();
+        int request = generation;
+        resolveReadingAccount(account -> {
+            if (generation == request && currentAddress != null) readingAccount = account;
+        });
         if (pendingChannelLoad != null) {
             Runnable load = pendingChannelLoad;
             pendingChannelLoad = null;
@@ -809,7 +889,7 @@ final class TelegramContentScreen {
                 body.addView(card, params);
                 postCards.put(post.url, card);
                 PostTranslationControls translation = TelegramPostTranslation.hasText(post.text)
-                        ? new PostTranslationControls(post, request) : null;
+                        ? new PostTranslationControls(post, request, card) : null;
                 if (post.video || local != null || translation != null) {
                     LinearLayout header = new LinearLayout(activity);
                     header.setOrientation(LinearLayout.HORIZONTAL);
@@ -1046,6 +1126,7 @@ final class TelegramContentScreen {
     }
 
     private InlinePlayback beginInlinePlayback(android.widget.FrameLayout frame) {
+        stopPostSpeech();
         stopInlinePlayback();
         InlinePlayback inline = new InlinePlayback(frame);
         playback = inline;
@@ -1231,7 +1312,7 @@ final class TelegramContentScreen {
                 player.seekTo(playbackPositions.getOrDefault(link.url.toString(), 0L));
                 player.prepare();
                 layout.post(() -> {
-                    if (playback == inline && inline.visible()) player.play();
+                    if (playback == inline && inline.visible() && !reading) player.play();
                 });
             }
 
@@ -1245,6 +1326,10 @@ final class TelegramContentScreen {
                 if (page != null && !unavailableEmbeds.containsKey(link.url.toString())) action(status, activity.ui("telegram.try_viewer"), () -> {
                     showEmbeddedPlayer(frame, link, page, true);
                 });
+            }
+
+            @Override public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+                if (playWhenReady && playback == inline && reading) stopPostSpeech();
             }
 
             @Override public void onPlaybackStateChanged(int state) {
@@ -1459,15 +1544,32 @@ final class TelegramContentScreen {
             expand.setText(collapsed ? activity.ui("common.collapse") : activity.ui("common.show_more"));
         });
         row.addView(expand, new LinearLayout.LayoutParams(-2, -2));
-        row.addView(new View(activity), new LinearLayout.LayoutParams(0, 0, 1));
         if (translation != null) {
             translation.content = content;
+            android.widget.ImageButton voice = new android.widget.ImageButton(activity);
+            translation.voice = voice;
+            android.util.TypedValue ripple = new android.util.TypedValue();
+            if (activity.getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true)) {
+                voice.setBackgroundResource(ripple.resourceId);
+            }
+            voice.setColorFilter(PlayerAppearance.color(activity, android.R.attr.textColorLink));
+            voice.setScaleType(ImageView.ScaleType.CENTER);
+            voice.setEnabled(false);
+            voice.setOnClickListener(view -> togglePostSpeech(translation));
+            translation.updateVoice();
             translation.action = postTextAction();
             translation.action.setVisibility(View.GONE);
-            row.addView(translation.action, new LinearLayout.LayoutParams(-2, -2));
+            android.widget.FrameLayout translationSlot = new android.widget.FrameLayout(activity);
+            translationSlot.addView(translation.action, new android.widget.FrameLayout.LayoutParams(
+                    -2, -2, android.view.Gravity.END | android.view.Gravity.CENTER_VERTICAL));
+            row.addView(translationSlot, new LinearLayout.LayoutParams(0, -2, 1));
+            row.addView(voice, new LinearLayout.LayoutParams(dp(48), dp(48)));
         }
         card.addView(row, new LinearLayout.LayoutParams(-1, -2));
         if (translation != null) {
+            translation.speechStatus = new TextView(activity);
+            translation.speechStatus.setVisibility(View.GONE);
+            card.addView(translation.speechStatus, new LinearLayout.LayoutParams(-1, -2));
             translation.originalLinks = new TextView(activity);
             translation.originalLinks.setTextSize(settings.textSize(15));
             translation.originalLinks.setPadding(0, 0, 0, dp(8));
@@ -1484,9 +1586,112 @@ final class TelegramContentScreen {
         if (translation != null) translation.initialize();
     }
 
+    private void togglePostSpeech(PostTranslationControls post) {
+        if (!valid(post.request)) return;
+        if (readingPost == post && reading) {
+            reading = false;
+            postSpeech.stop();
+            post.updateVoice();
+            post.showSpeechStatus(speechProgress("telegram.speech_paused"));
+            return;
+        }
+        if (readingPost != post) {
+            stopPostSpeech();
+            if (post.speechLanguage() == null) {
+                post.chooseSource(false);
+                return;
+            }
+            sentences = TelegramSpeechText.sentences(post.content.getText().toString(),
+                    Locale.forLanguageTag(post.speechLanguage()),
+                    android.speech.tts.TextToSpeech.getMaxSpeechInputLength());
+            if (sentences.isEmpty()) return;
+            readingPost = post;
+            String key = post.speechFingerprint();
+            sentenceIndex = post.post.url.equals(speechPost) && key.equals(speechKey)
+                    && savedSentence >= 0 && savedSentence < sentences.size() ? savedSentence : 0;
+        }
+        if (playback != null) playback.pause.run();
+        reading = true;
+        post.updateVoice();
+        if (postSpeech == null) {
+            postSpeech = new CueSpeech(activity, this::postSpeechFailed, () -> {}, () -> {
+                speechInitialized = true;
+                speakPostSentence();
+            });
+        }
+        if (speechInitialized) speakPostSentence();
+        else post.showSpeechStatus(activity.ui("voice.initializing"));
+    }
+
+    private String speechProgress(String key) {
+        return activity.ui(key, "current", String.valueOf(sentenceIndex + 1),
+                "total", String.valueOf(sentences.size()));
+    }
+
+    private void speakPostSentence() {
+        if (!reading || readingPost == null) return;
+        PostTranslationControls post = readingPost;
+        String language = post.speechLanguage();
+        if (!postSpeech.supports(language)) {
+            String name = Locale.forLanguageTag(language).getDisplayLanguage();
+            String message = activity.ui("telegram.speech_voice_missing", "language", name);
+            postSpeechFailed(message);
+            new PlayerAppearance.DialogBuilder(activity, settings).setMessage(message)
+                    .setPositiveButton(activity.ui("settings.open_voice"), (dialog, which) -> activity.openVoiceDataSettings())
+                    .setNegativeButton(activity.ui("common.close"), null).show();
+            return;
+        }
+        post.showSpeechStatus(speechProgress("telegram.speech_progress"));
+        speechPost = post.post.url;
+        speechKey = post.speechFingerprint();
+        savedSentence = sentenceIndex;
+        saveReadingPosition();
+        String voice = AppSettings.voice(activity, Locale.forLanguageTag(language).getLanguage());
+        if (voice.isEmpty()) {
+            List<android.speech.tts.Voice> available = postSpeech.voices(language);
+            if (!available.isEmpty() && !available.get(0).isNetworkConnectionRequired()) {
+                voice = available.get(0).getName();
+            }
+        }
+        postSpeech.preview(sentences.get(sentenceIndex), language, settings.dubbingVolume / 100f,
+                voice, () -> {
+                    if (++sentenceIndex < sentences.size()) speakPostSentence();
+                    else {
+                        speechKey = "";
+                        savedSentence = 0;
+                        saveReadingPosition();
+                        stopPostSpeech();
+                    }
+                });
+    }
+
+    private void postSpeechFailed(String message) {
+        PostTranslationControls post = readingPost;
+        stopPostSpeech();
+        if (post != null) post.showSpeechStatus(message);
+    }
+
+    void stopPostSpeech() {
+        PostTranslationControls post = readingPost;
+        readingPost = null;
+        reading = false;
+        sentences = java.util.Collections.emptyList();
+        if (postSpeech != null) postSpeech.stop();
+        if (post != null) {
+            post.updateVoice();
+            post.showSpeechStatus("");
+        }
+    }
+
     private final class PostTranslationControls {
         private final TelegramPublicContent.Post post;
         private final int request;
+        private final View card;
+        private android.widget.ImageButton voice;
+        private TextView speechStatus;
+        private String speechSource;
+        private String selectedSpeechLanguage;
+        private boolean showingTranslation;
         private TextView content;
         private TextView originalLinks;
         private Button action;
@@ -1494,27 +1699,74 @@ final class TelegramContentScreen {
         private String source;
         private boolean busy;
 
-        PostTranslationControls(TelegramPublicContent.Post post, int request) {
+        PostTranslationControls(TelegramPublicContent.Post post, int request, View card) {
             this.post = post;
             this.request = request;
+            this.card = card;
+            card.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override public void onViewAttachedToWindow(View view) {}
+                @Override public void onViewDetachedFromWindow(View view) {
+                    if (readingPost == PostTranslationControls.this) stopPostSpeech();
+                }
+            });
+        }
+
+        String speechLanguage() {
+            if (showingTranslation) return "vi";
+            if (selectedSpeechLanguage != null) return selectedSpeechLanguage;
+            return source == null ? speechSource : source;
+        }
+
+        String speechFingerprint() {
+            return TelegramPostTranslation.fingerprint(speechLanguage() + "\n" + showingTranslation
+                    + "\n" + post.text + "\n" + content.getText());
+        }
+
+        void updateVoice() {
+            boolean active = readingPost == this;
+            voice.setImageResource(active
+                    ? reading ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play
+                    : R.drawable.ic_control_voice);
+            String label = activity.ui(active
+                    ? reading ? "telegram.speech_pause" : "telegram.speech_resume"
+                    : "transcript.speak");
+            voice.setContentDescription(label);
+            voice.setTooltipText(label);
+        }
+
+        void showSpeechStatus(String message) {
+            speechStatus.setText(message);
+            speechStatus.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
         }
 
         void initialize() {
+            selectedSpeechLanguage = postTranslation.selectedSpeechLanguage(post.url, post.text);
             String selected = postTranslation.selectedSource(post.url, post.text);
             if (selected != null) {
+                voice.setEnabled(true);
                 setSource(selected);
                 return;
             }
+            detectingPostLanguages.add(post.url);
             postTranslation.identify(post.text).addOnCompleteListener(result -> {
                 if (!valid(request)) return;
-                setSource(result.isSuccessful() ? TelegramPostTranslation.supportedCode(result.getResult()) : null);
+                detectingPostLanguages.remove(post.url);
+                String detected = result.isSuccessful() ? result.getResult() : null;
+                speechSource = "und".equals(detected) ? null : detected;
+                voice.setEnabled(true);
+                setSource(TelegramPostTranslation.supportedCode(speechSource));
+                if (post.url.equals(pendingPost)) card.requestLayout();
             });
         }
 
         private void setSource(String language) {
             source = language;
-            if ("vi".equals(source)) return;
+            if ("vi".equals(source)) {
+                translatedPosts.remove(post.url);
+                return;
+            }
             if (source == null) {
+                translatedPosts.remove(post.url);
                 showAction(activity.ui("telegram.choose_translation"), this::chooseSource);
                 return;
             }
@@ -1531,21 +1783,34 @@ final class TelegramContentScreen {
         }
 
         void chooseSource() {
+            chooseSource(true);
+        }
+
+        private void chooseSource(boolean translate) {
             if (busy || !valid(request)) return;
             Locale vietnamese = Locale.forLanguageTag("vi");
             java.text.Collator collator = java.text.Collator.getInstance(vietnamese);
             List<String> languages = new ArrayList<>(
                     com.google.mlkit.nl.translate.TranslateLanguage.getAllLanguages());
-            languages.removeIf(language -> !TelegramPostTranslation.supports(language));
+            if (translate) languages.removeIf(language -> !TelegramPostTranslation.supports(language));
             java.util.function.Function<String, String> name =
                     language -> Locale.forLanguageTag(language).getDisplayLanguage(vietnamese);
             languages.sort((a, b) -> collator.compare(name.apply(a), name.apply(b)));
             String[] names = languages.stream().map(name).toArray(String[]::new);
             postLanguageDialog = new PlayerAppearance.DialogBuilder(activity, settings)
                     .setTitle(activity.ui("telegram.choose_source"))
-                    .setSingleChoiceItems(names, languages.indexOf(source), (picker, which) -> {
+                    .setSingleChoiceItems(names, languages.indexOf(translate ? source : speechLanguage()), (picker, which) -> {
                         picker.dismiss();
                         if (!valid(request)) return;
+                        if (!translate) {
+                            selectedSpeechLanguage = languages.get(which);
+                            postTranslation.selectSpeechLanguage(post.url, post.text, selectedSpeechLanguage);
+                            togglePostSpeech(this);
+                            return;
+                        }
+                        if (readingPost == this) stopPostSpeech();
+                        showSpeechStatus("");
+                        showingTranslation = false;
                         source = languages.get(which);
                         postTranslation.selectSource(post.url, post.text, source);
                         menu.setVisibility(View.VISIBLE);
@@ -1592,6 +1857,9 @@ final class TelegramContentScreen {
         }
 
         private void showTranslation(String translated, boolean show) {
+            if (readingPost == this) stopPostSpeech();
+            showSpeechStatus("");
+            showingTranslation = show;
             if (show) translatedPosts.add(post.url);
             else translatedPosts.remove(post.url);
             setPostText(content, show ? translated : post.text,
@@ -1821,6 +2089,56 @@ final class TelegramContentScreen {
         history.edit().clear().apply();
     }
 
+    void saveReadingPosition() {
+        if (readingAccount == null || contentScroll == null || pendingPost != null) return;
+        int top = contentScroll.getScrollY();
+        int middle = top + contentScroll.getHeight() / 2;
+        Map.Entry<String, View> anchor = null;
+        for (Map.Entry<String, View> entry : postCards.entrySet()) {
+            View card = entry.getValue();
+            if (!card.isAttachedToWindow() || card.getHeight() == 0) continue;
+            Rect bounds = postBounds(contentScroll, card);
+            if (bounds.bottom <= top || bounds.top >= top + contentScroll.getHeight()) continue;
+            if (readingPost != null && readingPost.card == card) {
+                anchor = entry;
+                break;
+            }
+            if (anchor == null || (bounds.top <= middle && bounds.bottom > middle)) anchor = entry;
+        }
+        if (anchor == null) return;
+        String post = anchor.getKey();
+        try {
+            String channel = TelegramReadingHistory.channel(TelegramLink.parse(post));
+            if (channel == null || ("guest".equals(readingAccount) && channel.startsWith("https://t.me/c/"))) return;
+            int offset = Math.max(0, top - postBounds(contentScroll, anchor.getValue()).top);
+            readingHistory.save(readingAccount, new TelegramReadingHistory.Position(channel, post, offset,
+                    expandedPosts.contains(post), translatedPosts.contains(post),
+                    post.equals(speechPost) ? speechKey : "", post.equals(speechPost) ? savedSentence : 0));
+        } catch (Exception invalid) {
+            // Only save posts with a usable Telegram permalink.
+        }
+    }
+
+    private void resumeReading(TelegramReadingHistory.Position position, Runnable back) {
+        open(position.post, back);
+        resumedPosition = position;
+        readingBack = back;
+        pendingPost = position.post;
+        pendingPostOffset = position.offset;
+        if (position.expanded) expandedPosts.add(position.post);
+        if (position.translated) translatedPosts.add(position.post);
+        speechPost = position.post;
+        speechKey = position.speechKey;
+        savedSentence = position.sentence;
+    }
+
+    private void addResumeFallback(LinearLayout body, Runnable back) {
+        TelegramReadingHistory.Position position = resumedPosition;
+        if (position == null) return;
+        action(body, activity.ui("telegram.reading_latest"), () -> open(position.channel,
+                back != null ? back : readingBack != null ? readingBack : this::input));
+    }
+
     private List<String> history() {
         List<String> items = new ArrayList<>();
         try {
@@ -1851,6 +2169,8 @@ final class TelegramContentScreen {
         dismiss();
         List<String> items = history();
         LinearLayout list = column();
+        LinearLayout continueReading = column(0);
+        Runnable historyBack = () -> showHistory(inputDraft);
         for (String url : items) {
             try {
                 TelegramLink link = TelegramLink.parse(url);
@@ -1892,7 +2212,10 @@ final class TelegramContentScreen {
         }
         if (list.getChildCount() == 0) label(list, activity.ui("telegram.no_links"));
         ScrollView scroll = new ScrollView(activity);
-        scroll.addView(list);
+        LinearLayout sections = column();
+        sections.addView(continueReading);
+        sections.addView(list);
+        scroll.addView(sections);
         LinearLayout page = column(0);
         Runnable back = () -> {
             draft = inputDraft;
@@ -1904,6 +2227,29 @@ final class TelegramContentScreen {
         historyDialog.setOnCancelListener(ignored -> back.run());
         dialog = historyDialog;
         historyDialog.show();
+        refreshReadingHistory = () -> resolveReadingAccount(account -> {
+            if (dialog != historyDialog || !historyDialog.isShowing()) return;
+            continueReading.removeAllViews();
+            List<TelegramReadingHistory.Position> positions = readingHistory.list(account);
+            if (positions.isEmpty()) return;
+            label(continueReading, activity.ui("telegram.reading_continue"));
+            for (TelegramReadingHistory.Position position : positions) {
+                LinearLayout entry = column(0);
+                label(entry, position.channel);
+                action(entry, activity.ui("telegram.reading_continue"), true,
+                        () -> resolveReadingAccount(current -> {
+                            if (account.equals(current) && dialog == historyDialog) resumeReading(position, historyBack);
+                        }));
+                action(entry, activity.ui("telegram.reading_latest"),
+                        () -> open(position.channel, historyBack));
+                action(entry, activity.ui("home.remove_history"), () -> {
+                    readingHistory.remove(account, position.channel);
+                    showHistory(inputDraft);
+                });
+                continueReading.addView(entry);
+            }
+        });
+        refreshReadingHistory.run();
     }
 
     static void recordTransfer(Context context, VideoSourceResolver.Source source, String status) {
@@ -1985,6 +2331,8 @@ final class TelegramContentScreen {
     private boolean valid(int request) { return generation == request && dialog != null && dialog.isShowing(); }
 
     private void dismiss() {
+        saveReadingPosition();
+        stopPostSpeech();
         stopInlinePlayback();
         generation++;
         if (postLanguageDialog != null) postLanguageDialog.dismiss();
@@ -1992,9 +2340,17 @@ final class TelegramContentScreen {
         pendingChannelLoad = null;
         contentScroll = null;
         currentAddress = null;
+        readingAccount = null;
+        resumedPosition = null;
+        readingBack = null;
+        refreshReadingHistory = null;
+        speechPost = null;
+        speechKey = "";
+        savedSentence = 0;
         pendingScroll = -1;
         pendingPost = null;
         postCards.clear();
+        detectingPostLanguages.clear();
         translatedPosts.clear();
         expandedPosts.clear();
         openPostLink = null;
@@ -2008,6 +2364,7 @@ final class TelegramContentScreen {
 
     void close() {
         dismiss();
+        if (postSpeech != null) postSpeech.close();
         postTranslation.close();
         playbackPositions.clear();
         unavailableEmbeds.clear();

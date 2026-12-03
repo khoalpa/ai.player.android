@@ -46,8 +46,10 @@ final class OfflineModels {
     private volatile boolean contextCancelRequested;
     boolean contextImporting;
     String voskImportLanguage;
-    String voskImportError;
-    private volatile boolean voskImportCancelled;
+    String voskImportStage;
+    String voskDownloadLanguage;
+    final Map<String, String> voskImportErrors = new HashMap<>();
+    private volatile boolean recognitionCancelled;
     String contextError;
     final Map<String, Operation> recognition = new HashMap<>();
     final Map<String, Operation> translation = new HashMap<>();
@@ -55,7 +57,7 @@ final class OfflineModels {
     boolean translationsLoaded;
     boolean translationQueryFailed;
     int recognitionPercent = -1;
-    final Map<String, String> recognitionSpaceErrors = new HashMap<>();
+    final Map<String, String> recognitionErrors = new HashMap<>();
 
     private final ConnectivityManager connectivity;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -84,8 +86,12 @@ final class OfflineModels {
         return model.large ? largeInstall : standardInstall;
     }
 
-    boolean voskImportCancelling() {
-        return voskImportCancelled;
+    boolean recognitionCancelling() {
+        return recognitionCancelled;
+    }
+
+    long translationModelBytes() {
+        return m2m.storedBytes() + m2mLarge.storedBytes() + standardModel.storedBytes() + lightModel.storedBytes();
     }
 
     void toggleM2mDownload() {
@@ -142,14 +148,15 @@ final class OfflineModels {
         }, model.id + "-download").start();
     }
 
-    void deleteM2mModel(M2mModelStore model) {
+    void deleteM2mModel(M2mModelStore model, boolean partial) {
         M2mInstall install = m2mInstall(model);
         if (install.active) return;
         try {
-            model.delete();
+            if (partial) model.deletePartial();
+            else model.delete();
             install.error = null;
         } catch (java.io.IOException error) {
-            install.error = "Không xóa được " + model.name + ".";
+            install.error = UiText.label("models.delete_failed");
         }
         changed.run();
     }
@@ -219,24 +226,35 @@ final class OfflineModels {
         }, "context-model-download").start();
     }
 
-    void cancelVoskImport() {
-        voskImportCancelled = true;
+    void cancelRecognitionInstall() {
+        if (voskDownloadLanguage == null && voskImportLanguage == null) return;
+        recognitionCancelled = true;
+        vosk.cancel();
         changed.run();
     }
 
-    void importVoskModel(String language, android.content.ContentResolver resolver, android.net.Uri uri) {
+    void importVoskModel(String language, android.content.ContentResolver resolver, android.net.Uri uri,
+                         java.util.function.Consumer<String> completed) {
         if (pending(recognition)) return;
         voskImportLanguage = language;
-        voskImportError = null;
-        voskImportCancelled = false;
+        voskImportStage = null;
+        voskImportErrors.remove(language);
+        recognitionCancelled = false;
+        recognitionErrors.remove(language);
         recognitionPercent = -1;
         recognition.put(language, Operation.DOWNLOADING);
         changed.run();
         vosk.importModel(language, resolver, uri, new VoskModelStore.Callback() {
-            @Override public boolean isCancelled() { return voskImportCancelled; }
+            @Override public boolean isCancelled() { return recognitionCancelled; }
             @Override public void onReady(org.vosk.Model model, String source) { model.close(); }
             @Override public void onStatus(String message) {}
             @Override public void onError(String message) {}
+            @Override public void onModelStage(String stage) {
+                main.post(() -> {
+                    voskImportStage = stage;
+                    changed.run();
+                });
+            }
             @Override public void onDownloadProgress(int percent) {
                 if (percent % 5 == 0) main.post(() -> {
                     recognitionPercent = percent;
@@ -244,19 +262,32 @@ final class OfflineModels {
                 });
             }
         }, error -> main.post(() -> {
-            voskImportError = voskImportCancelled ? null : error;
+            boolean cancelled = recognitionCancelled;
+            String failure = error;
+            if (failure == null && !vosk.isDownloaded(language)) {
+                failure = UiText.label("models.vosk_import_failed");
+            }
+            if (!cancelled && failure != null) voskImportErrors.put(language, failure);
             voskImportLanguage = null;
+            voskImportStage = null;
             recognition.remove(language);
             changed.run();
+            if (!cancelled) completed.accept(failure);
         }));
     }
 
-    void deleteContextModel(ContextModelStore model) {
-        if (contextPending() || !model.installed()) return;
+    void deleteContextModel(ContextModelStore model, boolean partial) {
+        if (contextPending() || (!partial && !model.installed())) return;
         contextOperationModel = model;
-        boolean deleted = model.file.delete();
-        contextOperation = deleted ? null : Operation.DELETE_FAILED;
-        contextError = deleted ? null : "Không xóa được model dịch theo ngữ cảnh.";
+        try {
+            if (partial) model.deletePartial();
+            else java.nio.file.Files.deleteIfExists(model.file.toPath());
+            contextOperation = null;
+            contextError = null;
+        } catch (java.io.IOException error) {
+            contextOperation = Operation.DELETE_FAILED;
+            contextError = UiText.label("models.delete_failed");
+        }
         changed.run();
     }
 
@@ -288,38 +319,51 @@ final class OfflineModels {
 
     void downloadRecognition(String language) {
         if (pending(recognition)) return;
-        recognitionSpaceErrors.remove(language);
+        voskImportErrors.remove(language);
+        recognitionErrors.remove(language);
         if (!hasInternetConnection()) {
             finish(recognition, language, Operation.DOWNLOAD_FAILED);
             return;
         }
+        voskDownloadLanguage = language;
+        voskImportStage = null;
+        recognitionCancelled = false;
         recognitionPercent = -1;
         recognition.put(language, Operation.DOWNLOADING);
         changed.run();
-        vosk.prepare(language, new VoskModelStore.Callback() {
-            @Override public boolean isCancelled() { return false; }
+        vosk.download(language, new VoskModelStore.Callback() {
+            @Override public boolean isCancelled() { return recognitionCancelled; }
+            @Override public void onModelStage(String stage) {
+                main.post(() -> {
+                    voskImportStage = stage;
+                    changed.run();
+                });
+            }
             @Override public void onDownloadProgress(int percent) {
-                if (percent % 10 == 0) main.post(() -> {
+                if (percent % 5 == 0) main.post(() -> {
                     recognitionPercent = percent;
                     changed.run();
                 });
             }
             @Override public void onReady(org.vosk.Model model, String source) {
                 model.close();
-                main.post(() -> finish(recognition, language, null));
             }
             @Override public void onError(String message) {
-                main.post(() -> {
-                    if (StorageSpace.isLowSpace(message)) recognitionSpaceErrors.put(language, message);
-                    finish(recognition, language, Operation.DOWNLOAD_FAILED);
-                });
+                main.post(() -> recognitionErrors.put(language, message));
             }
             @Override public void onStatus(String message) {}
-        });
+        }, () -> main.post(() -> {
+            voskDownloadLanguage = null;
+            voskImportStage = null;
+            if (recognitionCancelled) recognitionErrors.remove(language);
+            finish(recognition, language, recognitionErrors.containsKey(language) ? Operation.DOWNLOAD_FAILED : null);
+        }));
     }
 
     void deleteRecognition(String language) {
         if (pending(recognition)) return;
+        voskImportErrors.remove(language);
+        recognitionErrors.remove(language);
         recognition.put(language, Operation.DELETING);
         changed.run();
         vosk.deleteDownloaded(language, success -> main.post(() ->

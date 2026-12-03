@@ -79,6 +79,14 @@ final class TelegramPostTranslation {
         cache.edit().putString("source:" + url, fingerprint(text) + "\n" + source).apply();
     }
 
+    String selectedSpeechLanguage(String url, String text) {
+        return cachedValue("speech:" + url, text);
+    }
+
+    void selectSpeechLanguage(String url, String text, String language) {
+        cache.edit().putString("speech:" + url, fingerprint(text) + "\n" + language).apply();
+    }
+
     String cached(String url, String text, String source) {
         return cachedValue(source + ":" + url, text);
     }
@@ -139,7 +147,7 @@ final class TelegramPostTranslation {
         });
     }
 
-    private static String fingerprint(String text) {
+    static String fingerprint(String text) {
         try {
             byte[] hash = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
             return android.util.Base64.encodeToString(hash, android.util.Base64.NO_WRAP);

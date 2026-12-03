@@ -1,3 +1,11 @@
+buildscript {
+    // AGP 9.5.3 brings in Bouncy Castle 1.80.2. Keep its companion artifacts aligned.
+    configurations.classpath.resolutionStrategy.force(
+            'org.bouncycastle:bcprov-jdk18on:1.85',
+            'org.bouncycastle:bcpkix-jdk18on:1.85',
+            'org.bouncycastle:bcutil-jdk18on:1.85')
+}
+
 plugins {
     id "com.android.application" version '9.5.3' apply false
 }

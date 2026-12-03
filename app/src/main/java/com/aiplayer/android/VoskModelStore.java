@@ -41,6 +41,11 @@ final class VoskModelStore {
     private volatile HttpURLConnection activeConnection;
     private volatile Callback activeDownload;
     private volatile long deletionVersion;
+    private final java.util.Map<String, String> loadErrors = new java.util.concurrent.ConcurrentHashMap<>();
+
+    String loadError(String language) {
+        return loadErrors.get(specFor(language).assetName);
+    }
 
     void cancel() {
         HttpURLConnection connection = activeConnection;
@@ -99,7 +104,7 @@ final class VoskModelStore {
     }
 
     boolean isDownloaded(String language) {
-        return isModelReady(modelDir(modelKey(language)));
+        return isModelReady(readableModelDir(modelKey(language)));
     }
 
     boolean isBundled(String language) {
@@ -117,8 +122,12 @@ final class VoskModelStore {
         File directory = modelDir(modelKey(language));
         executor.execute(() -> {
             deletionVersion++;
+            File backup = modelBackup(directory);
+            deleteRecursive(backup);
             deleteRecursive(directory);
-            finished.accept(!directory.exists());
+            boolean deleted = !directory.exists() && !backup.exists();
+            if (deleted) loadErrors.remove(directory.getName());
+            finished.accept(deleted);
         });
     }
 
@@ -126,20 +135,8 @@ final class VoskModelStore {
         if (callback.isCancelled()) return;
         ModelSpec spec = specFor(sourceLanguage);
         File modelDir = modelDir(spec.assetName);
-        if (isModelReady(modelDir)) {
-            executor.execute(() -> {
-                try {
-                    checkCancelled(callback);
-                    Model model = new Model(modelDir.getAbsolutePath());
-                    if (callback.isCancelled()) model.close();
-                    else callback.onReady(model, "disk");
-                } catch (Exception ex) {
-                    if (callback.isCancelled()) return;
-                    deleteRecursive(modelDir);
-                    callback.onStatus(UiText.label("models.vosk_retry"));
-                    downloadAndOpen(spec, modelDir, callback);
-                }
-            });
+        if (isModelReady(readableModelDir(spec.assetName))) {
+            executor.execute(() -> openModel(readableModelDir(spec.assetName), spec.assetName, callback, "disk"));
             return;
         }
         if (assetExists(spec.assetName)) {
@@ -165,6 +162,19 @@ final class VoskModelStore {
         executor.execute(() -> downloadAndOpen(spec, modelDir, callback));
     }
 
+    void download(String language, Callback callback, Runnable finished) {
+        ModelSpec spec = specFor(language);
+        executor.execute(() -> {
+            try {
+                File directory = readableModelDir(spec.assetName);
+                if (isModelReady(directory) && loadError(language) == null) openModel(directory, spec.assetName, callback, "disk");
+                else downloadAndOpen(spec, modelDir(spec.assetName), callback);
+            } finally {
+                finished.run();
+            }
+        });
+    }
+
     void close() {
         HttpURLConnection connection = activeConnection;
         if (connection != null) connection.disconnect();
@@ -175,11 +185,13 @@ final class VoskModelStore {
         if (callback.isCancelled()) return;
         callback.onModelStage(null);
         File tempDir = new File(modelDir.getParentFile(), modelDir.getName() + ".tmp");
-        deleteRecursive(tempDir);
-        tempDir.mkdirs();
+        File backup = modelBackup(modelDir);
         HttpURLConnection conn = null;
         try {
             checkCancelled(callback);
+            recoverModelBackup(modelDir, backup);
+            deleteRecursive(tempDir);
+            java.nio.file.Files.createDirectories(tempDir.toPath());
             URL url = new URL(spec.url);
             conn = (HttpURLConnection) url.openConnection();
             activeDownload = callback;
@@ -198,26 +210,26 @@ final class VoskModelStore {
                  ZipInputStream zip = new ZipInputStream(raw)) {
                 extractArchive(zip, tempDir, null, callback);
             }
-            checkCancelled(callback);
             if (!isModelReady(tempDir)) throw new IOException(UiText.label("models.vosk_zip_incomplete"));
-            callback.onModelStage("Nạp model Vosk");
+            checkCancelled(callback);
+            callback.onModelStage("models.vosk_validating");
             callback.onStatus(UiText.label("models.vosk_loading", "model", spec.assetName));
-            deleteRecursive(modelDir);
-            if (!tempDir.renameTo(modelDir)) {
-                throw new IllegalStateException(UiText.label("models.vosk_save_failed"));
+            try {
+                Model validated = new Model(tempDir.getAbsolutePath());
+                validated.close();
+            } catch (IOException | RuntimeException | LinkageError error) {
+                throw new IOException(UiText.label("models.vosk_open_failed", "detail", error.toString()), error);
             }
-            if (!isModelReady(modelDir)) {
-                throw new IllegalStateException(UiText.label("models.vosk_zip_incomplete"));
-            }
-            openModel(modelDir, callback, "download");
+            promoteModel(tempDir, modelDir, backup, callback);
+            openModel(modelDir, spec.assetName, callback, "download");
         } catch (Exception ex) {
-            deleteRecursive(tempDir);
             if (!callback.isCancelled()) {
-                String detail = ex.getMessage();
+                String detail = ex.getMessage() == null ? ex.toString() : ex.getMessage();
                 callback.onError(StorageSpace.isLowSpace(detail) ? detail
                         : UiText.label("models.vosk_download_failed", "detail", detail));
             }
         } finally {
+            deleteRecursive(tempDir);
             activeConnection = null;
             activeDownload = null;
             if (conn != null) conn.disconnect();
@@ -230,14 +242,11 @@ final class VoskModelStore {
         File destination = modelDir(spec.assetName);
         executor.execute(() -> {
             File staging = new File(destination.getParentFile(), destination.getName() + ".tmp");
-            File backup = new File(destination.getParentFile(), destination.getName() + ".backup");
+            File backup = modelBackup(destination);
             String failure = null;
             try {
                 checkCancelled(callback);
-                if (backup.exists()) {
-                    if (!destination.exists()) moveModel(backup, destination);
-                    else deleteRecursive(backup);
-                }
+                recoverModelBackup(destination, backup);
                 deleteRecursive(staging);
                 java.nio.file.Files.createDirectories(staging.toPath());
                 String packageName = downloadPackage(language);
@@ -252,24 +261,19 @@ final class VoskModelStore {
                 }
                 if (!isModelReady(staging)) throw new IOException(UiText.label("models.vosk_zip_incomplete"));
                 checkCancelled(callback);
-                Model validated = new Model(staging.getAbsolutePath());
-                validated.close();
-                checkCancelled(callback);
-                if (destination.exists()) moveModel(destination, backup);
+                callback.onModelStage("models.vosk_validating");
+                android.util.Log.i("VoskModelStore", "Validating imported model " + spec.assetName);
                 try {
-                    moveModel(staging, destination);
-                } catch (IOException error) {
-                    if (backup.exists()) {
-                        try {
-                            moveModel(backup, destination);
-                        } catch (IOException restoreError) {
-                            error.addSuppressed(restoreError);
-                        }
-                    }
-                    throw error;
+                    Model validated = new Model(staging.getAbsolutePath());
+                    validated.close();
+                } catch (IOException | RuntimeException | LinkageError error) {
+                    android.util.Log.w("VoskModelStore", "Could not validate " + spec.assetName, error);
+                    throw new IOException(UiText.label("models.vosk_import_load_failed", "file", packageName), error);
                 }
-                deleteRecursive(backup);
-                deletionVersion++;
+                android.util.Log.i("VoskModelStore", "Validated imported model " + spec.assetName);
+                promoteModel(staging, destination, backup, callback);
+            } catch (java.util.zip.ZipException | java.io.EOFException error) {
+                failure = UiText.label("models.vosk_zip_corrupt", "file", downloadPackage(language));
             } catch (Exception error) {
                 failure = error.getMessage() == null ? UiText.label("models.vosk_import_failed") : error.getMessage();
             } finally {
@@ -277,6 +281,42 @@ final class VoskModelStore {
                 finished.accept(failure);
             }
         });
+    }
+
+    private File readableModelDir(String assetName) {
+        File directory = modelDir(assetName);
+        File backup = modelBackup(directory);
+        return !directory.exists() && backup.isDirectory() ? backup : directory;
+    }
+
+    private static File modelBackup(File destination) {
+        return new File(destination.getParentFile(), destination.getName() + ".backup");
+    }
+
+    private void recoverModelBackup(File destination, File backup) throws IOException {
+        if (!backup.exists()) return;
+        if (!destination.exists()) moveModel(backup, destination);
+        else deleteRecursive(backup);
+    }
+
+    private void promoteModel(File staging, File destination, File backup, Callback callback) throws IOException {
+        checkCancelled(callback);
+        if (destination.exists()) moveModel(destination, backup);
+        try {
+            moveModel(staging, destination);
+        } catch (IOException error) {
+            if (backup.exists()) {
+                try {
+                    moveModel(backup, destination);
+                } catch (IOException restoreError) {
+                    error.addSuppressed(restoreError);
+                }
+            }
+            throw error;
+        }
+        deleteRecursive(backup);
+        loadErrors.remove(destination.getName());
+        deletionVersion++;
     }
 
     private static void moveModel(File from, File to) throws IOException {
@@ -317,16 +357,18 @@ final class VoskModelStore {
         }
     }
 
-    private void openModel(File modelDir, Callback callback, String source) {
+    private void openModel(File modelDir, String assetName, Callback callback, String source) {
         try {
             checkCancelled(callback);
             Model model = new Model(modelDir.getAbsolutePath());
+            loadErrors.remove(assetName);
             if (callback.isCancelled()) model.close();
             else callback.onReady(model, source);
-        } catch (Exception ex) {
+        } catch (Exception | LinkageError ex) {
             if (callback.isCancelled()) return;
-            deleteRecursive(modelDir);
-            callback.onError(UiText.label("models.vosk_open_failed", "detail", ex.getMessage()));
+            String failure = UiText.label("models.vosk_open_failed", "detail", ex.toString());
+            loadErrors.put(assetName, failure);
+            callback.onError(failure);
         }
     }
 
@@ -340,7 +382,7 @@ final class VoskModelStore {
     }
 
     ModelExport exportModel(String language) throws IOException {
-        return ModelExport.vosk(downloadPackage(language), modelDir(modelKey(language)));
+        return ModelExport.vosk(downloadPackage(language), readableModelDir(modelKey(language)));
     }
 
     long installedBytes(String language) {

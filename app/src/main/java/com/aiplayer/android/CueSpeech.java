@@ -27,6 +27,7 @@ final class CueSpeech {
     private String lastLanguage;
     private final Handler main = new Handler(Looper.getMainLooper());
     private String activeUtterance;
+    private Runnable utteranceCompleted;
     private boolean speaking;
     private long utteranceSequence;
 
@@ -74,7 +75,9 @@ final class CueSpeech {
 
             @Override
             public void onStop(String id, boolean interrupted) {
-                finish(id, false);
+                main.post(() -> {
+                    if (id.equals(activeUtterance)) finish(id, utteranceCompleted != null);
+                });
             }
         });
     }
@@ -82,9 +85,12 @@ final class CueSpeech {
     private void finish(String id, boolean failed) {
         main.post(() -> {
             if (!id.equals(activeUtterance)) return;
+            Runnable completed = utteranceCompleted;
+            utteranceCompleted = null;
             activeUtterance = null;
             setSpeaking(false);
             if (failed) status.accept(activity.ui("voice.read_failed"));
+            else if (completed != null) completed.run();
         });
     }
 
@@ -125,12 +131,17 @@ final class CueSpeech {
     }
 
     void preview(String text, String language, float volume, String voiceName) {
+        preview(text, language, volume, voiceName, null);
+    }
+
+    void preview(String text, String language, float volume, String voiceName, Runnable completed) {
         stop();
         if (initializing) {
             status.accept(activity.ui("voice.initializing"));
         } else if (!supports(language) || !selectVoice(language, voiceName)) {
             status.accept(activity.ui("voice.unavailable"));
         } else {
+            utteranceCompleted = completed;
             speak(text, volume);
         }
     }
@@ -196,6 +207,7 @@ final class CueSpeech {
         if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, parameters, activeUtterance)
                 == TextToSpeech.ERROR) {
             activeUtterance = null;
+            utteranceCompleted = null;
             status.accept(activity.ui("voice.read_failed"));
         }
     }
@@ -203,6 +215,7 @@ final class CueSpeech {
     void stop() {
         boolean hadUtterance = activeUtterance != null;
         activeUtterance = null;
+        utteranceCompleted = null;
         if (hadUtterance) engine.stop();
         setSpeaking(false);
         lastCue = null;

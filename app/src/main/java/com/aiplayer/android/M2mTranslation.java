@@ -73,9 +73,16 @@ final class M2mTranslation {
                     checkCancelled();
                     options = new OrtSession.RunOptions();
                 }
+                store.loadError = null;
                 return null;
             } catch (LinkageError error) {
-                throw new IOException(UiText.label("models.m2m_runtime_missing"), error);
+                String detail = UiText.label("models.m2m_runtime_missing");
+                if (!cancelled) store.loadError = detail;
+                throw new IOException(detail, error);
+            } catch (Exception error) {
+                if (!cancelled) store.loadError = error.getMessage() == null
+                        ? UiText.label("models.m2m_open_failed") : error.getMessage();
+                throw error;
             }
         });
     }

@@ -198,6 +198,19 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
         }
     }
 
+    private long readingAccountId;
+
+    void readingAccount(java.util.function.LongConsumer callback) {
+        if (readingAccountId != 0) {
+            callback.accept(readingAccountId);
+            return;
+        }
+        send(request("getMe"), response -> {
+            if ("user".equals(response.optString("@type"))) readingAccountId = response.optLong("id");
+            callback.accept(readingAccountId);
+        });
+    }
+
     private void authRequest(JSONObject request, Completion callback) {
         send(request, response -> {
             if ("error".equals(response.optString("@type")))
