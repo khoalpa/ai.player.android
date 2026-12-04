@@ -1,5 +1,9 @@
 package com.aiplayer.android;
 
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -13,14 +17,6 @@ import javax.net.ssl.HttpsURLConnection;
 final class TelegramVideoSource {
     private static final int MAX_HTML_BYTES = 1024 * 1024;
     private static final Pattern POST = Pattern.compile("/(?:s/)?([A-Za-z0-9_]+/[1-9][0-9]*)/?");
-    private static final String ATTRIBUTES = "(?:[^<>\"']|\"[^\"]*\"|'[^']*')*+";
-    private static final Pattern VIDEO = Pattern.compile("<video\\b(" + ATTRIBUTES + ")>(.*?)</video\\s*>",
-            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-    private static final Pattern SOURCE = Pattern.compile("<source\\b(" + ATTRIBUTES + ")>",
-            Pattern.CASE_INSENSITIVE);
-    private static final Pattern ATTRIBUTE = Pattern.compile(
-            "([^\\s=/'\">]+)(?:\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+)))?");
-
     private TelegramVideoSource() {}
 
     static String resolve(String input) throws IOException {
@@ -36,7 +32,7 @@ final class TelegramVideoSource {
         connection.setRequestProperty("Accept", "text/html");
         try {
             if (connection.getResponseCode() != 200) {
-                throw new IOException("Không mở được bản xem trước Telegram.");
+                throw new IOException("Kh�ng m? du?c b?n xem tru?c Telegram.");
             }
             try (InputStream inputStream = connection.getInputStream()) {
                 ByteArrayOutputStream html = new ByteArrayOutputStream();
@@ -44,7 +40,7 @@ final class TelegramVideoSource {
                 int count;
                 while ((count = inputStream.read(buffer)) != -1) {
                     if (count > MAX_HTML_BYTES - html.size()) {
-                        throw new IOException("Bản xem trước Telegram quá lớn.");
+                        throw new IOException("B?n xem tru?c Telegram qu� l?n.");
                     }
                     html.write(buffer, 0, count);
                 }
@@ -69,42 +65,36 @@ final class TelegramVideoSource {
         Matcher post = POST.matcher(link.getRawPath() == null ? "" : link.getRawPath());
         if (!"https".equalsIgnoreCase(link.getScheme()) || !"t.me".equalsIgnoreCase(link.getHost())
                 || link.getRawUserInfo() != null || link.getPort() != -1 || !post.matches()) {
-            throw new IllegalArgumentException("Hãy nhập liên kết bài đăng Telegram công khai dạng t.me/kenh/123.");
+            throw new IllegalArgumentException("Hay nh?p li�n k?t b�i dang Telegram c�ng khai d?ng t.me/kenh/123.");
         }
         return URI.create("https://t.me/" + post.group(1) + "?embed=1&single=1");
     }
 
     static String extractVideo(String html) {
-        Matcher video = VIDEO.matcher(html);
-        while (video.find()) {
-            String direct = mediaUrl(video.group(1));
+        return extractVideo(Jsoup.parse(html));
+    }
+
+    static String extractVideo(Document document) {
+        for (Element video : document.select("video")) {
+            String direct = mediaUrl(video.attr("src"));
             if (direct != null) return direct;
-            Matcher source = SOURCE.matcher(video.group(2));
-            while (source.find()) {
-                String nested = mediaUrl(source.group(1));
+            for (Element source : video.select("source[src]")) {
+                String nested = mediaUrl(source.attr("src"));
                 if (nested != null) return nested;
             }
         }
         return null;
     }
 
-    private static String mediaUrl(String attributes) {
-        Matcher attribute = ATTRIBUTE.matcher(attributes);
-        while (attribute.find()) {
-            if (!"src".equalsIgnoreCase(attribute.group(1))) continue;
-            String value = attribute.group(2);
-            if (value == null) value = attribute.group(3);
-            if (value == null) value = attribute.group(4);
-            if (value == null) return null;
-            try {
-                URI uri = URI.create(value.replace("&amp;", "&").replace("&#38;", "&"));
-                if ("https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null
-                        && uri.getRawUserInfo() == null && uri.getRawFragment() == null) {
-                    return uri.toASCIIString();
-                }
-            } catch (IllegalArgumentException ignored) {
-                return null;
+    private static String mediaUrl(String value) {
+        try {
+            URI uri = URI.create(value);
+            if ("https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null
+                    && uri.getRawUserInfo() == null && uri.getRawFragment() == null) {
+                return uri.toASCIIString();
             }
+        } catch (IllegalArgumentException ignored) {
+            // A malformed media URL should not prevent checking other sources.
         }
         return null;
     }

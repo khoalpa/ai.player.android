@@ -112,10 +112,10 @@ final class InterfaceLanguages {
 
     void save(Pack pack) throws IOException {
         validate(pack);
-        if (pack.builtIn()) throw new IOException("Built-in language");
+        File target = customPackFile(pack);
         byte[] data = encode(pack);
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Language directory");
-        AtomicFile file = new AtomicFile(new File(directory, pack.id + ".json"));
+        AtomicFile file = new AtomicFile(target);
         FileOutputStream output = file.startWrite();
         try {
             output.write(data);
@@ -129,12 +129,22 @@ final class InterfaceLanguages {
     }
 
     void delete(Pack pack) throws IOException {
-        if (pack.builtIn()) throw new IOException("Built-in language");
-        File file = new File(directory, pack.id + ".json");
+        File file = customPackFile(pack);
         new AtomicFile(file).delete();
         if (file.exists()) throw new IOException("Cannot delete language");
         packs.remove(pack.id);
         if (pack.id.equals(selected.id)) select(english);
+    }
+
+    private File customPackFile(Pack pack) throws IOException {
+        if (!validId(pack.id)) throw new IOException("Invalid language code");
+        if (pack.builtIn()) throw new IOException("Built-in language");
+        File root = directory.getCanonicalFile();
+        File file = new File(root, pack.id + ".json");
+        if (!file.equals(file.getCanonicalFile())) {
+            throw new IOException("Invalid language file path");
+        }
+        return file;
     }
 
     private void validate(Pack pack) throws IOException {

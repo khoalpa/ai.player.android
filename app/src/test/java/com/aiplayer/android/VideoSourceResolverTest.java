@@ -81,6 +81,19 @@ public class VideoSourceResolverTest {
             fail("Thumbnail is not a video");
         } catch (IllegalArgumentException expected) { /* expected */ }
     }
+    @Test public void handlesLongMarkupWithAnUnclosedVideoElement() throws Exception {
+        String html = "<div title='" + "text ".repeat(20_000) + "'></div>"
+                + "<video><source src='https://cdn.example.org/movie.mp4?x=1&#38;y=2'>";
+        assertEquals("https://cdn.example.org/movie.mp4?x=1&y=2",
+                VideoSourceResolver.extractPublicMediaUrl(html));
+    }
+    @Test public void skipsThumbnailAndInvalidWidgetBeforeValidVideo() throws Exception {
+        String html = "<div class='tgme_widget_message_video_thumb' src='https://cdn.example.org/thumb.jpg'></div>"
+                + "<div class='tgme_widget_message_video' src='http://cdn.example.org/movie.mp4'></div>"
+                + "<div class='widget tgme_widget_message_video' src='https://cdn.example.org/movie.mp4'></div>";
+        assertEquals("https://cdn.example.org/movie.mp4",
+                VideoSourceResolver.extractPublicMediaUrl(html));
+    }
     @Test public void rejectsNonVideoPublicEmbed() throws Exception {
         try {
             VideoSourceResolver.extractPublicMediaUrl("<a href=\"https://example.com/video.mp4\">Download</a>");

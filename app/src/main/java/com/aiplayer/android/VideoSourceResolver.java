@@ -1,5 +1,9 @@
 package com.aiplayer.android;
 
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
+
 import java.net.URL;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -56,22 +60,14 @@ final class VideoSourceResolver {
      * Never follow arbitrary page links or attempt to use cookies/authenticated media.
      */
     static String extractPublicMediaUrl(String html) throws Exception {
-        String video = TelegramVideoSource.extractVideo(html);
+        Document document = Jsoup.parse(html);
+        String video = TelegramVideoSource.extractVideo(document);
         if (video != null) return video;
         // Telegram public widgets can place the direct media src on a div.
-        Pattern tags = Pattern.compile("<div\\b[^>]*>", Pattern.CASE_INSENSITIVE);
-        Pattern src = Pattern.compile("\\ssrc\\s*=\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
-        Pattern klass = Pattern.compile("\\sclass\\s*=\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
-        Matcher elements = tags.matcher(html);
-        while (elements.find()) {
-            String tag = elements.group();
-            Matcher classes = klass.matcher(tag);
-            if (!classes.find() ||
-                    !java.util.Arrays.asList(classes.group(1).split("\\s+"))
-                            .contains("tgme_widget_message_video")) continue;
-            Matcher attribute = src.matcher(tag);
-            if (!attribute.find()) continue;
-            String candidate = attribute.group(1).replace("&amp;", "&");
+        for (Element widget : document.select("div[src]")) {
+            if (!widget.classNames().contains("tgme_widget_message_video")) continue;
+            String candidate = widget.attr("src");
+            if (candidate.isEmpty()) continue;
             try {
                 URL url = VideoUrlPolicy.requireHttps(candidate);
                 return url.toExternalForm();
