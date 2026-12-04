@@ -5427,8 +5427,7 @@ public final class MainActivity extends ComponentActivity {
         settingsHeading(updateCard, ui("updates.section"));
         addBuildDetail(updateCard, ui("updates.channel"),
                 DistributionUpdates.channel(), false);
-        androidx.appcompat.widget.SwitchCompat automatic = new androidx.appcompat.widget.SwitchCompat(
-                new android.view.ContextThemeWrapper(this, androidx.appcompat.R.style.ThemeOverlay_AppCompat));
+        android.widget.Switch automatic = new android.widget.Switch(this);
         automatic.setText(ui("updates.automatic"));
         automatic.setTextSize(settings.textSize(14));
         automatic.setMinHeight(dp(48));
