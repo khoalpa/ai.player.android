@@ -133,8 +133,7 @@ final class OfflineModels {
                 if (files == null) model.install(() -> install.cancelled, progress);
                 else model.importFiles(resolver, files, () -> install.cancelled, progress);
             } catch (java.net.UnknownHostException error) {
-                failure = "Mạng hiện tại không phân giải được máy chủ tải model. "
-                        + "Hãy thử Wi-Fi khác hoặc chọn Nhập tệp model.";
+                failure = UiText.label("models.download_host_unreachable");
             } catch (Exception error) {
                 failure = error.getMessage() == null
                         ? UiText.label("models.named_download_failed", "name", model.name) : error.getMessage();

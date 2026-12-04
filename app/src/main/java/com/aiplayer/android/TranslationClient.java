@@ -138,7 +138,7 @@ final class TranslationClient {
     void translateCues(AppSettings settings, List<TranscriptCue> cues,
             List<TranscriptCue> languageSample, Callback callback) {
         if (cues.isEmpty()) {
-            callback.onFinished(0, "Chưa có transcript để dịch.");
+            callback.onFinished(0, UiText.label("task.translation_no_transcript"));
             return;
         }
 
@@ -149,7 +149,7 @@ final class TranslationClient {
                     }
                     String targetLanguage = LanguageUtils.normalizeLanguage(settings.targetLanguage, "vi");
                     if (sourceLanguage == null || TranslateLanguage.fromLanguageTag(sourceLanguage) == null) {
-                        callback.onFinished(0, "Không nhận diện được ngôn ngữ nguồn. Hãy nhập mã nguồn như ja, en, ko, zh.");
+                        callback.onFinished(0, UiText.label("task.translation_source_unknown"));
                         return;
                     }
                     if (sourceLanguage.equals(targetLanguage)) {
@@ -162,18 +162,18 @@ final class TranslationClient {
                             }
                         }
                         callback.onProgress(cues.size(), cues.size(), 0, accepted);
-                        callback.onFinished(accepted, "Nguồn và đích cùng ngôn ngữ, đã giữ nguyên transcript.");
+                        callback.onFinished(accepted, UiText.label("task.translation_same_language"));
                         return;
                     }
                     String languagePair = sourceLanguage + ">" + targetLanguage;
                     if (m2mModel != null) {
                         if (!M2mModelStore.supportsPair(sourceLanguage, targetLanguage)) {
-                            callback.onFinished(0, "M2M100 chưa hỗ trợ cặp ngôn ngữ này. Hãy chọn lại model dịch.");
+                            callback.onFinished(0, UiText.label("models.m2m_pair_unsupported"));
                             return;
                         }
                         if (!ContextModelStore.supported() || !m2mModel.installed()) {
                             callback.onModelUnavailable();
-                            callback.onFinished(0, "Hãy tải " + m2mModel.name + " trong Quản lý model trên Android ARM64.");
+                            callback.onFinished(0, UiText.label("task.translation_m2m_setup", "model", m2mModel.name));
                             return;
                         }
                         m2mEngine = new M2mTranslation(m2mModel);
@@ -210,9 +210,8 @@ final class TranslationClient {
                                     return;
                                 }
                                 callback.onModelUnavailable();
-                                callback.onFinished(0,
-                                        "Chưa có model dịch offline " + sourceLanguage + " -> " + targetLanguage
-                                                + ". Hãy kết nối mạng một lần để tải model, sau đó có thể dịch offline.");
+                                callback.onFinished(0, UiText.label("task.translation_mlkit_setup",
+                                        "source", sourceLanguage, "target", targetLanguage));
                             });
                 })
                 .addOnFailureListener(ex -> {
@@ -423,14 +422,15 @@ final class TranslationClient {
                                             if (closed) return;
                                             Log.w(TAG, "engine=M2M100 recovery=failed", error);
                                             callback.onFinished(state.completed() - state.failed,
-                                                    state.timedOut + " câu quá thời gian. M2M100 không thể phục hồi.");
+                                                    UiText.label("task.translation_m2m_recovery_failed",
+                                                            "count", Integer.toString(state.timedOut)));
                                         });
                                 return;
                             }
                             logSentence(state, index, started, "timeout");
                             callback.onFinished(state.completed() - state.failed,
-                                    state.engine.label + " quá thời gian xử lý câu " + (index + 1)
-                                            + ". Hãy dịch tiếp các câu còn thiếu.");
+                                    UiText.label("task.translation_sentence_timeout", "engine", state.engine.label,
+                                            "number", Integer.toString(index + 1)));
                             return;
                         }
                         logSentence(state, index, started, ex.getClass().getSimpleName());
@@ -445,8 +445,11 @@ final class TranslationClient {
         int completed = state.completed();
         if (state.timedOut > 0) {
             int otherFailures = state.failed - state.timedOut;
-            callback.onFinished(completed - state.failed, state.timedOut + " câu quá thời gian"
-                    + (otherFailures > 0 ? " · " + otherFailures + " câu lỗi khác" : "") + ".");
+            String summary = UiText.label("task.translation_timeout_count", "count", Integer.toString(state.timedOut));
+            if (otherFailures > 0) {
+                summary += " · " + UiText.label("task.translation_other_failures", "count", Integer.toString(otherFailures));
+            }
+            callback.onFinished(completed - state.failed, summary);
             return;
         }
         String summary = UiText.label("task.offline_result",

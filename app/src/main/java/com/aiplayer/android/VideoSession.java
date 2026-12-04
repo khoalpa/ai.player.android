@@ -79,8 +79,8 @@ final class VideoSession {
     private String translationGlossary = "";
     boolean translationModelUnavailable;
     enum Task {
-        TRANSCRIPT("Đang tạo transcript…"),
-        TRANSLATION("Đang dịch…");
+        TRANSCRIPT(UiText.label("task.creating_transcript")),
+        TRANSLATION(UiText.label("task.translating"));
 
         final String runningLabel;
 
@@ -447,8 +447,8 @@ final class VideoSession {
         analysisTranslationTotal = 0;
         finishedQwenResponse = null;
         taskError = "";
-        taskTiming.identify("Tạo transcript · " + VoskModelStore.modelName(model)
-                + " · CPU\nNgôn ngữ · " + language);
+        taskTiming.identify(UiText.label("transcript.create") + " · " + VoskModelStore.modelName(model)
+                + " · CPU\n" + UiText.label("settings.language") + " · " + language);
         timedTranslationTarget = null;
         changed.accept(UiText.label("task.asr_preparing"));
         if (request != revision) return;
@@ -532,7 +532,7 @@ final class VideoSession {
             List<TranscriptCue> result = new ArrayList<>();
             String status;
             try (InputStream input = context.getContentResolver().openInputStream(uri)) {
-                if (input == null) throw new IllegalStateException("Không mở được tệp.");
+                if (input == null) throw new IllegalStateException(UiText.label("player.subtitle_open_failed"));
                 cancellation.register(input);
                 ByteArrayOutputStream content = new ByteArrayOutputStream();
                 byte[] buffer = new byte[8192];
@@ -541,7 +541,7 @@ final class VideoSession {
                     if (request != revision) return;
                     if (count > MAX_SUBTITLE_BYTES - content.size()) {
                         main.post(() -> finishTranscript(request, new ArrayList<>(), language,
-                                "Tệp phụ đề vượt giới hạn 4 MiB.", null));
+                                UiText.label("player.subtitle_file_too_large"), null));
                         return;
                     }
                     content.write(buffer, 0, count);
@@ -1450,7 +1450,7 @@ final class VideoSession {
                     String outcome = contextual.analysisOutcome();
                     int count = storeContextResults(draft, runRows, results, refining[0] || outcome == null);
                     if (outcome != null) analysisOutcome = outcome;
-                    callback.onFinished(count, outcome == null ? "Bản nháp đã sẵn sàng để duyệt" : outcome);
+                    callback.onFinished(count, outcome == null ? UiText.label("task.draft_ready") : outcome);
                 })
                 .addOnFailureListener(error -> {
                     if (request != revision) return;

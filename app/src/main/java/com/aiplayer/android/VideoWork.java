@@ -215,11 +215,14 @@ final class VideoWork {
                           String sourceLanguage, Consumer<PlaybackSessionStore.Snapshot> completed) {
         Uri uri = entry.snapshot.uri;
         transcriptMutation = uri;
+        if (uri.equals(session.videoUri())) session.captionBuffer.prioritize();
         store.removeTranscript(entry, translationOnly, updated -> {
             Runnable finish = () -> {
                 if (updated != null) {
                     discardResults(uri, translationOnly);
-                    if (uri.equals(session.videoUri())) session.open(uri, sourceLanguage, updated);
+                    if (uri.equals(session.videoUri()) && updated.identity.equals(session.identity())) {
+                        session.open(uri, sourceLanguage, updated);
+                    }
                 }
                 transcriptMutation = null;
                 completed.accept(updated);

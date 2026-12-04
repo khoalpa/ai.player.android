@@ -266,6 +266,26 @@ final class PlaybackSessionStore {
         }
     }
 
+    void findStoredTranscript(RecentVideo video, Consumer<StoredTranscript> callback) {
+        IO.execute(() -> {
+            StoredTranscript result = null;
+            synchronized (FILE_LOCK) {
+                SharedPreferences saved = videoPreferences(video.uri);
+                String identity = saved.getString("identity", null);
+                if (identity != null) {
+                    Snapshot snapshot = readSnapshotLocked(video.uri, identity, saved);
+                    if (!snapshot.cues.isEmpty()) {
+                        snapshot.name = video.name == null ? saved.getString("name", fallbackName(video.uri)) : video.name;
+                        long translationBytes = legacyTranslationBytes().getOrDefault(video.uri.toString(), 0L);
+                        result = storedTranscript(snapshot, saved, translationBytes);
+                    }
+                }
+            }
+            StoredTranscript found = result;
+            main.post(() -> callback.accept(found));
+        });
+    }
+
     void loadStoredTranscript(Snapshot requested, Consumer<Snapshot> callback) {
         IO.execute(() -> {
             Snapshot snapshot;
@@ -283,18 +303,7 @@ final class PlaybackSessionStore {
             File[] files = videoPreferenceFiles();
             List<RecentVideo> recent = recentVideos();
             if (files != null) synchronized (FILE_LOCK) {
-                java.util.Map<String, Long> sentenceTranslations = new java.util.HashMap<>();
-                SharedPreferences sentences = context.getSharedPreferences(
-                        SentenceTranscriptEdits.PREFERENCES, Context.MODE_PRIVATE);
-                for (java.util.Map.Entry<String, ?> entry : sentences.getAll().entrySet()) {
-                    String key = entry.getKey();
-                    int separator = key.indexOf('\n');
-                    if (separator >= 0 && key.indexOf('\n', separator + 1) >= 0
-                            && entry.getValue() instanceof String && !((String) entry.getValue()).trim().isEmpty()) {
-                        long bytes = ((String) entry.getValue()).getBytes(StandardCharsets.UTF_8).length;
-                        sentenceTranslations.merge(key.substring(0, separator), bytes, Long::sum);
-                    }
-                }
+                Map<String, Long> sentenceTranslations = legacyTranslationBytes();
                 for (File file : files) {
                     String filename = file.getName();
                     SharedPreferences saved = context.getSharedPreferences(
@@ -309,15 +318,34 @@ final class PlaybackSessionStore {
                     for (RecentVideo video : recent) {
                         if (uri.equals(video.uri) && video.name != null) snapshot.name = video.name;
                     }
-                    long bytes = transcriptFile(uri).getBaseFile().length();
-                    if (bytes == 0) bytes = saved.getString("cues", "").getBytes(StandardCharsets.UTF_8).length;
-                    result.add(new StoredTranscript(snapshot, bytes,
-                            sentenceTranslations.getOrDefault(uri.toString(), 0L)));
+                    result.add(storedTranscript(snapshot, saved, sentenceTranslations.getOrDefault(uri.toString(), 0L)));
                 }
             }
             result.sort(java.util.Comparator.comparingLong((StoredTranscript entry) -> entry.bytes).reversed());
             main.post(() -> callback.accept(result));
         });
+    }
+
+    private Map<String, Long> legacyTranslationBytes() {
+        Map<String, Long> counts = new java.util.HashMap<>();
+        SharedPreferences sentences = context.getSharedPreferences(
+                SentenceTranscriptEdits.PREFERENCES, Context.MODE_PRIVATE);
+        for (Map.Entry<String, ?> entry : sentences.getAll().entrySet()) {
+            String key = entry.getKey();
+            int separator = key.indexOf('\n');
+            if (separator >= 0 && key.indexOf('\n', separator + 1) >= 0
+                    && entry.getValue() instanceof String && !((String) entry.getValue()).trim().isEmpty()) {
+                long bytes = ((String) entry.getValue()).getBytes(StandardCharsets.UTF_8).length;
+                counts.merge(key.substring(0, separator), bytes, Long::sum);
+            }
+        }
+        return counts;
+    }
+
+    private StoredTranscript storedTranscript(Snapshot snapshot, SharedPreferences saved, long translationBytes) {
+        long bytes = transcriptFile(snapshot.uri).getBaseFile().length();
+        if (bytes == 0) bytes = saved.getString("cues", "").getBytes(StandardCharsets.UTF_8).length;
+        return new StoredTranscript(snapshot, bytes, translationBytes);
     }
 
     void removeTranscript(StoredTranscript entry, boolean translationOnly, Consumer<Snapshot> callback) {

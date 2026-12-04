@@ -614,7 +614,7 @@ public final class MainActivity extends ComponentActivity {
 
         if (home != null) home.close();
         home = new PlayerHomeView(this, settings, this::showVideoSources,
-                this::resumeRecentVideo, this::removeRecentHistory);
+                this::resumeRecentVideo, this::showRecentVideoOptions);
         empty = home;
         surface.addView(empty, new FrameLayout.LayoutParams(-1, -1));
 
@@ -1380,6 +1380,47 @@ public final class MainActivity extends ComponentActivity {
                 uri -> sessionStore.savedStatus(uri, target),
                 uri -> uri.equals(session.videoUri()) ? session.recentStatus(target) : null);
         updateHomeTask();
+    }
+
+    private void showRecentVideoOptions(View anchor, PlaybackSessionStore.RecentVideo video) {
+        if (video.uri.equals(currentVideo) && video.uri.equals(session.videoUri())
+                && !transcriptTaskRunning(video.uri)) {
+            savePlaybackSession();
+        }
+        anchor.setEnabled(false);
+        sessionStore.findStoredTranscript(video, entry -> {
+            anchor.setEnabled(true);
+            if (destroyed || !anchor.isAttachedToWindow() || !anchor.isShown()) return;
+            PlayerPopupMenu menu = new PlayerPopupMenu(anchor, settings);
+            menu.add(ui("home.remove_history")).setOnMenuItemClickListener(item -> {
+                removeRecentHistory(video.uri);
+                return true;
+            });
+            if (entry != null) {
+                boolean enabled = work.transcriptMutation() == null && !transcriptTaskRunning(video.uri);
+                if (entry.translated) {
+                    addRecentTranscriptRemoval(menu, entry, "transcript.delete_translation", true, enabled);
+                }
+                addRecentTranscriptRemoval(menu, entry, "stored.delete_all", false, enabled);
+            }
+            menu.show();
+        });
+    }
+
+    private void addRecentTranscriptRemoval(PlayerPopupMenu menu, PlaybackSessionStore.StoredTranscript entry,
+                                            String actionKey, boolean translationOnly, boolean enabled) {
+        menu.add(1, PlayerAppearance.dangerLabel(this, ui(actionKey))).setEnabled(enabled)
+                .setOnMenuItemClickListener(item -> {
+                    if (transcriptDeletionBlocked(entry.snapshot.uri)) return true;
+                    String title = ui(!translationOnly && !entry.translated ? "stored.delete_transcript" : actionKey);
+                    String detail = translationOnly ? "recent.delete_translation_detail"
+                            : entry.translated ? "recent.delete_all_detail" : "recent.delete_transcript_detail";
+                    String success = translationOnly ? "recent.translation_deleted"
+                            : entry.translated ? "recent.transcript_and_translation_deleted" : "recent.transcript_deleted";
+                    showTranscriptRemovalConfirmation(entry, translationOnly, title,
+                            entry.snapshot.name + "\n\n" + ui(detail), success, () -> {});
+                    return true;
+                });
     }
 
     private void showVideoHistory() {
@@ -3163,6 +3204,7 @@ public final class MainActivity extends ComponentActivity {
         guideSection(form, ui("interface.title"), ui("guide.interface_language"), false);
         guideSection(form, ui("guide.videos_title"), ui("guide.videos"), false);
         guideSection(form, ui("guide.captions_title"), ui("guide.captions"), false);
+        guideSection(form, ui("player.buffer_before_play"), ui("guide.caption_buffer"), false);
         guideSection(form, ui("guide.offline_title"), ui("guide.offline"), false);
         guideSection(form, ui("guide.manual_title"), ui("guide.manual"), false);
         guideSection(form, ui("guide.improve_title"), ui("guide.improve"), false);
@@ -3972,7 +4014,7 @@ public final class MainActivity extends ComponentActivity {
         controls.addView(summary);
         Spinner mode = new Spinner(this);
         mode.setPopupBackgroundDrawable(PlayerAppearance.popupBackground(this));
-        String[] modes = {ui("stored.bilingual"), "Transcript", ui("transcript.translated")};
+        String[] modes = {ui("stored.bilingual"), ui("transcript.label"), ui("transcript.translated")};
         ArrayAdapter<String> modesAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, modes);
         modesAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         mode.setAdapter(modesAdapter);
@@ -4197,12 +4239,17 @@ public final class MainActivity extends ComponentActivity {
         });
     }
 
+    private boolean transcriptTaskRunning(Uri uri) {
+        return uri.equals(session.videoUri()) && (session.busy
+                || improvementRunning(false) || improvementRunning(true));
+    }
+
     private boolean transcriptDeletionBlocked(Uri uri) {
         if (work.transcriptMutation() != null) {
             storageMessage(ui("storage.transcript_updating"));
             return true;
         }
-        if (uri.equals(session.videoUri()) && session.busy) {
+        if (transcriptTaskRunning(uri)) {
             storageMessage(ui("storage.video_task_running"));
             return true;
         }
@@ -4354,10 +4401,20 @@ public final class MainActivity extends ComponentActivity {
         long estimate = translationOnly ? entry.snapshot.cues.stream().mapToLong(cue ->
                 org.json.JSONObject.quote(cue.targetText).getBytes(java.nio.charset.StandardCharsets.UTF_8).length - 2
         ).sum() + entry.sentenceTranslationBytes : entry.bytes;
+        String message = entry.snapshot.name + "\n" + ui("models.reclaim_size", "size", storageSize(estimate))
+                + (translationOnly ? "\n" + ui("stored.keep_original") : "");
+        showTranscriptRemovalConfirmation(entry, translationOnly, action, message, "stored.deleted", () -> {
+            if (settingsScreen == page) showTranscriptStorage();
+        });
+    }
+
+    private void showTranscriptRemovalConfirmation(PlaybackSessionStore.StoredTranscript entry,
+                                                   boolean translationOnly, String action, String message,
+                                                   String successKey, Runnable refresh) {
         new PlayerAppearance.DialogBuilder(this, settings)
-                .positiveRole(PlayerAppearance.ButtonRole.CONFIRM_DELETE).setTitle(action + "?")
-                .setMessage(entry.snapshot.name + "\n" + ui("models.reclaim_size", "size", storageSize(estimate))
-                        + (translationOnly ? "\n" + ui("stored.keep_original") : ""))
+                .positiveRole(PlayerAppearance.ButtonRole.CONFIRM_DELETE)
+                .setTitle(ui("stored.delete_confirm_title", "action", action))
+                .setMessage(message)
                 .setNegativeButton(ui("common.cancel"), null)
                 .setPositiveButton(ui("common.delete"), (dialog, which) -> {
                     Uri uri = entry.snapshot.uri;
@@ -4365,8 +4422,8 @@ public final class MainActivity extends ComponentActivity {
                     work.removeTranscript(entry, translationOnly, settings.sourceLanguage, updated -> {
                         if (destroyed) return;
                         updateResumeVideo();
-                        storageMessage(updated == null ? ui("stored.delete_failed") : ui("stored.deleted"));
-                        if (settingsScreen == page) showTranscriptStorage();
+                        storageMessage(ui(updated == null ? "stored.delete_failed" : successKey));
+                        refresh.run();
                     });
                 }).show();
     }

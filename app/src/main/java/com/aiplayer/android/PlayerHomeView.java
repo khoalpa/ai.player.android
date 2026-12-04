@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.ToLongFunction;
@@ -54,7 +55,7 @@ final class PlayerHomeView extends ScrollView {
     private final ImageButton taskStatusAction;
     private final ImageButton taskResultAction;
     private final Consumer<Uri> playRecent;
-    private final Consumer<Uri> removeRecent;
+    private final BiConsumer<View, PlaybackSessionStore.RecentVideo> recentOptions;
     private final ExecutorService previews = Executors.newSingleThreadExecutor();
     private final ExecutorService durations = Executors.newFixedThreadPool(3);
     private final List<Future<?>> previewRequests = new ArrayList<>();
@@ -63,11 +64,11 @@ final class PlayerHomeView extends ScrollView {
     private boolean closed;
 
     PlayerHomeView(MainActivity context, AppSettings settings, Runnable open,
-                   Consumer<Uri> playRecent, Consumer<Uri> removeRecent) {
+                   Consumer<Uri> playRecent, BiConsumer<View, PlaybackSessionStore.RecentVideo> recentOptions) {
         super(context);
         this.settings = settings;
         this.playRecent = playRecent;
-        this.removeRecent = removeRecent;
+        this.recentOptions = recentOptions;
         setVerticalScrollBarEnabled(false);
         LinearLayout content = column();
         content.setPadding(dp(HORIZONTAL_INSET_DP), dp(PlayerAppearance.GROUP_GAP_DP), dp(HORIZONTAL_INSET_DP), dp(HORIZONTAL_INSET_DP));
@@ -318,14 +319,7 @@ final class PlayerHomeView extends ScrollView {
         actions.setGravity(Gravity.CENTER);
         actions.setContentDescription(ui("home.recent_options"));
         actions.setFocusable(true);
-        actions.setOnClickListener(anchor -> {
-            PlayerPopupMenu menu = new PlayerPopupMenu(anchor, settings);
-            menu.add(ui("home.remove_history")).setOnMenuItemClickListener(item -> {
-                removeRecent.accept(video.uri);
-                return true;
-            });
-            menu.show();
-        });
+        actions.setOnClickListener(anchor -> recentOptions.accept(anchor, video));
         card.addView(actions, new LinearLayout.LayoutParams(dp(48), dp(48)));
         details.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
 

@@ -281,7 +281,7 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
     private void authRequest(JSONObject request, Completion callback) {
         send(request, response -> {
             if ("error".equals(response.optString("@type")))
-                callback.finished(messageError(response, "Telegram từ chối yêu cầu"));
+                callback.finished(messageError(response, UiText.label("telegram.request_rejected")));
             else if (!"ok".equals(response.optString("@type")))
                 callback.finished(UiText.label("telegram.no_confirmation"));
             else callback.finished(null);
@@ -342,7 +342,7 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
             search.put("username", publicChannel);
             send(search, chat -> {
                 if (!"chat".equals(chat.optString("@type"))) {
-                    callback.finished(null, messageError(chat, "Không tìm thấy kênh"));
+                    callback.finished(null, messageError(chat, UiText.label("telegram.channel_not_found")));
                     return;
                 }
                 try {
@@ -352,10 +352,10 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
                     get.put("message_id", tdlibMessageId);
                     send(get, message -> onMessage(message, callback));
                 } catch (Exception error) {
-                    callback.finished(null, "Không đọc được ID bài đăng");
+                    callback.finished(null, UiText.label("telegram.post_id_unreadable"));
                 }
             });
-        } catch (Exception error) { callback.finished(null, "Liên kết Telegram không hợp lệ"); }
+        } catch (Exception error) { callback.finished(null, UiText.label("telegram.invalid_link")); }
     }
 
     @Override public void downloadPrivateMessageVideo(String postUrl, MessageVideoResult callback) {
@@ -366,12 +366,12 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
         try {
             TelegramLink link = TelegramLink.parse(postUrl);
             if (link.isComment() || (!link.isPublicPost() && !link.isPrivatePost())) {
-                callback.finished(null, "Liên kết này chưa hỗ trợ phát video qua TDLib.");
+                callback.finished(null, UiText.label("telegram.tdlib_link_unsupported"));
                 return;
             }
             resolveMessageVideo(link.url.toString(), callback, true);
         } catch (Exception error) {
-            callback.finished(null, "Liên kết Telegram không hợp lệ");
+            callback.finished(null, UiText.label("telegram.invalid_link"));
         }
     }
 
@@ -400,7 +400,7 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
                 }
             });
         } catch (Exception error) {
-            callback.finished(null, "Liên kết Telegram không hợp lệ");
+            callback.finished(null, UiText.label("telegram.invalid_link"));
         }
     }
 
@@ -807,7 +807,7 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
 
     private void onMessage(JSONObject message, MessageVideoResult callback) {
         if (!"message".equals(message.optString("@type"))) {
-            callback.finished(null, messageError(message, "Không truy cập được bài đăng"));
+            callback.finished(null, messageError(message, UiText.label("telegram.post_access_failed")));
             return;
         }
         if (message.has("can_be_saved")) {
@@ -835,7 +835,7 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
     private void downloadVideoFile(JSONObject message, MessageVideoResult callback, boolean playback) {
         if (callback.isCancelled()) return;
         if (!running || flow.state() != TelegramAuthorizationFlow.State.READY || logoutCompletion != null) {
-            callback.finished(null, "Phiên Telegram không còn sẵn sàng");
+            callback.finished(null, UiText.label("telegram.session_closed"));
             return;
         }
         JSONObject content = message.optJSONObject("content");
@@ -860,12 +860,12 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
         }
         long size = Math.max(file.optLong("size", 0), file.optLong("expected_size", 0));
         if (size > LIMIT_BYTES) {
-            callback.finished(null, "Video vượt giới hạn 2 GB");
+            callback.finished(null, UiText.label("telegram.video_download_too_large"));
             return;
         }
         int id = file.optInt("id", -1);
         if (id <= 0) {
-            callback.finished(null, "Video không có file ID");
+            callback.finished(null, UiText.label("telegram.video_file_id_missing"));
             return;
         }
         if (size > 0) {
@@ -881,7 +881,7 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
             }
         }
         if (downloads.putIfAbsent(id, callback) != null) {
-            callback.finished(null, "Video đang được tải trong một thao tác khác. Hãy thử lại sau.");
+            callback.finished(null, UiText.label("telegram.video_download_busy"));
             return;
         }
         try {
@@ -893,12 +893,12 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
             request.put("synchronous", false);
             send(request, result -> {
                 if ("error".equals(result.optString("@type"))) {
-                    if (downloads.remove(id, callback)) callback.finished(null, messageError(result, "Không tải được tệp"));
+                    if (downloads.remove(id, callback)) callback.finished(null, messageError(result, UiText.label("telegram.file_download_failed")));
                 } else onFile(result);
             });
         } catch (Exception error) {
             downloads.remove(id, callback);
-            callback.finished(null, "Không thể gửi yêu cầu tải video");
+            callback.finished(null, UiText.label("telegram.video_download_request_failed"));
         }
     }
 
@@ -909,7 +909,7 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
         if (callback == null) return;
         if (Math.max(file.optLong("size", 0), file.optLong("expected_size", 0)) > LIMIT_BYTES) {
             if (!downloads.remove(id, callback)) return;
-            main.post(() -> callback.finished(null, "Video vượt giới hạn 2 GB"));
+            main.post(() -> callback.finished(null, UiText.label("telegram.video_download_too_large")));
             return;
         }
         JSONObject local = file.optJSONObject("local");
@@ -948,13 +948,13 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
 
     @Override public void logoutAndClearSession(Completion callback) {
         if (!running || !nativeLoaded || logoutCompletion != null) {
-            callback.finished("Không thể xác nhận đăng xuất ở trạng thái hiện tại");
+            callback.finished(UiText.label("telegram.sign_out_state_invalid"));
             return;
         }
         logoutCompletion = callback;
         send(request("logOut"), response -> {
             if (!"ok".equals(response.optString("@type"))) {
-                finishLogout(messageError(response, "Đăng xuất thất bại"));
+                finishLogout(messageError(response, UiText.label("telegram.sign_out_error")));
             }
         });
     }
