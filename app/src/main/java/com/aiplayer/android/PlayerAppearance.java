@@ -3,6 +3,7 @@ package com.aiplayer.android;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.res.Resources;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
@@ -194,6 +195,19 @@ final class PlayerAppearance {
     private static final int[] DEFAULT = {};
 
     private PlayerAppearance() {}
+
+    static Resources.Theme theme(Context context, boolean light) {
+        Resources.Theme theme = context.getResources().newTheme();
+        theme.applyStyle(light ? R.style.AppThemeLight : R.style.AppTheme, true);
+        return theme;
+    }
+
+    static Drawable popupBackground(Context context) {
+        GradientDrawable background = (GradientDrawable) context
+                .getDrawable(R.drawable.player_menu_background).mutate();
+        background.setColor(color(context, android.R.attr.colorBackgroundFloating));
+        return background;
+    }
 
     static int color(Context context, int attribute) {
         TypedValue value = new TypedValue();
@@ -425,6 +439,7 @@ final class PlayerAppearance {
             TextView heading = (TextView) title;
             heading.setSingleLine(false);
             heading.setTextSize(settings.textSize(20));
+            heading.setTextColor(color(dialog.getContext(), android.R.attr.textColorPrimary));
         }
         TextView message = dialog.findViewById(android.R.id.message);
         if (message != null) message.setTextSize(settings.textSize(16));

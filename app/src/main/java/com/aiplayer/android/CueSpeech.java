@@ -30,6 +30,8 @@ final class CueSpeech {
     private Runnable utteranceCompleted;
     private boolean speaking;
     private long utteranceSequence;
+    private String synthesisId;
+    private Consumer<Boolean> synthesisFinished;
 
     CueSpeech(MainActivity context, Consumer<String> status) {
         this(context, status, () -> {});
@@ -84,6 +86,13 @@ final class CueSpeech {
 
     private void finish(String id, boolean failed) {
         main.post(() -> {
+            if (id.equals(synthesisId)) {
+                Consumer<Boolean> finished = synthesisFinished;
+                synthesisId = null;
+                synthesisFinished = null;
+                finished.accept(!failed);
+                return;
+            }
             if (!id.equals(activeUtterance)) return;
             Runnable completed = utteranceCompleted;
             utteranceCompleted = null;
@@ -92,6 +101,44 @@ final class CueSpeech {
             if (failed) status.accept(activity.ui("voice.read_failed"));
             else if (completed != null) completed.run();
         });
+    }
+
+    boolean synthesizeOffline(String text, String language, String voiceName, java.io.File file,
+                              Consumer<Boolean> finished) {
+        if (!supports(language) || synthesisId != null) return false;
+        Voice selected = offlineVoice(language, voiceName);
+        if (selected == null || engine.setVoice(selected) != TextToSpeech.SUCCESS) return false;
+        String id = "buffer-" + ++utteranceSequence;
+        if (engine.synthesizeToFile(text, new Bundle(), file, id) == TextToSpeech.ERROR) return false;
+        synthesisId = id;
+        synthesisFinished = finished;
+        return true;
+    }
+
+    boolean supportsOffline(String language) {
+        return supports(language) && offlineVoice(language, "") != null;
+    }
+
+    boolean isInitializing() { return initializing; }
+
+    private Voice offlineVoice(String language, String voiceName) {
+        Voice selected = null;
+        for (Voice voice : voices(language)) {
+            if (voice.isNetworkConnectionRequired()) continue;
+            if (selected == null) selected = voice;
+            if (voice.getName().equals(voiceName)) {
+                selected = voice;
+                break;
+            }
+        }
+        return selected;
+    }
+
+    void cancelSynthesis() {
+        if (synthesisId == null) return;
+        synthesisId = null;
+        synthesisFinished = null;
+        engine.stop();
     }
 
     boolean isSpeaking() {
@@ -225,6 +272,7 @@ final class CueSpeech {
         closed = true;
         ready = false;
         stop();
+        cancelSynthesis();
         engine.shutdown();
     }
 }

@@ -85,6 +85,8 @@ final class AppSettings {
     String targetLanguage = "vi";
     int sourceVolume = DEFAULT_SOURCE_VOLUME;
     int dubbingVolume = DEFAULT_DUBBING_VOLUME;
+    boolean automaticCaptionBuffer;
+    int captionPrebufferSeconds;
     int subtitleSize = 16;
     SubtitleColor subtitleColor = SubtitleColor.WHITE;
     SubtitleBackground subtitleBackground = SubtitleBackground.BLACK;
@@ -126,6 +128,9 @@ final class AppSettings {
         settings.targetLanguage = prefs.getString(TARGET_LANGUAGE, settings.targetLanguage);
         settings.sourceVolume = prefs.getInt("sourceVolume", settings.sourceVolume);
         settings.dubbingVolume = prefs.getInt("dubbingVolume", settings.dubbingVolume);
+        settings.automaticCaptionBuffer = prefs.getBoolean("automaticCaptionBuffer", false);
+        settings.captionPrebufferSeconds = CaptionBufferReadiness.prebufferSeconds(
+                prefs.getInt("captionPrebufferSeconds", 0));
         settings.subtitleSize = prefs.getInt("subtitleSize", settings.subtitleSize);
         settings.subtitleColor = SubtitleColor.fromArgb(prefs.getInt("subtitleColor", SubtitleColor.WHITE.argb));
         settings.subtitleBackground = SubtitleBackground.fromArgb(
@@ -159,6 +164,8 @@ final class AppSettings {
                 .putString(TARGET_LANGUAGE, targetLanguage)
                 .putInt("sourceVolume", sourceVolume)
                 .putInt("dubbingVolume", dubbingVolume)
+                .putBoolean("automaticCaptionBuffer", automaticCaptionBuffer)
+                .putInt("captionPrebufferSeconds", captionPrebufferSeconds)
                 .putInt("subtitleSize", subtitleSize)
                 .putInt("subtitleColor", subtitleColor.argb)
                 .putInt("subtitleBackground", subtitleBackground.argb)

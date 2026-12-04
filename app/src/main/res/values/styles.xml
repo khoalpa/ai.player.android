@@ -6,8 +6,11 @@
     <style name="PlayerDialogRows">
         <item name="android:listPreferredItemHeightSmall">48dp</item>
     </style>
-    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+    <style name="AppTheme" parent="AppThemeDarkBase" />
+    <style name="AppThemeLight" parent="AppThemeLightBase" />
+    <style name="AppThemeDarkBase" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
+        <item name="android:forceDarkAllowed">false</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:statusBarColor">@color/ai_background</item>
         <item name="android:navigationBarColor">@color/ai_background</item>
@@ -35,8 +38,9 @@
         <item name="playerIconSuccess">#7CDDA0</item>
         <item name="playerIconWarning">#FFD487</item>
     </style>
-    <style name="AppThemeLight" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <style name="AppThemeLightBase" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
+        <item name="android:forceDarkAllowed">false</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:statusBarColor">#F5F6F8</item>
         <item name="android:navigationBarColor">#172033</item>

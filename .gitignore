@@ -8,6 +8,13 @@ app/build/
 !.idea/dictionaries/
 .idea/dictionaries/*
 !.idea/dictionaries/AIPlayer.xml
+!.idea/scopes/
+.idea/scopes/*
+!.idea/scopes/Vietnamese_README.xml
+!.idea/inspectionProfiles/
+.idea/inspectionProfiles/*
+!.idea/inspectionProfiles/Project_Default.xml
+!.idea/inspectionProfiles/profiles_settings.xml
 
 # Local rollback copies for AI Themes
 .theme-backups/

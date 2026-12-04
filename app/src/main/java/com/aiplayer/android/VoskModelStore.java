@@ -132,6 +132,10 @@ final class VoskModelStore {
     }
 
     void prepare(String sourceLanguage, Callback callback) {
+        prepare(sourceLanguage, true, callback);
+    }
+
+    void prepare(String sourceLanguage, boolean allowDownload, Callback callback) {
         if (callback.isCancelled()) return;
         ModelSpec spec = specFor(sourceLanguage);
         File modelDir = modelDir(spec.assetName);
@@ -151,11 +155,19 @@ final class VoskModelStore {
                     },
                     exception -> {
                         if (!callback.isCancelled()) executor.execute(() -> {
+                            if (!allowDownload) {
+                                callback.onError(UiText.label("models.recognition_missing"));
+                                return;
+                            }
                             callback.onStatus(UiText.label("models.vosk_bundled_retry"));
                             downloadAndOpen(spec, modelDir, callback);
                         });
                     }
             );
+            return;
+        }
+        if (!allowDownload) {
+            callback.onError(UiText.label("models.recognition_missing"));
             return;
         }
         callback.onStatus(UiText.label("models.vosk_first_download", "model", spec.assetName));

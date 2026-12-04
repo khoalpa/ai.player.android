@@ -60,6 +60,18 @@ public class CueTimelineTest {
     }
 
     @Test
+    public void lookAheadKeepsEarlierOverlapsAndSkipsEndedCues() {
+        TranscriptCue outer = new TranscriptCue(0, 500, "outer");
+        TranscriptCue inner = new TranscriptCue(100, 200, "inner");
+        TranscriptCue next = new TranscriptCue(600, 700, "next");
+        CueTimeline timeline = new CueTimeline(Arrays.asList(outer, inner, next));
+
+        assertEquals(0, timeline.firstEndingAfter(250));
+        assertEquals(2, timeline.firstEndingAfter(500));
+        assertEquals(3, timeline.firstEndingAfter(700));
+    }
+
+    @Test
     public void translationModeDoesNotPresentSourceAsTranslation() {
         TranscriptCue cue = new TranscriptCue(0, 100, "source");
         assertEquals("", CueTimeline.Mode.TRANSLATION.text(cue));

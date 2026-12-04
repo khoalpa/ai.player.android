@@ -1,74 +1,470 @@
 <component name="ProjectDictionaryState">
   <dictionary name="AIPlayer">
     <words>
+      <w>apk</w>
+      <w>biến</w>
+      <w>biết</w>
+      <w>biểu</w>
+      <w>biệt</w>
+      <w>bài</w>
+      <w>bàn</w>
+      <w>bày</w>
+      <w>bám</w>
+      <w>báo</w>
+      <w>bên</w>
+      <w>bước</w>
+      <w>bại</w>
+      <w>bạn</w>
       <w>bản</w>
+      <w>bảo</w>
+      <w>bấm</w>
+      <w>bật</w>
+      <w>bắt</w>
+      <w>bằng</w>
+      <w>bị</w>
+      <w>bỏ</w>
+      <w>bố</w>
+      <w>bộ</w>
+      <w>chiếu</w>
+      <w>chung</w>
+      <w>chuyên</w>
+      <w>chuyển</w>
+      <w>chuẩn</w>
+      <w>chèn</w>
+      <w>chép</w>
+      <w>chính</w>
+      <w>chú</w>
       <w>chưa</w>
+      <w>chạm</w>
+      <w>chạy</w>
+      <w>chấp</w>
+      <w>chậm</w>
+      <w>chặn</w>
+      <w>chế</w>
+      <w>chỉ</w>
+      <w>chỉnh</w>
+      <w>chọn</w>
+      <w>chối</w>
+      <w>chốt</w>
+      <w>chỗ</w>
+      <w>chờ</w>
+      <w>chụp</w>
+      <w>chủ</w>
+      <w>chứa</w>
+      <w>chứng</w>
+      <w>chừng</w>
       <w>chữ</w>
+      <w>cuối</w>
+      <w>cuộn</w>
       <w>cài</w>
+      <w>các</w>
+      <w>cách</w>
+      <w>cáo</w>
+      <w>cáp</w>
       <w>câu</w>
       <w>còn</w>
       <w>có</w>
+      <w>công</w>
+      <w>cùng</w>
       <w>cũ</w>
+      <w>cũng</w>
+      <w>cơ</w>
+      <w>cạnh</w>
+      <w>cả</w>
+      <w>cải</w>
+      <w>cấp</w>
+      <w>cấu</w>
       <w>cần</w>
+      <w>cầu</w>
+      <w>cập</w>
+      <w>cặp</w>
+      <w>cố</w>
+      <w>cộng</w>
+      <w>cụ</w>
+      <w>cục</w>
+      <w>của</w>
+      <w>diện</w>
+      <w>duyệt</w>
+      <w>dài</w>
+      <w>dành</w>
+      <w>dán</w>
+      <w>dò</w>
+      <w>dòng</w>
+      <w>dõi</w>
+      <w>dùng</w>
+      <w>dưới</w>
       <w>dạng</w>
       <w>dấu</w>
+      <w>dẫn</w>
+      <w>dẹp</w>
+      <w>dễ</w>
       <w>dịch</w>
+      <w>dọn</w>
       <w>dụng</w>
+      <w>dừng</w>
+      <w>dữ</w>
+      <w>dự</w>
+      <w>dựa</w>
+      <w>dựng</w>
+      <w>ghép</w>
       <w>gian</w>
+      <w>giao</w>
+      <w>gián</w>
       <w>giây</w>
+      <w>giả</w>
+      <w>giải</w>
+      <w>giảm</w>
+      <w>giấy</w>
+      <w>giọng</w>
+      <w>giới</w>
+      <w>giờ</w>
+      <w>giữ</w>
+      <w>giữa</w>
+      <w>gói</w>
+      <w>gần</w>
+      <w>gặp</w>
+      <w>gốc</w>
+      <w>gỡ</w>
+      <w>gửi</w>
+      <w>hai</w>
+      <w>hiển</w>
+      <w>hiện</w>
+      <w>hiệu</w>
       <w>hoàn</w>
+      <w>hoãn</w>
+      <w>hoạt</w>
+      <w>hoặc</w>
+      <w>hàn</w>
+      <w>hàng</w>
+      <w>hành</w>
+      <w>hãy</w>
+      <w>hình</w>
+      <w>hóa</w>
+      <w>hơn</w>
+      <w>hướng</w>
+      <w>hạn</w>
       <w>hết</w>
+      <w>hệ</w>
+      <w>hỏi</w>
+      <w>hỏng</w>
       <w>hồi</w>
+      <w>hổng</w>
+      <w>hỗ</w>
+      <w>hộ</w>
+      <w>hộp</w>
+      <w>hợp</w>
+      <w>hủy</w>
+      <w>khiển</w>
+      <w>khoản</w>
+      <w>khoảng</w>
+      <w>khác</w>
+      <w>khóa</w>
+      <w>khôi</w>
       <w>không</w>
+      <w>khả</w>
+      <w>khởi</w>
+      <w>kiếm</w>
+      <w>kiến</w>
       <w>kiểm</w>
+      <w>kiện</w>
+      <w>kèm</w>
+      <w>kê</w>
+      <w>kênh</w>
+      <w>kích</w>
       <w>ký</w>
       <w>kết</w>
+      <w>kịch</w>
+      <w>kỹ</w>
+      <w>liên</w>
+      <w>liệt</w>
+      <w>liệu</w>
+      <w>loại</w>
+      <w>luôn</w>
+      <w>luận</w>
       <w>luồng</w>
+      <w>là</w>
+      <w>làm</w>
+      <w>lên</w>
+      <w>lùi</w>
+      <w>lúc</w>
       <w>lý</w>
+      <w>lũy</w>
+      <w>lưu</w>
+      <w>lượng</w>
+      <w>lượt</w>
       <w>lại</w>
+      <w>lấy</w>
+      <w>lần</w>
+      <w>lẫn</w>
+      <w>lập</w>
+      <w>lặp</w>
+      <w>lệnh</w>
+      <w>lịch</w>
+      <w>lọc</w>
+      <w>lỗ</w>
+      <w>lỗi</w>
+      <w>lớn</w>
+      <w>lời</w>
+      <w>lựa</w>
+      <w>miễn</w>
+      <w>muốn</w>
+      <w>mà</w>
+      <w>màn</w>
+      <w>máy</w>
+      <w>mã</w>
+      <w>mạng</w>
+      <w>mất</w>
+      <w>mẫu</w>
+      <w>mật</w>
+      <w>mặc</w>
+      <w>mọi</w>
       <w>mốc</w>
+      <w>mỗi</w>
       <w>một</w>
       <w>mới</w>
       <w>mở</w>
+      <w>mục</w>
       <w>nghe</w>
+      <w>nghiệm</w>
+      <w>ngoài</w>
+      <w>ngoại</w>
+      <w>nguyên</w>
       <w>nguồn</w>
+      <w>ngày</w>
+      <w>ngân</w>
+      <w>ngôn</w>
+      <w>người</w>
+      <w>ngược</w>
+      <w>ngắt</w>
+      <w>ngữ</w>
+      <w>nhiên</w>
+      <w>nhiều</w>
+      <w>nhiệm</w>
+      <w>nhánh</w>
+      <w>nhãn</w>
+      <w>nhóm</w>
+      <w>như</w>
+      <w>nhưng</w>
+      <w>nhất</w>
       <w>nhận</w>
+      <w>nhập</w>
+      <w>nhật</w>
+      <w>nhớ</w>
+      <w>này</w>
+      <w>nâng</w>
+      <w>nén</w>
+      <w>nói</w>
+      <w>nút</w>
+      <w>năm</w>
+      <w>năng</w>
+      <w>nơi</w>
+      <w>nạp</w>
+      <w>nằm</w>
+      <w>nếu</w>
+      <w>nền</w>
+      <w>nối</w>
+      <w>nội</w>
       <w>pendingvoskimport</w>
+      <w>phiên</w>
       <w>phát</w>
+      <w>phân</w>
+      <w>phép</w>
+      <w>phí</w>
+      <w>phím</w>
+      <w>phóng</w>
+      <w>phù</w>
+      <w>phải</w>
       <w>phản</w>
       <w>phần</w>
+      <w>phối</w>
+      <w>phụ</w>
+      <w>phục</w>
+      <w>qua</w>
+      <w>quyền</w>
+      <w>quét</w>
+      <w>quả</w>
+      <w>quản</w>
       <w>qwen</w>
+      <w>riêng</w>
+      <w>rà</w>
+      <w>rõ</w>
+      <w>rồi</w>
+      <w>rộng</w>
+      <w>rời</w>
+      <w>sao</w>
+      <w>soát</w>
+      <w>sách</w>
+      <w>sánh</w>
       <w>sót</w>
+      <w>sẵn</w>
+      <w>sẻ</w>
+      <w>sẽ</w>
+      <w>số</w>
+      <w>sống</w>
       <w>sử</w>
       <w>sửa</w>
+      <w>sự</w>
       <w>tdlib</w>
       <w>thanh</w>
+      <w>theo</w>
+      <w>thiết</w>
+      <w>thiếu</w>
+      <w>thiện</w>
+      <w>thoát</w>
+      <w>thoại</w>
+      <w>thuật</w>
+      <w>thuộc</w>
+      <w>thành</w>
+      <w>thái</w>
+      <w>thêm</w>
+      <w>thích</w>
+      <w>thông</w>
       <w>thúc</w>
+      <w>thư</w>
+      <w>thước</w>
+      <w>thấp</w>
+      <w>thất</w>
+      <w>thấy</w>
+      <w>thế</w>
       <w>thể</w>
+      <w>thị</w>
+      <w>thống</w>
       <w>thời</w>
+      <w>thủ</w>
+      <w>thử</w>
+      <w>thực</w>
+      <w>tiên</w>
+      <w>tiến</w>
+      <w>tiếng</w>
       <w>tiếp</w>
       <w>tiết</w>
+      <w>tiền</w>
+      <w>toàn</w>
       <w>tra</w>
+      <w>transcript</w>
+      <w>trách</w>
+      <w>tránh</w>
       <w>trên</w>
+      <w>trình</w>
+      <w>trí</w>
       <w>trùng</w>
+      <w>trúc</w>
+      <w>trăm</w>
+      <w>trước</w>
+      <w>trường</w>
+      <w>trạng</w>
+      <w>trả</w>
+      <w>trễ</w>
+      <w>trống</w>
+      <w>trộn</w>
+      <w>trở</w>
+      <w>trợ</w>
       <w>trực</w>
+      <w>tuyến</w>
+      <w>tài</w>
       <w>tác</w>
+      <w>tách</w>
+      <w>tên</w>
+      <w>tìm</w>
+      <w>tích</w>
+      <w>tín</w>
+      <w>tính</w>
+      <w>tùy</w>
+      <w>tăng</w>
+      <w>tư</w>
+      <w>tương</w>
+      <w>tượng</w>
+      <w>tại</w>
+      <w>tạm</w>
+      <w>tạo</w>
+      <w>tải</w>
       <w>tất</w>
+      <w>tắt</w>
+      <w>tế</w>
       <w>tệp</w>
+      <w>tố</w>
+      <w>tối</w>
+      <w>tới</w>
+      <w>tục</w>
+      <w>từ</w>
+      <w>từng</w>
+      <w>tử</w>
       <w>tự</w>
+      <w>video</w>
+      <w>vietqr</w>
+      <w>việc</w>
+      <w>viện</w>
+      <w>việt</w>
       <w>vosk</w>
+      <w>và</w>
+      <w>vào</w>
+      <w>vì</w>
+      <w>vô</w>
+      <w>văn</w>
+      <w>vấn</w>
+      <w>vẫn</w>
+      <w>về</w>
       <w>vị</w>
+      <w>với</w>
       <w>vụ</w>
       <w>xem</w>
+      <w>xuất</w>
+      <w>xuống</w>
+      <w>xác</w>
+      <w>xóa</w>
+      <w>xạ</w>
       <w>xử</w>
+      <w>yêu</w>
+      <w>án</w>
+      <w>ánh</w>
+      <w>áp</w>
       <w>âm</w>
+      <w>ý</w>
+      <w>đa</w>
       <w>đang</w>
+      <w>điều</w>
+      <w>điểm</w>
+      <w>điện</w>
       <w>đoạn</w>
       <w>đánh</w>
+      <w>đây</w>
       <w>đã</w>
       <w>đích</w>
+      <w>đính</w>
+      <w>đó</w>
+      <w>đóng</w>
+      <w>đúng</w>
+      <w>đăng</w>
       <w>đơn</w>
+      <w>đưa</w>
+      <w>đường</w>
       <w>được</w>
+      <w>đảm</w>
+      <w>đầu</w>
+      <w>đặt</w>
+      <w>đếm</w>
+      <w>đến</w>
+      <w>đề</w>
+      <w>đều</w>
+      <w>để</w>
+      <w>định</w>
+      <w>đọc</w>
+      <w>đối</w>
+      <w>đồng</w>
+      <w>đổi</w>
+      <w>độ</w>
+      <w>động</w>
+      <w>đợi</w>
+      <w>đủ</w>
+      <w>ưu</w>
+      <w>ước</w>
+      <w>ảnh</w>
+      <w>ảo</w>
+      <w>ẩn</w>
+      <w>ổn</w>
+      <w>ở</w>
+      <w>ủng</w>
+      <w>ứng</w>
     </words>
   </dictionary>
 </component>

@@ -47,7 +47,7 @@ final class PlayerPopupMenu {
         popup.setAnchorView(anchor);
         popup.setDropDownGravity(Gravity.END);
         popup.setModal(true);
-        popup.setBackgroundDrawable(context.getDrawable(R.drawable.player_menu_background));
+        popup.setBackgroundDrawable(PlayerAppearance.popupBackground(context));
         BaseAdapter adapter = new BaseAdapter() {
             @Override public int getCount() { return items.size(); }
             @Override public MenuItem getItem(int position) { return items.get(position); }
@@ -97,6 +97,15 @@ final class PlayerPopupMenu {
             popup.dismiss();
             menu.performIdentifierAction((int) id, 0);
         });
+        View.OnAttachStateChangeListener anchorListener = new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View view) {}
+
+            @Override public void onViewDetachedFromWindow(View view) {
+                popup.dismiss();
+            }
+        };
+        anchor.addOnAttachStateChangeListener(anchorListener);
+        popup.setOnDismissListener(() -> anchor.removeOnAttachStateChangeListener(anchorListener));
         popup.show();
     }
 

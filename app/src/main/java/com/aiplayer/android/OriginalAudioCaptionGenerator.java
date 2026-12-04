@@ -33,6 +33,7 @@ final class OriginalAudioCaptionGenerator {
         void onCues(List<TranscriptCue> cues);
 
         void onFinished(List<TranscriptCue> cues, String status);
+        default void onFailed(String status) { onFinished(new ArrayList<>(), status); }
     }
 
     private final Context context;
@@ -59,6 +60,11 @@ final class OriginalAudioCaptionGenerator {
     }
 
     void generate(Uri videoUri, int audioTrack, String sourceLanguage, Callback callback) {
+        generate(videoUri, audioTrack, sourceLanguage, 0, Long.MAX_VALUE, callback);
+    }
+
+    void generate(Uri videoUri, int audioTrack, String sourceLanguage, long startMs, long stopMs,
+                  Callback callback) {
         if (videoUri == null) {
             callback.onFinished(new ArrayList<>(), UiText.label("task.asr_local_video_required"));
             return;
@@ -70,11 +76,11 @@ final class OriginalAudioCaptionGenerator {
             long deletionVersion = modelStore.deletionVersion();
             if (key.equals(cachedKey) && cachedDeletionVersion == deletionVersion) {
                 callback.onModelStage("Nhận dạng");
-                recognize(videoUri, audioTrack, cachedModel, callback, timing, "memory");
+                recognize(videoUri, audioTrack, cachedModel, callback, timing, "memory", startMs, stopMs);
                 return;
             }
             releaseModel();
-            modelStore.prepare(sourceLanguage, new VoskModelStore.Callback() {
+            modelStore.prepare(sourceLanguage, stopMs == Long.MAX_VALUE, new VoskModelStore.Callback() {
                 @Override
                 public boolean isCancelled() {
                     return callback.isCancelled();
@@ -93,7 +99,7 @@ final class OriginalAudioCaptionGenerator {
                             cachedKey = key;
                             cachedDeletionVersion = deletionVersion;
                             callback.onModelStage("Nhận dạng");
-                            recognize(videoUri, audioTrack, model, callback, timing, source);
+                            recognize(videoUri, audioTrack, model, callback, timing, source, startMs, stopMs);
                         });
                     } catch (RejectedExecutionException ex) {
                         model.close();
@@ -102,7 +108,7 @@ final class OriginalAudioCaptionGenerator {
 
                 @Override
                 public void onError(String message) {
-                    callback.onFinished(new ArrayList<>(), message);
+                    callback.onFailed(message);
                 }
 
                 @Override
@@ -140,7 +146,7 @@ final class OriginalAudioCaptionGenerator {
     }
 
     private void recognize(Uri videoUri, int audioTrack, Model model, Callback callback,
-                           Timing timing, String modelSource) {
+                           Timing timing, String modelSource, long startMs, long stopMs) {
         long started = SystemClock.elapsedRealtimeNanos();
         long modelTime = started - timing.start;
         String outcome = "error";
@@ -154,13 +160,14 @@ final class OriginalAudioCaptionGenerator {
             MediaFormat audioFormat = extractor.getTrackFormat(audioTrack);
             String mime = audioFormat.getString(MediaFormat.KEY_MIME);
             if (mime == null || !mime.startsWith("audio/")) {
-                callback.onFinished(cues, UiText.label("task.asr_no_audio"));
+                callback.onFailed(UiText.label("task.asr_no_audio"));
                 return;
             }
             int channelCount = audioFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)
                     ? Math.max(1, audioFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
                     : 1;
             extractor.selectTrack(audioTrack);
+            if (startMs > 0) extractor.seekTo(startMs * 1_000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
             decoder = MediaCodec.createDecoderByType(mime);
             decoder.configure(audioFormat, null, null, 0);
             decoder.start();
@@ -169,7 +176,7 @@ final class OriginalAudioCaptionGenerator {
             long durationMs = audioFormat.containsKey(MediaFormat.KEY_DURATION)
                     ? audioFormat.getLong(MediaFormat.KEY_DURATION) / 1_000L : 0;
             long endMs = decodeAndRecognize(extractor, decoder, recognition, sentences, cues, callback,
-                    channelCount, durationMs, timing);
+                    channelCount, durationMs, timing, startMs, stopMs);
             if (callback.isCancelled() || Thread.currentThread().isInterrupted()) {
                 outcome = "cancelled";
                 return;
@@ -186,7 +193,7 @@ final class OriginalAudioCaptionGenerator {
                     ? UiText.label("task.asr_no_speech")
                     : UiText.label("task.asr_complete", "count", String.valueOf(cues.size())));
         } catch (Exception ex) {
-            callback.onFinished(new ArrayList<>(), UiText.label("task.asr_failed", "detail", ex.getMessage()));
+            callback.onFailed(UiText.label("task.asr_failed", "detail", ex.getMessage()));
         } finally {
             if (decoder != null) {
                 try {
@@ -215,13 +222,13 @@ final class OriginalAudioCaptionGenerator {
             SpokenSentences sentences,
             List<TranscriptCue> cues,
             Callback callback,
-            int channelCount, long durationMs, Timing timing
+            int channelCount, long durationMs, Timing timing, long startMs, long stopMs
     ) throws java.io.IOException {
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         boolean inputDone = false;
         boolean outputDone = false;
-        long lastTimeMs = 0;
-        long lastStatusMs = 0;
+        long lastTimeMs = startMs;
+        long lastStatusMs = startMs;
         long lastReportAt = SystemClock.elapsedRealtime();
         long lastPublishMs = 0;
         int published = 0;
@@ -235,12 +242,14 @@ final class OriginalAudioCaptionGenerator {
                     && (inputIndex = decoder.dequeueInputBuffer(0)) >= 0) {
                 ByteBuffer inputBuffer = decoder.getInputBuffer(inputIndex);
                 if (inputBuffer == null) throw new IllegalStateException("Missing audio input buffer");
-                int sampleSize = extractor.readSampleData(inputBuffer, 0);
+                long sampleTimeUs = extractor.getSampleTime();
+                int sampleSize = sampleTimeUs < 0 || sampleTimeUs / 1_000L >= stopMs
+                        ? -1 : extractor.readSampleData(inputBuffer, 0);
                 if (sampleSize < 0) {
                     decoder.queueInputBuffer(inputIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
                     inputDone = true;
                 } else {
-                    decoder.queueInputBuffer(inputIndex, 0, sampleSize, extractor.getSampleTime(), 0);
+                    decoder.queueInputBuffer(inputIndex, 0, sampleSize, sampleTimeUs, 0);
                     extractor.advance();
                 }
                 waitForOutput = false;
@@ -256,7 +265,8 @@ final class OriginalAudioCaptionGenerator {
             }
             if (outputIndex >= 0) {
                 ByteBuffer outputBuffer = decoder.getOutputBuffer(outputIndex);
-                if (outputBuffer != null && info.size > 0) {
+                if (outputBuffer != null && info.size > 0
+                        && (startMs == 0 || info.presentationTimeUs / 1_000L >= startMs)) {
                     if (recognition.recognizer == null) {
                         MediaFormat outputFormat = decoder.getOutputFormat();
                         recognition.configure(outputFormat);

@@ -44,6 +44,17 @@ final class CueTimeline {
         }
     }
 
+    int firstEndingAfter(long positionMs) {
+        int low = 0;
+        int high = cues.size();
+        while (low < high) {
+            int mid = (low + high) >>> 1;
+            if (latestEnd[mid] <= positionMs) low = mid + 1;
+            else high = mid;
+        }
+        return low;
+    }
+
     TranscriptCue at(long positionMs) {
         int low = 0;
         int high = cues.size();

@@ -40,6 +40,7 @@ final class VideoSession {
     private final OriginalAudioCaptionGenerator generator;
     private final OfflineModels models;
     private final TranscriptCache cache;
+    final PlaybackCaptionBuffer captionBuffer;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService files = Executors.newSingleThreadExecutor();
     private TranslationClient translator;
@@ -101,6 +102,8 @@ final class VideoSession {
 
     final java.util.Map<String, String> voices = new java.util.HashMap<>();
     final List<AudioTrack> tracks = new ArrayList<>();
+    boolean audioTracksScanned;
+    boolean audioTrackScanFailed;
     final List<TranscriptCue> cues = new ArrayList<>();
     final CueTimeline timeline = new CueTimeline(cues);
     static final String IMPORTED_SUBTITLES = "imported";
@@ -320,6 +323,7 @@ final class VideoSession {
         this.changed = changed;
         this.models = models;
         generator = new OriginalAudioCaptionGenerator(context, models.vosk);
+        captionBuffer = new PlaybackCaptionBuffer(this, generator, models);
         cache = new TranscriptCache(context);
     }
 
@@ -353,6 +357,8 @@ final class VideoSession {
         videoName = restored == null ? "Video" : restored.name;
         transcriptVersion++;
         tracks.clear();
+        audioTracksScanned = false;
+        audioTrackScanFailed = false;
         cues.clear();
         transcriptOrigin = null;
         sourceLanguage = null;
@@ -380,6 +386,7 @@ final class VideoSession {
 
     private void scanTracks(Uri uri, int opened, int request, String language, boolean loadCache, String identity) {
         List<AudioTrack> result = new ArrayList<>();
+        boolean failed = false;
         MediaExtractor extractor = new MediaExtractor();
         String status;
         try {
@@ -398,6 +405,7 @@ final class VideoSession {
             }
             status = result.isEmpty() ? UiText.label("player.no_audio_track") : UiText.brief(UiText.label("player.opened"));
         } catch (Exception ex) {
+            failed = true;
             status = UiText.label("player.read_audio_failed", "detail", ex.getMessage());
         } finally {
             extractor.release();
@@ -405,10 +413,13 @@ final class VideoSession {
         if (Thread.currentThread().isInterrupted()) return;
         TranscriptCache.Entry saved = loadCache ? cache.readLatest(identity, language, result) : null;
         String message = status;
+        boolean scanFailed = failed;
         main.post(() -> {
             if (opened != videoRevision || video == null) return;
             tracks.clear();
             tracks.addAll(result);
+            audioTracksScanned = true;
+            audioTrackScanFailed = scanFailed;
             if (request == revision && saved != null) {
                 finishTranscript(request, saved.cues, language, UiText.brief(UiText.label("transcript.opened_saved")), saved.origin);
             } else {
@@ -693,6 +704,15 @@ final class VideoSession {
 
     long transcriptVersion() {
         return transcriptVersion;
+    }
+
+    void bufferedCuesChanged(boolean sourceChanged) {
+        transcriptVersion++;
+        if (sourceChanged) {
+            cues.sort(Comparator.comparingLong(cue -> cue.startMs));
+            timeline.rebuild();
+        }
+        changed.accept(null);
     }
 
     Uri videoUri() { return video; }
@@ -1604,6 +1624,7 @@ final class VideoSession {
     }
 
     void cancel() {
+        captionBuffer.clear();
         if (translator != null) {
             finishedTranslationDiagnostics = translationDiagnostics(false);
             String live = translator.liveQwenResponse();

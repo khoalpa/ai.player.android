@@ -10,8 +10,8 @@ Trong ứng dụng, mở **⋮ → Hướng dẫn** để xem các bước sử 
 
 Ảnh chụp AI Player trên Android với video và phụ đề mẫu.
 
-| Màn hình chính | Trình phát và phụ đề | Transcript |
-| --- | --- | --- |
+| Màn hình chính                                                                                               | Trình phát và phụ đề                                                                             | Transcript                                                                                                      |
+| ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
 | <img src="docs/screenshots/home.jpg" width="240" alt="Màn hình chính với video mẫu trong danh sách gần đây"> | <img src="docs/screenshots/player.jpg" width="240" alt="Trình phát video với phụ đề tiếng Việt"> | <img src="docs/screenshots/transcript.jpg" width="240" alt="Transcript với lời gốc, bản dịch và mốc thời gian"> |
 
 Trong trình phát, **Transcript** hiển thị lời gốc và bản dịch theo mốc thời gian của từng câu. Chạm vào câu để tua đến mốc đó.
@@ -21,7 +21,7 @@ Trong trình phát, **Transcript** hiển thị lời gốc và bản dịch the
 
 Trên bản APK GitHub đã cấu hình VietQR, mở **Cài đặt → Thông tin ứng dụng → Ủng hộ tác giả**. Bạn có thể quét mã hoặc sao chép số tài khoản để chuyển khoản trong ứng dụng ngân hàng và tự chọn số tiền. Mọi tính năng AI Player vẫn miễn phí.
 
-<img src="docs/VietQR.jpg" width="240" alt="Mã VietQR ủng hộ tác giả AI Player qua ngân hàng MB">
+<img src="docs/VietQR.jpg" width="178" alt="Mã VietQR ủng hộ tác giả AI Player qua ngân hàng MB">
 
 <details>
 <summary>Cấu hình bản APK phát hành</summary>
@@ -135,13 +135,13 @@ Có thể đóng gói model nhận dạng Vosk vào APK theo [hướng dẫn mod
 
 Mở **⋮ → Cài đặt → Ngôn ngữ giao diện** (**⋮ → Settings → Interface language** khi đang dùng tiếng Anh). Chạm vào **English**, **Tiếng Việt** hoặc một ngôn ngữ đã thêm để áp dụng ngay. AI Player lưu lựa chọn cho lần mở sau. Ngôn ngữ nhận dạng lời thoại, ngôn ngữ dịch và giọng đọc được thiết lập riêng.
 
-| Thao tác | Cách thực hiện |
-| --- | --- |
-| **Thêm** | Chọn **Thêm ngôn ngữ**, nhập mã và tên hiển thị, rồi dịch nhãn từ bộ gốc Tiếng Anh. Có thể tìm nhãn hoặc lọc **Chỉ hiện nhãn chưa dịch**. |
+| Thao tác | Cách thực hiện                                                                                                                                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Thêm** | Chọn **Thêm ngôn ngữ**, nhập mã và tên hiển thị, rồi dịch nhãn từ bộ gốc Tiếng Anh. Có thể tìm nhãn hoặc lọc **Chỉ hiện nhãn chưa dịch**.                                                                           |
 | **Nhập** | Chọn **Nhập tệp ngôn ngữ** và mở tệp JSON. Xem trước số nhãn đã dịch. Nếu trùng mã với ngôn ngữ tự thêm, chọn **Thay thế** hoặc **Lưu thành bản sao**. Nếu tệp dùng mã của bộ có sẵn, lưu thành bản sao với mã mới. |
-| **Xuất** | Chọn **⋮ → Xuất ngôn ngữ** bên phải ngôn ngữ cần lưu. Có thể nhập lại tệp trên thiết bị khác. |
-| **Sửa** | Chọn **⋮ → Sửa** với ngôn ngữ tự thêm. Với **English** hoặc **Tiếng Việt** có sẵn, chọn **Lưu thành bản sao** trước khi chỉnh sửa. |
-| **Xóa** | Chọn **⋮ → Xóa** ở ngôn ngữ tự thêm và xác nhận. Nếu đang dùng ngôn ngữ đó, giao diện chuyển sang **English**. |
+| **Xuất** | Chọn **⋮ → Xuất ngôn ngữ** bên phải ngôn ngữ cần lưu. Có thể nhập lại tệp trên thiết bị khác.                                                                                                                       |
+| **Sửa**  | Chọn **⋮ → Sửa** với ngôn ngữ tự thêm. Với **English** hoặc **Tiếng Việt** có sẵn, chọn **Lưu thành bản sao** trước khi chỉnh sửa.                                                                                  |
+| **Xóa**  | Chọn **⋮ → Xóa** ở ngôn ngữ tự thêm và xác nhận. Nếu đang dùng ngôn ngữ đó, giao diện chuyển sang **English**.                                                                                                      |
 
 Mỗi ngôn ngữ dùng một tệp JSON UTF-8. Khi chỉnh tệp bên ngoài AI Player, giữ nguyên các khóa trong `labels` và biến chèn như `{count}`. Nhãn chưa dịch trong bộ tùy chỉnh dùng nội dung Tiếng Anh. Màn **Hướng dẫn** có nội dung Tiếng Anh và Tiếng Việt. Một số thông báo chuyên biệt vẫn hiển thị bằng tiếng Việt.
 
@@ -155,10 +155,10 @@ Trong tab **Dịch offline**, mở mục **ML Kit** để xem các gói ngôn ng
 
 Mở **Cài đặt → Model và giọng đọc**. Để tải một model, chọn **⋮ → Tải model** ở bên phải dòng tương ứng. Với ML Kit, dùng **Tải gói thiếu** để tải các gói còn thiếu cho cả cặp ngôn ngữ. Các thao tác dưới đây áp dụng cho cả `standalone` và `play`.
 
-| Model      | Cài lần đầu từ tệp                                                                        | Menu **⋮** sau khi đã cài                     |
-| ---------- | ----------------------------------------------------------------------------------------- | --------------------------------------------- |
+| Model      | Cài lần đầu từ tệp                                                                            | Menu **⋮** sau khi đã cài                     |
+| ---------- | --------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | **Vosk**   | Trong **Nhận dạng**, chọn **⋮ → Nhập tệp model** tại dòng ngôn ngữ tương ứng và chọn gói ZIP. | **Cài lại từ tệp** hoặc **Xuất model** (ZIP). |
-| **M2M100** | Trong **Dịch offline**, chọn **⋮ → Nhập tệp model** và chọn ZIP đã xuất hoặc các tệp rời. | **Cài lại từ tệp** hoặc **Xuất model** (ZIP). |
+| **M2M100** | Trong **Dịch offline**, chọn **⋮ → Nhập tệp model** và chọn ZIP đã xuất hoặc các tệp rời.     | **Cài lại từ tệp** hoặc **Xuất model** (ZIP). |
 
 Sau khi chọn **Xuất model**, chọn nơi lưu tệp. Dùng tệp đã xuất để cài trên thiết bị khác hoặc cài lại trên thiết bị hiện tại. Gói ML Kit được tải qua ứng dụng.
 

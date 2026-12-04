@@ -1,0 +1,12 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="60"
+    android:viewportHeight="60">
+    <group android:translateX="-24" android:translateY="-26">
+        <path android:fillColor="?android:attr/textColorPrimary"
+            android:pathData="M44,31Q41,30 41,34V58Q41,62 45,60L68,47Q72,45 68,43Z" />
+        <path android:fillColor="?attr/playerButtonAccentInk"
+            android:pathData="M34,65H74A3,3 0,0 1,74 71H34A3,3 0,0 1,34 65ZM43,75H65A3,3 0,0 1,65 81H43A3,3 0,0 1,43 75Z" />
+    </group>
+</vector>

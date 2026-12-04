@@ -238,7 +238,11 @@ public final class MainActivity extends ComponentActivity {
     };
     private int openRequest;
     private CueSpeech speech;
+    private BufferedCueSpeech bufferedSpeech;
     private ExoPlayer player;
+    private Player playbackController;
+    private boolean waitingForCaptionBuffer;
+    private boolean seekingPlayback;
     private AlertDialog sentenceSplitDialog;
     private AlertDialog webVideoPlayer;
     private boolean decoderRetryUsed;
@@ -266,6 +270,13 @@ public final class MainActivity extends ComponentActivity {
     private ProgressBar progress;
     private TextView progressLabel;
     private TextView missingTranslationNotice, transcriptTranslationStatus;
+    private TextView captionBufferNotice;
+    private View captionBufferNoticeRow;
+    private Button captionBufferAction;
+    private Button playWithoutCaptionBuffer, cancelCaptionBufferWait;
+    private String captionBufferIssue;
+    private boolean captionBufferTranslationIssue;
+    private boolean captionBufferVoiceIssue;
     private View centerPlaybackControls, playbackControlsScrim, playbackBottomScrim;
     private int selectedTranscriptRow = -1;
     private Button jumpToTranslation;
@@ -351,6 +362,30 @@ public final class MainActivity extends ComponentActivity {
         DefaultRenderersFactory renderers = new DefaultRenderersFactory(this)
                 .setEnableDecoderFallback(true);
         player = new ExoPlayer.Builder(this, renderers).build();
+        playbackController = new androidx.media3.common.ForwardingPlayer(player) {
+            @Override public void play() { requestPlayback(); }
+            @Override public void pause() { pausePlayback(); }
+            @Override public void setPlayWhenReady(boolean ready) {
+                if (ready) requestPlayback();
+                else pausePlayback();
+            }
+            @Override public void seekTo(long positionMs) {
+                seekForPlayback(() -> player.seekTo(positionMs));
+            }
+            @Override public void seekTo(int mediaItemIndex, long positionMs) {
+                seekForPlayback(() -> player.seekTo(mediaItemIndex, positionMs));
+            }
+            @Override public void seekBack() { seekForPlayback(player::seekBack); }
+            @Override public void seekForward() { seekForPlayback(player::seekForward); }
+            @Override public void seekToPrevious() { seekForPlayback(player::seekToPrevious); }
+            @Override public void seekToNext() { seekForPlayback(player::seekToNext); }
+            @Override public void seekToPreviousMediaItem() { seekForPlayback(player::seekToPreviousMediaItem); }
+            @Override public void seekToNextMediaItem() { seekForPlayback(player::seekToNextMediaItem); }
+            @Override public void seekToDefaultPosition() { seekForPlayback(player::seekToDefaultPosition); }
+            @Override public void seekToDefaultPosition(int mediaItemIndex) {
+                seekForPlayback(() -> player.seekToDefaultPosition(mediaItemIndex));
+            }
+        };
         videoStore = new SavedVideoStore(this);
         downloadState = new ViewModelProvider(this).get(DownloadViewModel.class);
         videoDownloads = downloadState.detachedFlow == null
@@ -360,9 +395,10 @@ public final class MainActivity extends ComponentActivity {
                 this::showTelegramAccount, this::openTelegramPost, this::openSavedVideo, this::onVideoDownloadChanged);
         savedVideosDialog = new SavedVideosDialog(this, videoStore, sessionStore, settings);
         installPlayerScreen();
-        playerView.setPlayer(player);
+        playerView.setPlayer(playbackController);
         applySystemBars();
         speech = new CueSpeech(this, this::showStatus, this::applyVideoVolume);
+        bufferedSpeech = new BufferedCueSpeech(this, this::applyVideoVolume);
         work.attach(workObserver);
         work.attachModels(modelObserver);
         applyVideoVolume();
@@ -382,6 +418,8 @@ public final class MainActivity extends ComponentActivity {
             public void onPositionDiscontinuity(@NonNull Player.PositionInfo oldPosition,
                                                 @NonNull Player.PositionInfo newPosition, int reason) {
                 speech.stop();
+                bufferedSpeech.seek();
+                session.captionBuffer.prioritize();
                 sync();
             }
 
@@ -511,6 +549,7 @@ public final class MainActivity extends ComponentActivity {
         title.setTextColor(PlayerAppearance.color(this, android.R.attr.textColorPrimary));
         title.setTextSize(settings.textSize(16));
         title.setSingleLine();
+        title.setMinHeight(dp(PlayerAppearance.MIN_TOUCH_DP));
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         title.setPadding(dp(8), 0, dp(4), 0);
@@ -518,11 +557,14 @@ public final class MainActivity extends ComponentActivity {
         if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, titleFeedback, true)) {
             title.setForeground(AppCompatResources.getDrawable(this, titleFeedback.resourceId));
         }
-        title.setOnClickListener(view -> showVideoFileInfo());
+        title.setOnClickListener(view -> {
+            if (hasVideo) showVideoFileInfo();
+            else showBuildSettings(new AppBuildInfo(this), true);
+        });
         chrome.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         openSource = iconButton(chrome, R.drawable.ic_control_open, ui("home.open"), false,
                 this::showVideoSources);
-        homeLogo = sizedDrawable(this, R.mipmap.ic_launcher, dp(28));
+        homeLogo = sizedDrawable(this, R.drawable.ic_home_logo, dp(28));
         title.setCompoundDrawablePadding(dp(10));
         Button optionsMenu = iconButton(chrome, R.drawable.ic_control_more, ui("common.options"), false, null);
         optionsMenu.setOnClickListener(anchor -> {
@@ -689,6 +731,19 @@ public final class MainActivity extends ComponentActivity {
         cancel = PlayerAppearance.taskCancelButton(this);
         cancel.setOnClickListener(button -> cancelVideoTask());
         feedback.addView(cancel, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        LinearLayout bufferRow = column();
+        root.addView(bufferRow, root.indexOfChild(playbackFooter), new LinearLayout.LayoutParams(-1, -2));
+        bufferRow.setPaddingRelative(dp(8), 0, dp(8), 0);
+        captionBufferNoticeRow = bufferRow;
+        captionBufferNotice = new TextView(this);
+        captionBufferNotice.setTextSize(settings.textSize(12));
+        captionBufferNotice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        bufferRow.addView(captionBufferNotice, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout bufferActions = row(bufferRow);
+        captionBufferAction = compactButton(bufferActions, ui("common.retry"), this::handleCaptionBufferIssue);
+        playWithoutCaptionBuffer = compactButton(bufferActions, ui("player.buffer_play_now"), this::startBufferedPlayback);
+        cancelCaptionBufferWait = compactButton(bufferActions, ui("common.cancel"), this::pausePlayback);
+        bufferRow.setVisibility(View.GONE);
         actions = column();
         playbackFooter.addView(actions, new LinearLayout.LayoutParams(-1, -2));
         missingTranslationNotice = new TextView(this);
@@ -1328,50 +1383,125 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void showVideoHistory() {
-        List<PlaybackSessionStore.RecentVideo> history = sessionStore.recentVideos();
-        if (history.isEmpty()) return;
         LinearLayout list = form();
-        AlertDialog dialog = sheet(ui("home.video_history"), list).setPositiveButton(ui("common.close"), null).create();
-        int touchSize = dp(PlayerAppearance.MIN_TOUCH_DP);
-        for (PlaybackSessionStore.RecentVideo video : history) {
+        AlertDialog dialog = historyDialog("home.video_history", list);
+        for (PlaybackSessionStore.RecentVideo video : sessionStore.recentVideos()) {
             String name = homeTaskName(video.uri, video.name);
             boolean available = canResumeVideo(video.uri);
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            TextView entry = new TextView(this);
-            entry.setText(available ? name : name + "\n" + ui("player.video_unavailable"));
-            entry.setTextSize(settings.textSize(16));
-            entry.setMinHeight(touchSize);
-            entry.setGravity(Gravity.CENTER_VERTICAL);
-            if (available) {
-                entry.setBackground(PlayerHomeView.ripple(Color.TRANSPARENT, dp(8)));
-                entry.setFocusable(true);
-                entry.setOnClickListener(view -> {
-                    dialog.dismiss();
-                    resumeRecentVideo(video.uri);
-                });
+            boolean current = video.uri.equals(currentVideo);
+            long position = current && !work.playbackHistoryCleared
+                    ? playbackHistoryPosition() : sessionStore.savedPosition(video.uri);
+            long duration = current && player.getDuration() > 0
+                    ? player.getDuration() : sessionStore.recentDuration(video.uri);
+            String playback = duration > 0
+                    ? ui("home.history_playback", "position", SavedVideosDialog.formatPosition(position),
+                            "duration", SavedVideosDialog.formatPosition(duration))
+                    : position > 0 ? ui("player.resume_at", "time", SavedVideosDialog.formatPosition(position)) : "";
+            LinearLayout row = historyRow();
+            LinearLayout details = historyRowDetails(row, available ? () -> {
+                dialog.dismiss();
+                resumeRecentVideo(video.uri);
+            } : null);
+            historyLine(details, name, true).setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            if (!available) {
+                historyStatus(details, ui("player.video_unavailable"), PlayerAppearance.StatusIcon.WARNING);
             }
-            row.addView(entry, new LinearLayout.LayoutParams(0, -2, 1));
-            Button actions = new Button(this);
-            actions.setText("⋯");
-            actions.setTextSize(settings.textSize(18));
-            actions.setContentDescription(ui("player.video_options", "name", name));
-            actions.setBackground(PlayerHomeView.ripple(Color.TRANSPARENT, dp(8)));
-            actions.setPadding(0, 0, 0, 0);
+            if (!playback.isEmpty()) historyLine(details, playback, false);
+            RecentVideoStatus status = video.uri.equals(session.videoUri())
+                    ? session.recentStatus(settings.targetLanguage) : null;
+            if (status == null) status = sessionStore.savedStatus(video.uri, settings.targetLanguage);
+            if (status != null) historyStatus(details, status.label(this), status.icon);
+
+            Button actions = iconButton(row, R.drawable.ic_control_more,
+                    ui("player.video_options", "name", name), false, null);
             actions.setOnClickListener(anchor -> {
                 PlayerPopupMenu menu = new PlayerPopupMenu(anchor, settings);
                 menu.add(ui("home.remove_history")).setOnMenuItemClickListener(item -> {
                     removeRecentHistory(video.uri);
                     list.removeView(row);
-                    if (list.getChildCount() == 0) dialog.dismiss();
+                    if (list.getChildCount() == 0) addVideoHistoryEmpty(list);
                     return true;
                 });
                 menu.show();
             });
-            row.addView(actions, new LinearLayout.LayoutParams(touchSize, touchSize));
             list.addView(row);
         }
+        if (list.getChildCount() == 0) addVideoHistoryEmpty(list);
         showSheet(dialog);
+    }
+
+    private void addVideoHistoryEmpty(LinearLayout list) {
+        TextView empty = historyLine(list, ui("home.video_history_empty"), false);
+        empty.setPadding(0, dp(12), 0, dp(12));
+        empty.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+    }
+
+    private AlertDialog historyDialog(String titleKey, LinearLayout list) {
+        LinearLayout content = column();
+        LinearLayout header = row(content);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPaddingRelative(dp(PlayerAppearance.HORIZONTAL_INSET_DP), 0, dp(8), 0);
+        TextView heading = new TextView(this);
+        heading.setText(ui(titleKey));
+        heading.setTextSize(settings.textSize(18));
+        heading.setTypeface(null, Typeface.BOLD);
+        ViewCompat.setAccessibilityHeading(heading, true);
+        header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(list);
+        content.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1));
+        AlertDialog dialog = new PlayerAppearance.DialogBuilder(this, settings).setView(content).create();
+        iconButton(header, R.drawable.ic_file_info_close, ui("common.close"), false, dialog::dismiss);
+        return dialog;
+    }
+
+    private LinearLayout historyRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(PlayerAppearance.CONTROL_GAP_DP);
+        row.setLayoutParams(params);
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(PlayerAppearance.color(this, R.attr.playerSelection));
+        background.setCornerRadius(dp(8));
+        row.setBackground(background);
+        return row;
+    }
+
+    private LinearLayout historyRowDetails(LinearLayout row, Runnable action) {
+        LinearLayout details = column();
+        details.setGravity(Gravity.CENTER_VERTICAL);
+        details.setMinimumHeight(dp(PlayerAppearance.MIN_TOUCH_DP));
+        details.setPaddingRelative(dp(12), dp(8), dp(8), dp(8));
+        row.addView(details, new LinearLayout.LayoutParams(0, -2, 1));
+        if (action != null) {
+            details.setBackground(PlayerHomeView.ripple(Color.TRANSPARENT, dp(8)));
+            details.setFocusable(true);
+            details.setOnClickListener(view -> action.run());
+        }
+        return details;
+    }
+
+    private TextView historyLine(LinearLayout parent, String label, boolean primary) {
+        TextView line = new TextView(this);
+        line.setText(label);
+        line.setTextSize(settings.textSize(primary ? 15 : 13));
+        line.setTextColor(PlayerAppearance.color(this,
+                primary ? android.R.attr.textColorPrimary : android.R.attr.textColorSecondary));
+        if (primary) {
+            line.setTypeface(null, Typeface.BOLD);
+            line.setSingleLine(true);
+            line.setEllipsize(TextUtils.TruncateAt.END);
+        }
+        parent.addView(line, new LinearLayout.LayoutParams(-1, -2));
+        return line;
+    }
+
+    private void historyStatus(LinearLayout details, String label, PlayerAppearance.StatusIcon icon) {
+        TextView status = historyLine(details, label, false);
+        status.setCompoundDrawablePadding(dp(4));
+        icon.apply(status);
     }
 
     private void onVideoDownloadChanged() {
@@ -1437,44 +1567,93 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void showTaskHistory() {
-        List<VideoWork.Result> history = work.taskHistory();
-        List<ImprovementReview> reviews = new ArrayList<>();
+        LinearLayout list = form();
+        AlertDialog dialog = historyDialog("home.task_history", list);
+        List<HistoryRow> rows = new ArrayList<>();
         for (String key : improvementReviews().getAll().keySet()) {
             if (!key.startsWith("source:") && !key.startsWith("translation:")) continue;
             ImprovementReview review = savedImprovement(key);
-            if (review != null) reviews.add(review);
+            if (review == null) continue;
+            LinearLayout row = historyRow();
+            LinearLayout details = historyRowDetails(row, () -> {
+                dialog.dismiss();
+                showImprovementDetails(review);
+            });
+            historyLine(details, ui(review.titleKey()), true);
+            historyFilename(details, homeTaskName(Uri.parse(review.video), review.name));
+            PlayerAppearance.StatusIcon icon;
+            switch (review.stage) {
+                case FAILED:
+                    icon = PlayerAppearance.StatusIcon.ERROR;
+                    break;
+                case STOPPED:
+                    icon = PlayerAppearance.StatusIcon.WARNING;
+                    break;
+                case REVIEW:
+                    icon = PlayerAppearance.StatusIcon.SUCCESS;
+                    break;
+                default:
+                    icon = PlayerAppearance.StatusIcon.WORKING;
+            }
+            historyStatus(details, historyStateAndTime(improvementSummary(review), review.updatedAt), icon);
+            rows.add(new HistoryRow(row, review.updatedAt));
         }
-        reviews.sort((first, second) -> Long.compare(second.updatedAt, first.updatedAt));
-        if (history.isEmpty() && reviews.isEmpty()) return;
-        int offset = reviews.size();
-        String[] labels = new String[history.size() + offset];
-        for (int i = 0; i < offset; i++) {
-            ImprovementReview review = reviews.get(i);
-            labels[i] = ui(review.titleKey()) + " · " + improvementSummary(review) + "\n" + review.name;
-        }
-        for (int index = 0; index < history.size(); index++) {
-            VideoWork.Result result = history.get(index);
-            String task = result.task == VideoSession.Task.TRANSLATION ? ui("transcript.translate_transcript") : ui("transcript.create");
-            String state = result.failed ? ui("task.failed") : ui(result.stopped ? "task.history_cancelled" : "task.completed");
+        for (VideoWork.Result result : work.taskHistory()) {
+            String task = ui(result.task == VideoSession.Task.TRANSLATION
+                    ? "transcript.translate_transcript" : "transcript.create");
+            String state = result.failed ? ui("task.failed")
+                    : ui(result.stopped ? "task.history_cancelled" : "task.completed");
             if (!result.analysisOutcome.isEmpty()) state = analysisOutcomeLabel(result.analysisOutcome);
-            labels[index + offset] = (result.viewed ? "" : ui("task.history_new") + " · ") + task + " · " + state + "\n"
-                    + homeTaskName(result.video, result.name) + " · " + ModelTaskTiming.formatTime(result.finishedAt);
+            LinearLayout row = historyRow();
+            LinearLayout details = historyRowDetails(row, () -> {
+                dialog.dismiss();
+                work.markResultViewed(result);
+                updateHomeTask();
+                boolean available = canResumeVideo(result.video);
+                showTaskDetails(result, available ? ui("home.open") : null,
+                        available ? () -> openTaskResult(result) : null);
+            });
+            LinearLayout heading = row(details);
+            heading.setGravity(Gravity.CENTER_VERTICAL);
+            TextView taskName = historyLine(heading, task, true);
+            taskName.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            if (!result.viewed) {
+                TextView badge = historyLine(heading, ui("task.history_new"), false);
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+                params.setMarginStart(dp(8));
+                badge.setLayoutParams(params);
+                badge.setTextColor(PlayerAppearance.color(this, R.attr.playerButtonAccentInk));
+            }
+            historyFilename(details, homeTaskName(result.video, result.name));
+            PlayerAppearance.StatusIcon icon = result.failed ? PlayerAppearance.StatusIcon.ERROR
+                    : result.stopped ? PlayerAppearance.StatusIcon.WARNING : PlayerAppearance.StatusIcon.SUCCESS;
+            historyStatus(details, historyStateAndTime(state, result.finishedAt), icon);
+            rows.add(new HistoryRow(row, result.finishedAt));
         }
-        showSheet(new PlayerAppearance.DialogBuilder(this, settings)
-                .setTitle(ui("home.task_history"))
-                .setItems(labels, (dialog, index) -> {
-                    if (index < offset) {
-                        showImprovementDetails(reviews.get(index));
-                        return;
-                    }
-                    VideoWork.Result result = history.get(index - offset);
-                    work.markResultViewed(result);
-                    updateHomeTask();
-                    if (canResumeVideo(result.video)) {
-                        showTaskDetails(result, ui("home.open"), () -> openTaskResult(result));
-                    } else showTaskDetails(result, null, null);
-                })
-                .setPositiveButton(ui("common.close"), null));
+        if (rows.isEmpty()) return;
+        rows.sort((first, second) -> Long.compare(second.timestamp, first.timestamp));
+        for (HistoryRow entry : rows) list.addView(entry.view);
+        showSheet(dialog);
+    }
+
+    private void historyFilename(LinearLayout details, String filename) {
+        TextView name = historyLine(details, filename, false);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+    }
+
+    private String historyStateAndTime(String state, long timestamp) {
+        return timestamp > 0 ? state + " · " + ModelTaskTiming.formatTime(timestamp) : state;
+    }
+
+    private static final class HistoryRow {
+        final View view;
+        final long timestamp;
+
+        HistoryRow(View view, long timestamp) {
+            this.view = view;
+            this.timestamp = timestamp;
+        }
     }
 
     private void cancelVideoTask() {
@@ -1514,7 +1693,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void openTaskResult(VideoWork.Result result) {
-        if (!work.isResultUnread(result) || videoDownloads.isDownloading() || session.runningTask != null) return;
+        if (!work.taskHistory().contains(result) || videoDownloads.isDownloading() || session.runningTask != null) return;
         if (!canResumeVideo(result.video)) {
             work.markResultViewed(result);
             updateHomeTask();
@@ -1585,12 +1764,12 @@ public final class MainActivity extends ComponentActivity {
             playerView.showController();
             sync();
             if (PlaybackSessionStore.isAtEnd(playbackHistoryPosition(), player.getDuration())) {
-                player.seekTo(0);
+                playbackController.seekTo(0);
             }
-            player.play();
+            requestPlayback();
             return;
         }
-        player.pause();
+        pausePlayback();
         savePlaybackSession();
         sessionStore.loadRecent(uri, restored -> {
             if (destroyed || requestId != openRequest) return;
@@ -1599,7 +1778,7 @@ public final class MainActivity extends ComponentActivity {
                 position = 0;
             }
             openVideo(uri, restored, true, 0, position);
-            player.play();
+            requestPlayback();
         });
     }
 
@@ -1609,7 +1788,7 @@ public final class MainActivity extends ComponentActivity {
 
     void playWebVideo(WebVideoFinder.Candidate source, Runnable findAgain, Runnable openPage) {
         if (webVideoPlayer != null) webVideoPlayer.dismiss();
-        player.pause();
+        pausePlayback();
         var dataSources = new androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(PublicVideoHttp.streamClient());
         ExoPlayer stream = new ExoPlayer.Builder(this)
                 .setMediaSourceFactory(new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSources))
@@ -1706,13 +1885,13 @@ public final class MainActivity extends ComponentActivity {
     void openSavedVideo(File file, long position) {
         Uri uri = Uri.fromFile(file);
         int requestId = ++openRequest;
-        player.pause();
+        pausePlayback();
         savePlaybackSession();
         sessionStore.load(uri, restored -> {
             if (destroyed || requestId != openRequest) return;
             openVideo(uri, restored);
             if (position >= 0 && uri.equals(currentVideo) && !uri.equals(work.transcriptMutation())) {
-                player.seekTo(position);
+                playbackController.seekTo(position);
             }
         });
     }
@@ -1803,9 +1982,10 @@ public final class MainActivity extends ComponentActivity {
         } else if (hasVideo) {
             ++openRequest;
             sessionStore.cancelLoad();
-            player.pause();
+            pausePlayback();
             savePlaybackSession();
             hasVideo = false;
+            captionBufferNoticeRow.setVisibility(View.GONE);
             subtitle.setText("");
             subtitle.setVisibility(View.GONE);
             if (getRequestedOrientation() != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
@@ -1979,7 +2159,7 @@ public final class MainActivity extends ComponentActivity {
         Uri uri = data.getData();
         if (request == DocumentRequest.OPEN_VIDEO) {
             int requestId = ++openRequest;
-            player.pause();
+            pausePlayback();
             savePlaybackSession();
             sessionStore.load(uri, restored -> {
                 if (destroyed || requestId != openRequest) return;
@@ -2028,6 +2208,8 @@ public final class MainActivity extends ComponentActivity {
         cancelDecoderRetry();
         decoderRetryUsed = false;
         if (ui(DECODER_RECLAIMED_KEY).contentEquals(status.getText())) showStatus("");
+        waitingForCaptionBuffer = false;
+        bufferedSpeech.reset();
         speech.stop();
         hasVideo = true;
         savedTranscriptVersion = -1;
@@ -2117,6 +2299,7 @@ public final class MainActivity extends ComponentActivity {
         caption.setTextSize(settings.textSize(12));
         form.addView(caption);
         Spinner picker = new Spinner(this);
+        picker.setPopupBackgroundDrawable(PlayerAppearance.popupBackground(this));
         ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, options) {
             @Override @NonNull public View getView(int position, View recycled, @NonNull ViewGroup parent) {
                 TextView item = (TextView) super.getView(position, recycled, parent);
@@ -2280,8 +2463,8 @@ public final class MainActivity extends ComponentActivity {
             read = CueTimeline.Mode.OFF;
             speech.stop();
             updateControls(null);
-            player.seekTo(cue.startMs);
-            player.play();
+            playbackController.seekTo(cue.startMs);
+            requestPlayback();
         });
         Button translate = button(sourceActions, action, () -> {
             if (!session.canEditTranslation(cue)) return;
@@ -2551,6 +2734,8 @@ public final class MainActivity extends ComponentActivity {
     private void selectTheme() {
         lightTheme = isLightTheme(settings.colorMode);
         setTheme(lightTheme ? R.style.AppThemeLight : R.style.AppTheme);
+        // Replacing the theme also removes inherited Material attributes from the previous mode.
+        getTheme().setTo(PlayerAppearance.theme(this, lightTheme));
     }
 
     private static WindowInsetsCompat applySystemInsets(View view, WindowInsetsCompat insets) {
@@ -2597,7 +2782,7 @@ public final class MainActivity extends ComponentActivity {
         boolean settingsOpen = settingsScreen != null;
         AppSettings draft = appearanceDraft;
         installPlayerScreen();
-        PlayerView.switchTargetView(player, previousView, playerView);
+        PlayerView.switchTargetView(playbackController, previousView, playerView);
         playerView.setFullscreenButtonState(fullscreen);
         applySystemBars();
         title.setText(currentTitle);
@@ -2766,7 +2951,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void updateAppearancePreview(LinearLayout preview, AppSettings draft) {
         android.view.ContextThemeWrapper context = new android.view.ContextThemeWrapper(this,
-                isLightTheme(draft.colorMode) ? R.style.AppThemeLight : R.style.AppTheme);
+                PlayerAppearance.theme(this, isLightTheme(draft.colorMode)));
         preview.removeAllViews();
         android.graphics.drawable.GradientDrawable card = new android.graphics.drawable.GradientDrawable();
         card.setColor(PlayerAppearance.color(context, android.R.attr.colorBackground));
@@ -3041,7 +3226,7 @@ public final class MainActivity extends ComponentActivity {
                 ui("settings.telegram_summary"), this::showTelegramSettings);
         AppBuildInfo build = new AppBuildInfo(this);
         settingsEntry(form, R.drawable.ic_control_info, ui("settings.about"), build.summary,
-                () -> showBuildSettings(build));
+                () -> showBuildSettings(build, false));
     }
 
     private View storagePage;
@@ -3285,6 +3470,7 @@ public final class MainActivity extends ComponentActivity {
         search.setSingleLine(true);
         android.widget.CheckBox missing = new android.widget.CheckBox(this);
         missing.setText(ui("interface.missing"));
+        missing.setButtonTintList(PlayerAppearance.controlIconTint(this));
         form.addView(missing);
         android.widget.ListView labels = new android.widget.ListView(this);
         labels.setDivider(null);
@@ -3785,6 +3971,7 @@ public final class MainActivity extends ComponentActivity {
         TextView summary = new TextView(this);
         controls.addView(summary);
         Spinner mode = new Spinner(this);
+        mode.setPopupBackgroundDrawable(PlayerAppearance.popupBackground(this));
         String[] modes = {ui("stored.bilingual"), "Transcript", ui("transcript.translated")};
         ArrayAdapter<String> modesAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, modes);
         modesAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
@@ -5391,7 +5578,7 @@ public final class MainActivity extends ComponentActivity {
         showTelegramAccount();
     }
 
-    private void showBuildSettings(AppBuildInfo build) {
+    private void showBuildSettings(AppBuildInfo build, boolean fromHome) {
         LinearLayout form = form();
         form.setPadding(dp(20), dp(12), dp(20), dp(20));
         LinearLayout identity = row(form);
@@ -5427,8 +5614,9 @@ public final class MainActivity extends ComponentActivity {
         settingsHeading(updateCard, ui("updates.section"));
         addBuildDetail(updateCard, ui("updates.channel"),
                 DistributionUpdates.channel(), false);
-        android.widget.Switch automatic = new android.widget.Switch(this);
+        android.widget.CheckBox automatic = new android.widget.CheckBox(this);
         automatic.setText(ui("updates.automatic"));
+        automatic.setButtonTintList(PlayerAppearance.controlIconTint(this));
         automatic.setTextSize(settings.textSize(14));
         automatic.setMinHeight(dp(48));
         automatic.setChecked(appUpdates.automatic());
@@ -5543,12 +5731,12 @@ public final class MainActivity extends ComponentActivity {
         details.addView(copy, copyParams);
 
         if (DistributionUpdates.supportsAuthorSupport()) {
-            addAuthorSupportEntry(form, build);
+            addAuthorSupportEntry(form, () -> showBuildSettings(build, fromHome));
         }
-        settingsPage(ui("settings.about"), form, true);
+        settingsPage(ui("settings.about"), form, !fromHome);
     }
 
-    private void addAuthorSupportEntry(LinearLayout form, AppBuildInfo build) {
+    private void addAuthorSupportEntry(LinearLayout form, Runnable back) {
         java.util.Properties recipient = new java.util.Properties();
         try (java.io.Reader input = new java.io.InputStreamReader(
                 getAssets().open("author-support/recipient.properties"),
@@ -5563,10 +5751,10 @@ public final class MainActivity extends ComponentActivity {
         if (bank.isEmpty() || name.isEmpty() || !account.matches("[0-9]+")) return;
         settingsEntry(form, R.drawable.ic_control_info, ui("settings.support"),
                 ui("support.transfer_summary"),
-                () -> showAuthorSupport(build, bank, name, account));
+                () -> showAuthorSupport(back, bank, name, account));
     }
 
-    private void showAuthorSupport(AppBuildInfo build, String bank, String name, String account) {
+    private void showAuthorSupport(Runnable back, String bank, String name, String account) {
         LinearLayout form = column();
         int inset = dp(PlayerAppearance.HORIZONTAL_INSET_DP);
         form.setPadding(inset, inset, inset, inset);
@@ -5608,7 +5796,7 @@ public final class MainActivity extends ComponentActivity {
             }
         });
         settingsPage(ui("settings.support"), form, true);
-        settingsParent = () -> showBuildSettings(build);
+        settingsParent = back;
     }
 
     private void addBuildDetail(LinearLayout card, String label, String value, boolean monospace) {
@@ -5663,7 +5851,7 @@ public final class MainActivity extends ComponentActivity {
                 action = ui("telegram.verify_continue");
             }
             String summary = telegramSummary();
-            int dotColor = connected && !pending ? getColor(R.color.ai_ready)
+            int dotColor = connected && !pending ? PlayerAppearance.color(this, R.attr.playerIconSuccess)
                     : PlayerAppearance.color(this, android.R.attr.textColorSecondary);
             SpannableString statusLabel = new SpannableString("●  " + summary);
             statusLabel.setSpan(new ForegroundColorSpan(dotColor), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -5901,12 +6089,36 @@ public final class MainActivity extends ComponentActivity {
     private void showMode(boolean voice) {
         LinearLayout form = form();
         List<String> choices = new ArrayList<>(modeLabels());
-        if (session.targetLanguage == null || (voice && session.cues.stream().noneMatch(TranscriptCue::hasTranslation))) {
+        if (!settings.automaticCaptionBuffer && (voice
+                ? session.cues.stream().noneMatch(TranscriptCue::hasTranslation)
+                : session.targetLanguage == null)) {
             choices.remove(2);
         }
         Spinner mode = selection(form, voice ? ui("player.read_content") : ui("player.display_content"), choices,
                 (voice ? read : display).ordinal() < choices.size() ? (voice ? read : display).ordinal() : 0);
         if (choices.size() < CueTimeline.Mode.values().length) addLabel(form, ui("player.translation_required"));
+        android.widget.CheckBox automatic = null;
+        Spinner prebuffer = null;
+        if (!voice) {
+            automatic = new android.widget.CheckBox(this);
+            automatic.setText(ui("player.buffer_auto"));
+            automatic.setButtonTintList(PlayerAppearance.controlIconTint(this));
+            automatic.setChecked(settings.automaticCaptionBuffer);
+            form.addView(automatic);
+            LinearLayout prebufferForm = column();
+            form.addView(prebufferForm, new LinearLayout.LayoutParams(-1, -2));
+            List<String> durations = new ArrayList<>();
+            for (int seconds : CaptionBufferReadiness.PREBUFFER_SECONDS) {
+                durations.add(ui("player.buffer_seconds", "seconds", String.valueOf(seconds)));
+            }
+            prebuffer = selection(prebufferForm, ui("player.buffer_before_play"), durations,
+                    CaptionBufferReadiness.PREBUFFER_SECONDS.indexOf(settings.captionPrebufferSeconds));
+            prebufferForm.setVisibility(automatic.isChecked() ? View.VISIBLE : View.GONE);
+            automatic.setOnCheckedChangeListener((view, checked) ->
+                    prebufferForm.setVisibility(checked ? View.VISIBLE : View.GONE));
+        }
+        android.widget.CheckBox bufferSetting = automatic;
+        Spinner bufferDuration = prebuffer;
         SeekBar volume = voice ? volumeField(form, ui("player.voice_volume"), settings.dubbingVolume) : null;
         TextView availability = new TextView(this);
         availability.setTextSize(settings.textSize(12));
@@ -5923,7 +6135,7 @@ public final class MainActivity extends ComponentActivity {
             });
         }
         String remaining = displayFailure(session.translationWorkSummary());
-        if (!remaining.isEmpty()) addLabel(form, remaining);
+        if (!settings.automaticCaptionBuffer && !remaining.isEmpty()) addLabel(form, remaining);
         AlertDialog.Builder modeDialog = sheet(voice ? ui("transcript.speak") : ui("player.subtitles"), form).setNegativeButton(ui("common.cancel"), null)
                 .setPositiveButton(ui("common.apply"), (dialog, which) -> {
                     CueTimeline.Mode selected = CueTimeline.Mode.values()[mode.getSelectedItemPosition()];
@@ -5937,12 +6149,22 @@ public final class MainActivity extends ComponentActivity {
                         settings.dubbingVolume = volume.getProgress();
                         settings.save(this);
                         speech.stop();
+                        bufferedSpeech.reset();
                     } else {
                         display = selected;
+                        settings.captionPrebufferSeconds = CaptionBufferReadiness.PREBUFFER_SECONDS
+                                .get(bufferDuration.getSelectedItemPosition());
+                        if (settings.automaticCaptionBuffer != bufferSetting.isChecked()) {
+                            settings.automaticCaptionBuffer = bufferSetting.isChecked();
+                            speech.stop();
+                            bufferedSpeech.reset();
+                            session.captionBuffer.clear();
+                        }
+                        settings.save(this);
                     }
                     updateControls(null);
                 });
-        if (!remaining.isEmpty() && !session.busy) {
+        if (!settings.automaticCaptionBuffer && !remaining.isEmpty() && !session.busy) {
             modeDialog.setNeutralButton(ui("transcript.process_missing"),
                     (window, which) -> retryMissingTranslations());
         }
@@ -6007,7 +6229,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void selectTranscriptRow(int position) {
         selectedTranscriptRow = position;
-        player.seekTo(cueAdapter.startTime(position));
+        playbackController.seekTo(cueAdapter.startTime(position));
         cueAdapter.notifyDataSetChanged();
     }
 
@@ -6046,6 +6268,8 @@ public final class MainActivity extends ComponentActivity {
     private void updateTranscriptToolbarVisibility() {
         followButton.setVisibility(follow ? View.GONE : View.VISIBLE);
         manualTranslation.setEnabled(canUseManualTranslation());
+        manualTranslation.setContentDescription(ui(settings.automaticCaptionBuffer
+                ? "player.buffer_transcript_actions" : "transcript.manual"));
         transcriptToolbar.setVisibility(!session.cues.isEmpty() || !follow
                 || transcriptMissing.getVisibility() == View.VISIBLE
                 ? View.VISIBLE : View.GONE);
@@ -6060,6 +6284,19 @@ public final class MainActivity extends ComponentActivity {
     private void showManualTranslationMenu() {
         if (!canUseManualTranslation()) return;
         PlayerPopupMenu menu = new PlayerPopupMenu(manualTranslation, settings);
+        if (settings.automaticCaptionBuffer) {
+            menu.add(ui(session.targetLanguage == null ? "transcript.translate" : "transcript.retranslate"))
+                    .setOnMenuItemClickListener(item -> {
+                        primaryAction();
+                        return true;
+                    });
+            if (session.hasTranslationToRetry()) {
+                menu.add(ui("transcript.continue_translation")).setOnMenuItemClickListener(item -> {
+                    retryMissingTranslations();
+                    return true;
+                });
+            }
+        }
         menu.add(ui("transcript.copy_original")).setOnMenuItemClickListener(item -> {
             copyManualTranscript();
             return true;
@@ -6927,6 +7164,7 @@ public final class MainActivity extends ComponentActivity {
         read = CueTimeline.Mode.OFF;
         speech.stop();
         updateControls(null);
+        waitingForCaptionBuffer = false;
         player.seekTo(cue.startMs);
         if (cue.endMs > cue.startMs) {
             improvementAudioStop = player.createMessage((type, payload) -> {
@@ -7048,6 +7286,7 @@ public final class MainActivity extends ComponentActivity {
                     }
                     if (canGenerate(entry) || canApply(entry) || canReviewWithModel(entry)) {
                         android.widget.CheckBox check = new android.widget.CheckBox(MainActivity.this);
+                        check.setButtonTintList(PlayerAppearance.controlIconTint(MainActivity.this));
                         check.setContentDescription(ui("transcript.select_sentence", "number", Integer.toString(entry.index + 1)));
                         check.setChecked(selected.containsKey(entry.index));
                         check.setOnCheckedChangeListener((view, checked) -> {
@@ -7379,7 +7618,7 @@ public final class MainActivity extends ComponentActivity {
         boolean interrupted = session.failedTask() == VideoSession.Task.TRANSLATION;
         boolean hasWork = !session.busy && (interrupted || !remaining.isEmpty());
         transcriptMissing.setText(ui("transcript.continue_translation"));
-        transcriptMissing.setVisibility(hasWork ? View.VISIBLE : View.GONE);
+        transcriptMissing.setVisibility(hasWork && !settings.automaticCaptionBuffer ? View.VISIBLE : View.GONE);
         transcriptMissing.setEnabled(hasWork);
         String interruption = displayFailure(session.translationInterruption);
         String summary = !hasWork ? "" : interrupted
@@ -7542,7 +7781,7 @@ public final class MainActivity extends ComponentActivity {
         showSheet(dialog);
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
             stopPreview.run();
-            player.pause();
+            pausePlayback();
             speech.stop();
             long start = Math.max(sentence.startMs, split[0] - 1500);
             long end = Math.min(sentence.endMs, split[0] + 1500);
@@ -8283,7 +8522,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void updateVideoTitleFrame() {
-        title.setClickable(hasVideo && currentVideo != null);
+        title.setClickable(!hasVideo || currentVideo != null);
         title.setFocusable(title.isClickable());
         LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) title.getLayoutParams();
         int height = hasVideo ? dp(48) : ViewGroup.LayoutParams.WRAP_CONTENT;
@@ -8310,6 +8549,9 @@ public final class MainActivity extends ComponentActivity {
             chrome.setPaddingRelative(inset, 0, inset, 0);
             title.setPaddingRelative(hasVideo ? dp(8) : 0, 0, dp(4), 0);
             title.setCompoundDrawablesRelative(hasVideo ? null : homeLogo, null, null, null);
+            ViewCompat.replaceAccessibilityAction(title,
+                    androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_CLICK,
+                    hasVideo ? null : ui("home.open_app_info"), null);
             title.setTypeface(null, hasVideo ? Typeface.NORMAL : Typeface.BOLD);
             if (!hasVideo) title.setPaddingRelative(dp(20), 0, dp(4), 0);
         }
@@ -8322,7 +8564,8 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void updateTranslationNoticeVisibility() {
-        boolean showMissing = !transcriptPanel.isShown() && !session.busy && missingTranslationNotice.length() > 0
+        boolean showMissing = !settings.automaticCaptionBuffer && !transcriptPanel.isShown()
+                && !session.busy && missingTranslationNotice.length() > 0
                 && skippedTranslationVersion != session.transcriptVersion();
         missingTranslationNotice.setVisibility(showMissing ? View.VISIBLE : View.GONE);
         repairMissingTranslation.setVisibility(showMissing ? View.VISIBLE : View.GONE);
@@ -8346,6 +8589,7 @@ public final class MainActivity extends ComponentActivity {
         empty.setVisibility(hasVideo ? View.GONE : View.VISIBLE);
         updateHomeTask();
         primary.setEnabled(hasCues || !session.tracks.isEmpty());
+        primary.setVisibility(settings.automaticCaptionBuffer && hasCues ? View.GONE : View.VISIBLE);
         updateTranslationNoticeVisibility();
         PlayerAppearance.setLeadingIcon(primary,
                 hasCues ? R.drawable.ic_control_translate : R.drawable.ic_control_generate,
@@ -8378,13 +8622,13 @@ public final class MainActivity extends ComponentActivity {
         }
         updateChromeVisibility();
         transcript.setEnabled(hasCues);
-        subtitlesButton.setEnabled(hasCues);
-        speechButton.setEnabled(hasCues);
+        subtitlesButton.setEnabled(hasVideo);
+        speechButton.setEnabled(hasCues || (hasVideo && settings.automaticCaptionBuffer));
         if ((!hasVideo || !hasCues) && transcriptPanel.isShown()) setTranscriptVisible(false);
-        if (!translated) {
+        if (!translated && !settings.automaticCaptionBuffer) {
             if (display == CueTimeline.Mode.TRANSLATION) display = CueTimeline.Mode.SOURCE;
         }
-        if (!hasCues || (read == CueTimeline.Mode.TRANSLATION && !translated)) {
+        if (!settings.automaticCaptionBuffer && (!hasCues || (read == CueTimeline.Mode.TRANSLATION && !translated))) {
             read = CueTimeline.Mode.OFF;
         } else if (!busy) {
             String unavailable = speechUnavailable(read);
@@ -8402,7 +8646,8 @@ public final class MainActivity extends ComponentActivity {
 
     private void applyVideoVolume() {
         if (destroyed) return;
-        boolean speaking = read != CueTimeline.Mode.OFF && speech != null && speech.isSpeaking();
+        boolean speaking = read != CueTimeline.Mode.OFF
+                && ((speech != null && speech.isSpeaking()) || (bufferedSpeech != null && bufferedSpeech.isSpeaking()));
         player.setVolume(speaking ? 0f : settings.sourceVolume / 100f);
     }
 
@@ -8420,17 +8665,27 @@ public final class MainActivity extends ComponentActivity {
                 }
                 if (needsSourceVoice && needsTargetVoice) break;
             }
-            if (!needsSourceVoice && !needsTargetVoice) return ui("player.no_translation_to_read");
-            if (speech != null && ((needsSourceVoice && speech.supports(session.sourceLanguage))
-                    || (needsTargetVoice && speech.supports(session.targetLanguage)))) return "";
+            if (!needsSourceVoice && !needsTargetVoice) {
+                if (!settings.automaticCaptionBuffer) return ui("player.no_translation_to_read");
+                String target = session.targetLanguage == null ? settings.targetLanguage : session.targetLanguage;
+                return supportsPlaybackVoice(target) ? "" : missingSpeechVoice(target);
+            }
+            if ((needsSourceVoice && supportsPlaybackVoice(session.sourceLanguage))
+                    || (needsTargetVoice && supportsPlaybackVoice(session.targetLanguage))) return "";
             if (needsSourceVoice && needsTargetVoice) return ui("player.no_matching_voice");
             return missingSpeechVoice(needsSourceVoice ? session.sourceLanguage : session.targetLanguage);
         }
-        String language = session.sourceLanguage;
-        if (speech == null || !speech.supports(language)) {
+        String language = session.sourceLanguage == null && settings.automaticCaptionBuffer
+                ? captionSourceLanguage(bufferedAudioTrack()) : session.sourceLanguage;
+        if (!supportsPlaybackVoice(language)) {
             return missingSpeechVoice(language);
         }
         return "";
+    }
+
+    private boolean supportsPlaybackVoice(String language) {
+        return speech != null && (settings.automaticCaptionBuffer
+                ? speech.supportsOffline(language) : speech.supports(language));
     }
 
     private String missingSpeechVoice(String language) {
@@ -8438,10 +8693,95 @@ public final class MainActivity extends ComponentActivity {
                 : ui("player.missing_voice", "language", languageName(language));
     }
 
+    private boolean shouldWaitForCaptions() {
+        return hasVideo && settings.automaticCaptionBuffer && settings.captionPrebufferSeconds > 0
+                && (display != CueTimeline.Mode.OFF
+                    || (read != CueTimeline.Mode.OFF && settings.dubbingVolume > 0));
+    }
+
+    private void requestPlayback() {
+        boolean ended = player.getPlaybackState() == Player.STATE_ENDED;
+        if (!shouldWaitForCaptions() || (player.getPlayWhenReady() && !ended)) {
+            startBufferedPlayback();
+            return;
+        }
+        waitingForCaptionBuffer = true;
+        if (ended) seekForPlayback(player::seekToDefaultPosition);
+        else sync();
+    }
+
+    private void startBufferedPlayback() {
+        waitingForCaptionBuffer = false;
+        player.play();
+        sync();
+    }
+
+    private void pausePlayback() {
+        waitingForCaptionBuffer = false;
+        player.pause();
+        sync();
+    }
+
+    private void seekForPlayback(Runnable seek) {
+        boolean hold = player.getPlayWhenReady() && shouldWaitForCaptions();
+        seekingPlayback = true;
+        try {
+            if (hold) {
+                waitingForCaptionBuffer = true;
+                player.pause();
+            }
+            seek.run();
+        } finally {
+            seekingPlayback = false;
+        }
+        sync();
+    }
+
     private void sync() {
-        if (!hasVideo) return;
+        if (destroyed || seekingPlayback) return;
+        if (!hasVideo) {
+            if (captionBufferNoticeRow != null) captionBufferNoticeRow.setVisibility(View.GONE);
+            return;
+        }
         long positionMs = player.getCurrentPosition();
+        boolean buffering = settings.automaticCaptionBuffer && player.isPlaying();
+        if (waitingForCaptionBuffer && !shouldWaitForCaptions()) {
+            startBufferedPlayback();
+            return;
+        }
+        if (waitingForCaptionBuffer && player.getDuration() > 0 && positionMs >= player.getDuration()) {
+            waitingForCaptionBuffer = false;
+        }
+        boolean pausedPrebuffer = started && !player.getPlayWhenReady() && shouldWaitForCaptions()
+                && positionMs < player.getDuration();
+        boolean prebuffer = waitingForCaptionBuffer || pausedPrebuffer;
+        long aheadMs = settings.captionPrebufferSeconds * 1_000L;
+        if (!prebuffer) aheadMs = Math.max(PlaybackCaptionBuffer.AHEAD_MS, aheadMs);
+        long horizon = Math.min(player.getDuration(), positionMs + aheadMs);
+        boolean speechEnabled = read != CueTimeline.Mode.OFF && settings.dubbingVolume > 0;
+        boolean needsSource = display == CueTimeline.Mode.SOURCE || (speechEnabled && read == CueTimeline.Mode.SOURCE);
+        boolean needsTranslation = display == CueTimeline.Mode.TRANSLATION
+                || (speechEnabled && read == CueTimeline.Mode.TRANSLATION);
+        CaptionBufferReadiness readiness = prebuffer
+                ? captionBufferReadiness(positionMs, horizon, needsTranslation, speechEnabled) : null;
+        boolean ready = readiness != null && readiness.readyThrough >= horizon;
+        if (ready && waitingForCaptionBuffer) {
+            startBufferedPlayback();
+            return;
+        }
+        boolean preparing = buffering || (prebuffer && !ready);
+        if (preparing && currentVideo != null && !currentVideo.equals(work.transcriptMutation())
+                && (activeImprovement == null || !activeImprovement.running())) {
+            VideoSession.AudioTrack track = bufferedAudioTrack();
+            session.captionBuffer.update(positionMs, player.getDuration(), aheadMs, track == null ? -1 : track.index,
+                    captionSourceLanguage(track),
+                    settings.targetLanguage, needsSource, needsTranslation);
+        } else if (preparing || ready) {
+            session.captionBuffer.prioritize();
+            bufferedSpeech.stopPreparing();
+        }
         TranscriptCue cue = session.timeline.at(positionMs);
+        if (!prebuffer) updateCaptionBufferNotice(positionMs, cue, needsSource, needsTranslation);
         if (transcriptPanel.isShown()) {
             int current = cue == null ? -1 : session.cues.indexOf(cue);
             if (current != activeRow) {
@@ -8450,13 +8790,36 @@ public final class MainActivity extends ComponentActivity {
                 if (follow && current >= 0) cueList.setSelection(current);
             }
         }
-        String text = display == CueTimeline.Mode.SOURCE && cue != null
+        boolean showOriginal = display == CueTimeline.Mode.SOURCE
+                || (settings.automaticCaptionBuffer && display == CueTimeline.Mode.TRANSLATION
+                    && cue != null && !cue.hasTranslation());
+        String text = showOriginal && cue != null
                 ? cue.sourceSubtitle(positionMs) : display.text(cue);
         if (!text.contentEquals(subtitle.getText())) subtitle.setText(text);
         subtitle.setVisibility(text.isEmpty() ? TextView.GONE : TextView.VISIBLE);
 
         boolean translatedSpeech = read == CueTimeline.Mode.TRANSLATION;
-        if (session.hasTranscriptPreview() || read == CueTimeline.Mode.OFF || !player.isPlaying() || settings.dubbingVolume == 0
+        if (settings.automaticCaptionBuffer) {
+            speech.stop();
+            if (speechEnabled && !session.hasTranscriptPreview()) {
+                if (buffering) {
+                    bufferedSpeech.update(bufferedLine(cue), positionMs, settings.dubbingVolume / 100f);
+                } else {
+                    bufferedSpeech.stopPlayback();
+                }
+                if (preparing && bufferedSpeech.canPrepare(positionMs, horizon)) {
+                    for (int i = session.timeline.firstEndingAfter(positionMs); i < session.cues.size(); i++) {
+                        TranscriptCue next = session.cues.get(i);
+                        if (next.startMs >= horizon) break;
+                        if (next.startMs < positionMs - BufferedCueSpeech.START_TOLERANCE_MS) continue;
+                        BufferedCueSpeech.Line line = bufferedLine(next);
+                        if (line != null && bufferedSpeech.prepare(line)) break;
+                    }
+                }
+            } else {
+                bufferedSpeech.stopPlayback();
+            }
+        } else if (session.hasTranscriptPreview() || read == CueTimeline.Mode.OFF || !player.isPlaying() || settings.dubbingVolume == 0
                 || (translatedSpeech && (cue == null || !cue.hasTranslation()))) {
             speech.stop();
         } else {
@@ -8464,6 +8827,148 @@ public final class MainActivity extends ComponentActivity {
                     session.targetLanguage);
             speech.update(cue, read.text(cue), language, settings.dubbingVolume / 100f, effectiveVoice(language, translatedSpeech));
         }
+        if (prebuffer) updateCaptionPrebufferNotice(positionMs, horizon, readiness, needsTranslation, speechEnabled);
+    }
+
+    private void updateCaptionBufferNotice(long position, TranscriptCue cue,
+                                           boolean needsSource, boolean needsTranslation) {
+        captionBufferIssue = null;
+        captionBufferVoiceIssue = false;
+        String label = null;
+        long duration = player.getDuration();
+        if (settings.automaticCaptionBuffer && !session.busy && !session.hasTranscriptPreview()
+                && position >= 0 && position < duration) {
+            PlaybackCaptionBuffer buffer = session.captionBuffer;
+            boolean paused = !player.getPlayWhenReady();
+            if (cue != null && needsTranslation && !cue.hasTranslation()) {
+                captionBufferTranslationIssue = true;
+                captionBufferIssue = buffer.translationIssueFor(cue);
+                if (buffer.translates(cue)) label = "player.buffer_translating";
+                else if (paused) label = "player.buffer_resume";
+            } else if (cue == null && (needsSource || needsTranslation) && !session.tracks.isEmpty()
+                    && !buffer.recognizedAt(position)) {
+                captionBufferTranslationIssue = false;
+                captionBufferIssue = buffer.recognitionIssueAt(position);
+                if (buffer.recognizesAt(position)) label = "player.buffer_recognizing";
+                else if (paused) label = "player.buffer_resume";
+            }
+        }
+        if (captionBufferIssue != null) label = captionBufferIssue;
+        renderCaptionBufferNotice(label == null ? null : ui(label));
+    }
+
+    private CaptionBufferReadiness captionBufferReadiness(long position, long horizon,
+                                                           boolean needsTranslation, boolean speechEnabled) {
+        if (horizon <= position || session.busy || session.hasTranscriptPreview()
+                || session.transcriptReview != null) return null;
+        return CaptionBufferReadiness.evaluate(position, horizon,
+                session.captionBuffer.recognizedThrough(position, horizon), session.cues, session.timeline,
+                needsTranslation, cue -> !speechEnabled || cue.startMs < position - BufferedCueSpeech.START_TOLERANCE_MS
+                        || bufferedSpeech.hasPrepared(bufferedLine(cue)));
+    }
+
+    private void updateCaptionPrebufferNotice(long position, long horizon, CaptionBufferReadiness readiness,
+                                              boolean needsTranslation, boolean speechEnabled) {
+        captionBufferIssue = null;
+        captionBufferTranslationIssue = false;
+        captionBufferVoiceIssue = false;
+        String progress = ui("player.buffer_waiting");
+        if (readiness != null) {
+            long totalSeconds = (horizon - position + 999) / 1_000;
+            if (readiness.readyThrough >= horizon) {
+                renderCaptionBufferNotice(ui("player.buffer_prepared", "seconds", String.valueOf(totalSeconds)));
+                return;
+            }
+            PlaybackCaptionBuffer buffer = session.captionBuffer;
+            long readySeconds = (readiness.readyThrough - position) / 1_000;
+            progress = ui("player.buffer_progress", "ready", String.valueOf(readySeconds),
+                    "total", String.valueOf(totalSeconds));
+            TranscriptCue blocked = readiness.blockingCue;
+            if (blocked == null) {
+                captionBufferIssue = buffer.recognitionIssueAt(readiness.readyThrough);
+                if (captionBufferIssue == null && session.audioTrackScanFailed) {
+                    captionBufferIssue = "player.buffer_audio_unavailable";
+                }
+            } else if (needsTranslation && !blocked.hasTranslation()) {
+                captionBufferIssue = buffer.translationIssueFor(blocked);
+                captionBufferTranslationIssue = true;
+            } else if (speechEnabled) {
+                BufferedCueSpeech.Line line = bufferedLine(blocked);
+                captionBufferIssue = line == null
+                        ? "player.buffer_source_required" : bufferedSpeech.issueFor(line);
+                captionBufferVoiceIssue = "player.buffer_voice_missing".equals(captionBufferIssue);
+            }
+        }
+        if (captionBufferIssue != null) progress += "\n" + ui(captionBufferIssue);
+        renderCaptionBufferNotice(progress);
+    }
+
+    private void renderCaptionBufferNotice(String text) {
+        captionBufferNoticeRow.setVisibility(text == null ? View.GONE : View.VISIBLE);
+        if (text == null) return;
+        if (!text.contentEquals(captionBufferNotice.getText())) captionBufferNotice.setText(text);
+        playWithoutCaptionBuffer.setVisibility(waitingForCaptionBuffer ? View.VISIBLE : View.GONE);
+        cancelCaptionBufferWait.setVisibility(waitingForCaptionBuffer ? View.VISIBLE : View.GONE);
+        boolean actionable = captionBufferIssue != null && !"player.buffer_audio_unavailable".equals(captionBufferIssue);
+        captionBufferAction.setVisibility(actionable ? View.VISIBLE : View.GONE);
+        if (actionable) {
+            String action = ui(isCaptionModelIssue() ? "models.manage"
+                    : "player.buffer_source_required".equals(captionBufferIssue) ? "settings.language" : "common.retry");
+            if (!action.contentEquals(captionBufferAction.getText())) captionBufferAction.setText(action);
+        }
+    }
+
+    private boolean isCaptionModelIssue() {
+        return "player.buffer_asr_missing".equals(captionBufferIssue)
+                || "player.buffer_translation_missing".equals(captionBufferIssue) || captionBufferVoiceIssue;
+    }
+
+    private void handleCaptionBufferIssue() {
+        if (isCaptionModelIssue()) {
+            ModelTab tab = captionBufferVoiceIssue ? ModelTab.VOICE
+                    : captionBufferTranslationIssue ? ModelTab.TRANSLATION : ModelTab.RECOGNITION;
+            showModels(tab, null);
+        } else if ("player.buffer_source_required".equals(captionBufferIssue)) {
+            showLanguageSettings();
+        } else if (captionBufferIssue != null) {
+            session.captionBuffer.retry();
+            bufferedSpeech.retry();
+            sync();
+        }
+    }
+
+    private VideoSession.AudioTrack bufferedAudioTrack() {
+        if (session.tracks.isEmpty()) return null;
+        return session.tracks.get(Math.max(0, playingTrack(session.tracks)));
+    }
+
+    private String captionSourceLanguage(VideoSession.AudioTrack track) {
+        if (!"auto".equals(settings.sourceLanguage) || track == null) return settings.sourceLanguage;
+        String trackLanguage = audioLanguage(track.language);
+        for (String language : SOURCE_LANGUAGES) {
+            if (trackLanguage.equals(audioLanguage(language))) return language;
+        }
+        return settings.sourceLanguage;
+    }
+
+    private BufferedCueSpeech.Line bufferedLine(TranscriptCue cue) {
+        String text = read.text(cue);
+        if (text.isBlank()) return null;
+        String source = session.sourceLanguage == null
+                ? captionSourceLanguage(bufferedAudioTrack()) : session.sourceLanguage;
+        String language = read.speechLanguage(cue, source,
+                session.targetLanguage == null ? settings.targetLanguage : session.targetLanguage);
+        if (text.isBlank() || language == null || "auto".equals(language)) return null;
+        return new BufferedCueSpeech.Line(cue, text, language,
+                effectiveVoice(language, read == CueTimeline.Mode.TRANSLATION));
+    }
+
+    boolean canStartBufferedSpeech(TranscriptCue cue) {
+        long position = player.getCurrentPosition();
+        return hasVideo && settings.automaticCaptionBuffer && player.isPlaying()
+                && read != CueTimeline.Mode.OFF && settings.dubbingVolume > 0
+                && position - cue.startMs <= BufferedCueSpeech.START_TOLERANCE_MS
+                && session.timeline.at(position) == cue;
     }
 
     boolean canInstallAppUpdate() {
@@ -8518,8 +9023,11 @@ public final class MainActivity extends ComponentActivity {
         main.removeCallbacks(taskClock);
         taskClockScheduled = false;
         main.removeCallbacks(hideControls);
+        waitingForCaptionBuffer = false;
         player.pause();
         speech.stop();
+        bufferedSpeech.reset();
+        session.captionBuffer.prioritize();
         if (audioPreview != null) audioPreview.stop();
         savePlaybackSession();
         super.onStop();
@@ -8557,6 +9065,7 @@ public final class MainActivity extends ComponentActivity {
         savedVideosDialog.close();
         home.close();
         speech.close();
+        bufferedSpeech.close();
         if (telegramSession instanceof TdJsonTelegramSessionClient) {
             TdJsonTelegramSessionClient client = (TdJsonTelegramSessionClient) telegramSession;
             if (downloadState.detachedTelegram == client) client.detachListener();
