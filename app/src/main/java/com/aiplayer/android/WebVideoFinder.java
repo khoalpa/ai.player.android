@@ -117,22 +117,26 @@ final class WebVideoFinder {
         for (String address : urls) {
             if (cancelled || checked++ >= MAX_CANDIDATES) break;
             try {
-                Response response = connect(VideoUrlPolicy.requireHttps(address), true);
-                try (ResponseBody body = response.body()) {
-                    byte[] prefix = readPrefix(body.byteStream(), PREFIX_BYTES);
-                    Kind kind = inspect(prefix, response.header("Content-Type"));
-                    URL finalUrl = response.request().url().url();
-                    if ((kind == Kind.FILE || kind == Kind.HLS || kind == Kind.DASH)
-                            && verified.add(finalUrl.toExternalForm())) {
-                        String format = kind == Kind.FILE ? fileFormat(prefix, finalUrl) : kind.name();
-                        sources.add(new Candidate(finalUrl, kind, format));
-                    }
+                Candidate candidate = probe(VideoUrlPolicy.requireHttps(address), true);
+                if ((candidate.kind == Kind.FILE || candidate.kind == Kind.HLS || candidate.kind == Kind.DASH)
+                        && verified.add(candidate.url.toExternalForm())) {
+                    sources.add(candidate);
                 }
             } catch (IOException | IllegalArgumentException unavailable) {
                 // Continue checking the other sources advertised by the page.
             }
         }
         return new SearchResult(sources, checked > 0);
+    }
+
+    Candidate probe(URL address, boolean range) throws IOException {
+        Response response = connect(address, range);
+        try (ResponseBody body = response.body()) {
+            byte[] prefix = readPrefix(body.byteStream(), PREFIX_BYTES);
+            Kind kind = inspect(prefix, response.header("Content-Type"));
+            URL finalUrl = response.request().url().url();
+            return new Candidate(finalUrl, kind, kind == Kind.FILE ? fileFormat(prefix, finalUrl) : kind.name());
+        }
     }
 
     static byte[] readPrefix(InputStream input, int limit) throws IOException {

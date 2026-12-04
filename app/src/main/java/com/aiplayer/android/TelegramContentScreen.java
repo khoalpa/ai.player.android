@@ -5,13 +5,18 @@ import android.app.Dialog;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
 import android.text.InputType;
 import android.text.SpannableString;
 import android.text.style.URLSpan;
+import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 
@@ -20,6 +25,8 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -67,6 +74,7 @@ final class TelegramContentScreen {
     private final ExecutorService network = Executors.newFixedThreadPool(3);
     private final List<Future<?>> jobs = new ArrayList<>();
     private Dialog dialog;
+    private Dialog imageViewer;
     private AlertDialog postLanguageDialog;
     private Runnable pendingPostLoad;
     private Runnable pendingPublicSearch;
@@ -2439,16 +2447,60 @@ final class TelegramContentScreen {
             image.setVisibility(View.VISIBLE);
             if (expandable) {
                 image.setContentDescription(activity.ui("telegram.full_image"));
-                image.setOnClickListener(view -> {
-                    ImageView full = new ImageView(activity);
-                    full.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                    full.setImageBitmap(bitmap);
-                    AlertDialog viewer = new PlayerAppearance.DialogBuilder(activity, settings).setView(full)
-                            .setNegativeButton(activity.ui("common.close"), null).show();
-                    if (viewer.getWindow() != null) viewer.getWindow().setLayout(-1, -1);
-                });
+                image.setOnClickListener(view -> showFullscreenImage(bitmap));
             }
         });
+    }
+
+    private void showFullscreenImage(Bitmap bitmap) {
+        if (imageViewer != null) return;
+        Dialog viewer = new Dialog(activity, android.R.style.Theme_Material_NoActionBar);
+        FrameLayout page = new FrameLayout(activity);
+        page.setBackgroundColor(Color.BLACK);
+
+        ImageView full = new ImageView(activity);
+        full.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        full.setImageBitmap(bitmap);
+        full.setContentDescription(activity.ui("telegram.image"));
+        page.addView(full, new FrameLayout.LayoutParams(-1, -1));
+
+        ImageButton close = new ImageButton(activity);
+        close.setImageResource(R.drawable.ic_file_info_close);
+        close.setImageTintList(ColorStateList.valueOf(Color.WHITE));
+        close.setScaleType(ImageView.ScaleType.CENTER);
+        close.setPadding(0, 0, 0, 0);
+        close.setContentDescription(activity.ui("telegram.close_image"));
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(0xB0000000);
+        close.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), circle, null));
+        close.setOnClickListener(view -> viewer.dismiss());
+        int target = dp(PlayerAppearance.MIN_TOUCH_DP);
+        FrameLayout.LayoutParams closeParams = new FrameLayout.LayoutParams(target, target,
+                Gravity.TOP | Gravity.END);
+        closeParams.topMargin = dp(8);
+        closeParams.setMarginEnd(dp(8));
+        page.addView(close, closeParams);
+
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(page, (view, insets) -> {
+            androidx.core.graphics.Insets safe = insets.getInsets(WindowInsetsCompat.Type.systemBars()
+                    | WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            return insets;
+        });
+        viewer.setContentView(page);
+        viewer.setOnDismissListener(ignored -> {
+            if (imageViewer == viewer) imageViewer = null;
+        });
+        Window window = viewer.getWindow();
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+        controller.setAppearanceLightStatusBars(false);
+        controller.setAppearanceLightNavigationBars(false);
+        imageViewer = viewer;
+        viewer.show();
+        window.setLayout(-1, -1);
+        androidx.core.view.ViewCompat.requestApplyInsets(page);
     }
 
     void clearHistory() {
@@ -2808,6 +2860,10 @@ final class TelegramContentScreen {
         stopPostSpeech();
         stopInlinePlayback();
         generation++;
+        if (imageViewer != null) {
+            imageViewer.dismiss();
+            imageViewer = null;
+        }
         if (postLanguageDialog != null) postLanguageDialog.dismiss();
         pendingPostLoad = null;
         pendingPublicSearch = null;

@@ -16,6 +16,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 final class OpenSourceSheet extends Dialog {
+    private final LinearLayout panel;
     private final LinearLayout content;
     private final AppSettings settings;
 
@@ -25,7 +26,7 @@ final class OpenSourceSheet extends Dialog {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         setCanceledOnTouchOutside(true);
 
-        LinearLayout panel = new LinearLayout(context);
+        panel = new LinearLayout(context);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(PlayerAppearance.HORIZONTAL_INSET_DP), dp(PlayerAppearance.CONTROL_GAP_DP), dp(PlayerAppearance.HORIZONTAL_INSET_DP), dp(PlayerAppearance.GROUP_GAP_DP));
         panel.setFocusableInTouchMode(true);
@@ -78,6 +79,12 @@ final class OpenSourceSheet extends Dialog {
 
     LinearLayout content() {
         return content;
+    }
+
+    void setFooter(Button button) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(PlayerAppearance.CONTROL_GAP_DP);
+        panel.addView(button, params);
     }
 
     Button addAction(String label, int icon, boolean primary, Runnable action) {

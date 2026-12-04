@@ -3,9 +3,16 @@ package com.aiplayer.android;
 import android.app.AlertDialog;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -28,6 +35,7 @@ final class VideoDownloadFlow {
     private Consumer<File> openVideo;
     private Runnable onTransferChanged;
     private AlertDialog dialog;
+    private OpenSourceSheet inputSheet;
     private String address = "";
     private Transfer active;
     private VideoSourceResolver.Source awaitingLogin;
@@ -70,7 +78,7 @@ final class VideoDownloadFlow {
         if (active.source.kind == VideoSourceResolver.Kind.TELEGRAM_PUBLIC_POST) {
             return "@" + active.source.channel + " · " + active.source.postId;
         }
-        if (active.source.kind == VideoSourceResolver.Kind.TELEGRAM_PRIVATE_POST) return "Video Telegram";
+        if (active.source.kind == VideoSourceResolver.Kind.TELEGRAM_PRIVATE_POST) return ui("player.telegram_video");
         String name = SavedVideoStore.nameFromUrl(active.source.url.toExternalForm());
         return TextUtils.isEmpty(name) ? active.source.url.getHost() : name;
     }
@@ -83,7 +91,7 @@ final class VideoDownloadFlow {
     }
 
     void show() {
-        if (dialog != null && dialog.isShowing()) return;
+        if (visible()) return;
         if (active != null) showProgress();
         else if (completed != null && completed.isFile()) showCompleted();
         else if (pageResults != null) showPageResults();
@@ -102,36 +110,72 @@ final class VideoDownloadFlow {
     }
 
     private void showInput() {
+        dismiss();
         completed = null;
-        LinearLayout form = WebVideoDialogLayout.body(activity);
-        WebVideoDialogLayout.header(form, settings, activity.ui("player.download_url"), false, this::dismiss);
+        OpenSourceSheet sheet = new OpenSourceSheet(activity, settings, ui("player.download_url"), ui("common.close"));
+        LinearLayout form = sheet.content();
         EditText field = new EditText(activity);
+        field.setId(View.generateViewId());
         field.setSingleLine(true);
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        field.setHint("https://example.com/video.mp4");
+        field.setImeOptions(EditorInfo.IME_ACTION_GO);
+        field.setHint("https://");
+        field.setTextSize(settings.textSize(16));
         field.setText(address);
+        TextView fieldLabel = new TextView(activity);
+        fieldLabel.setText(ui("player.https_link"));
+        fieldLabel.setLabelFor(field.getId());
+        WebVideoDialogLayout.add(form, fieldLabel, 8);
+
         LinearLayout entry = new LinearLayout(activity);
-        entry.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        entry.addView(field, new LinearLayout.LayoutParams(0, -2, 1));
+        entry.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout input = new LinearLayout(activity);
+        input.setGravity(Gravity.CENTER_VERTICAL);
+        int target = WebVideoDialogLayout.dp(activity, PlayerAppearance.MIN_TOUCH_DP);
+        GradientDrawable outline = new GradientDrawable();
+        outline.setColor(Color.TRANSPARENT);
+        outline.setCornerRadius(WebVideoDialogLayout.dp(activity, 12));
+        outline.setStroke(WebVideoDialogLayout.dp(activity, 1),
+                PlayerAppearance.color(activity, android.R.attr.textColorSecondary));
+        input.setBackground(outline);
+        field.setBackground(null);
+        field.setMinHeight(target);
+        field.setPaddingRelative(WebVideoDialogLayout.dp(activity, 12), 0, 0, 0);
+        input.addView(field, new LinearLayout.LayoutParams(0, -2, 1));
+        ImageButton clear = new ImageButton(activity);
+        clear.setImageResource(R.drawable.ic_file_info_close);
+        clear.setImageTintList(PlayerAppearance.controlIconTint(activity));
+        clear.setContentDescription(ui("player.clear_link"));
+        android.util.TypedValue ripple = new android.util.TypedValue();
+        activity.getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true);
+        clear.setBackgroundResource(ripple.resourceId);
+        clear.setOnClickListener(view -> field.setText(""));
+        clear.setVisibility(address.isEmpty() ? View.GONE : View.VISIBLE);
+        input.addView(clear, new LinearLayout.LayoutParams(target, target));
+        entry.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
         WebVideoDialogLayout.add(form, entry, 8);
         TextView sourceLabel = new TextView(activity);
         WebVideoDialogLayout.add(form, sourceLabel, 8);
         TextView problem = new TextView(activity);
-        form.addView(problem);
+        problem.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        WebVideoDialogLayout.add(form, problem, 8);
         LinearLayout actions = new LinearLayout(activity);
         actions.setOrientation(LinearLayout.VERTICAL);
-        if (error != null) problem.setText(activity.displayFailure(error));
+        setInputMessage(problem, error == null ? "" : activity.displayFailure(error));
         boolean knownPage = isKnownPage();
-        var load = WebVideoDialogLayout.button(activity, settings,
-                activity.ui(knownPage ? "player.find_on_page" : "player.check_link"), true, () -> {});
+        Button load = sheet.button(ui(knownPage ? "player.find_on_page" : "player.check_link"), true);
+        load.setEnabled(!address.trim().isEmpty());
+        load.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         field.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
                 address = s.toString();
                 awaitingLogin = null;
                 clearError();
-                problem.setText("");
-                actions.setVisibility(android.view.View.GONE);
+                setInputMessage(problem, "");
+                actions.setVisibility(View.GONE);
+                clear.setVisibility(s.length() == 0 ? View.GONE : View.VISIBLE);
+                load.setEnabled(!s.toString().trim().isEmpty());
                 load.setText(activity.ui(isKnownPage() ? "player.find_on_page" : "player.check_link"));
                 updateSourceLabel(sourceLabel);
             }
@@ -146,7 +190,7 @@ final class VideoDownloadFlow {
         }
         if (knownPage) {
             sourceLabel.setText(activity.ui("player.page_link"));
-            problem.setText(activity.ui("player.find_on_page_help"));
+            if (error == null) setInputMessage(problem, ui("player.find_on_page_help"));
             addAction(actions, activity.ui("player.open_page"), this::openWebSearch);
             addAction(actions, activity.ui("player.open_browser"), this::openOriginalPage);
         }
@@ -168,11 +212,12 @@ final class VideoDownloadFlow {
                 if (failedSource != null) openTelegram.accept(failedSource.url);
             });
         }
-        var paste = WebVideoDialogLayout.button(activity, settings, ui("common.paste"), false, () -> {
+        Button paste = sheet.button(ui("common.paste"), false);
+        paste.setOnClickListener(view -> {
             ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
             android.content.ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
             if (clip == null || clip.getItemCount() == 0) {
-                problem.setText(ui("player.clipboard_no_link"));
+                setInputMessage(problem, ui("player.clipboard_no_link"));
                 return;
             }
             field.setText(clip.getItemAt(0).coerceToText(activity));
@@ -181,8 +226,8 @@ final class VideoDownloadFlow {
         var pasteParams = new LinearLayout.LayoutParams(-2, -2);
         pasteParams.setMarginStart(WebVideoDialogLayout.dp(activity, PlayerAppearance.CONTROL_GAP_DP));
         entry.addView(paste, pasteParams);
-        WebVideoDialogLayout.add(form, load, 16);
-        WebVideoDialogLayout.add(form, actions, 8);
+        form.addView(actions);
+        sheet.setFooter(load);
         load.setOnClickListener(view -> {
             if (isKnownPage()) {
                 findPageVideo();
@@ -191,18 +236,97 @@ final class VideoDownloadFlow {
             try {
                 VideoSourceResolver.Source source = VideoSourceResolver.classify(address);
                 if (source.kind == VideoSourceResolver.Kind.UNSUPPORTED_PAGE) {
-                    problem.setText(ui("player.use_telegram_post"));
+                    setInputMessage(problem, ui("player.use_telegram_post"));
                     return;
                 }
                 pageSource = null;
-                begin(source, connected() && (source.kind == VideoSourceResolver.Kind.TELEGRAM_PRIVATE_POST
-                        || failedSource == null || failedViaAccount));
+                if (isTelegram(source)) {
+                    boolean account = connected() && (source.kind == VideoSourceResolver.Kind.TELEGRAM_PRIVATE_POST
+                            || failedSource == null || failedViaAccount);
+                    confirmTelegramDownload(source, account);
+                } else {
+                    checkDirectLink(source, load, field, paste, clear);
+                }
             } catch (Exception invalid) {
-                problem.setText(ui("player.invalid_video_link"));
+                setInputMessage(problem, ui("player.invalid_video_link"));
             }
         });
-        display(new PlayerAppearance.DialogBuilder(activity, settings)
-                .setView(WebVideoDialogLayout.scroll(form)).create());
+        field.setOnEditorActionListener((view, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_GO) return false;
+            if (load.isEnabled()) load.performClick();
+            return true;
+        });
+        inputSheet = sheet;
+        sheet.show();
+    }
+
+    private static void setInputMessage(TextView view, String message) {
+        view.setText(message);
+        view.setVisibility(TextUtils.isEmpty(message) ? View.GONE : View.VISIBLE);
+    }
+
+    private void confirmTelegramDownload(VideoSourceResolver.Source source, boolean account) {
+        if (source.kind == VideoSourceResolver.Kind.TELEGRAM_PRIVATE_POST && !account) {
+            begin(source, false);
+            return;
+        }
+        AlertDialog confirm = new PlayerAppearance.DialogBuilder(activity, settings)
+                .setTitle(ui("player.download_video"))
+                .setMessage(source.url.toExternalForm())
+                .setNegativeButton(ui("common.back"), (dialog, which) -> showInput())
+                .setPositiveButton(ui("player.download_video"), (dialog, which) -> begin(source, account))
+                .create();
+        confirm.setOnCancelListener(dialog -> showInput());
+        display(confirm);
+    }
+
+    private void checkDirectLink(VideoSourceResolver.Source source, Button load, View... inputControls) {
+        if (active != null) return;
+        WebVideoFinder finder = new WebVideoFinder();
+        Transfer transfer = new Transfer(source, false);
+        transfer.checking = true;
+        transfer.status = ui("player.connecting");
+        transfer.cancelRequest = finder::cancel;
+        active = transfer;
+        load.setText(ui("player.checking_link"));
+        load.setEnabled(false);
+        for (View control : inputControls) control.setEnabled(false);
+        notifyTransferChanged();
+        android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        new Thread(() -> {
+            try {
+                WebVideoFinder.Candidate candidate = finder.probe(source.url, false);
+                if (candidate.kind == WebVideoFinder.Kind.PAGE) throw new WebVideoFinder.PageResponse();
+                if (candidate.kind == WebVideoFinder.Kind.OTHER) {
+                    throw new java.io.IOException(UiText.label("player.response_not_video"));
+                }
+                main.post(() -> {
+                    if (active != transfer) return;
+                    active = null;
+                    boolean file = candidate.kind == WebVideoFinder.Kind.FILE || candidate.kind == WebVideoFinder.Kind.UNKNOWN;
+                    WebVideoFinder.Candidate verified = file
+                            ? new WebVideoFinder.Candidate(source.url, WebVideoFinder.Kind.FILE,
+                                    candidate.kind == WebVideoFinder.Kind.UNKNOWN ? "" : candidate.format) : candidate;
+                    pageResults = new WebVideoFinder.SearchResult(java.util.Collections.singletonList(verified), true);
+                    notifyTransferChanged();
+                    if (visible()) showPageResults();
+                });
+            } catch (WebVideoFinder.PageResponse page) {
+                main.post(() -> {
+                    if (active != transfer) return;
+                    active = null;
+                    pageSource = source;
+                    address = source.url.toExternalForm();
+                    clearError();
+                    notifyTransferChanged();
+                    if (visible()) showInput();
+                });
+            } catch (Exception failure) {
+                main.post(() -> {
+                    if (active == transfer) fail(transfer, errorMessage(failure), false);
+                });
+            }
+        }, "video-link-check").start();
     }
 
     private boolean isKnownPage() {
@@ -415,7 +539,9 @@ final class VideoDownloadFlow {
     private void showPageResults() {
         var sources = pageResults.sources;
         LinearLayout actions = WebVideoDialogLayout.body(activity);
-        WebVideoDialogLayout.header(actions, settings, ui(pageSource == null ? "player.stream_title" : "player.page_video"), true, () -> {
+        boolean directFile = pageSource == null && sources.size() == 1 && sources.get(0).kind == WebVideoFinder.Kind.FILE;
+        String title = directFile ? "player.download_video" : pageSource == null ? "player.stream_title" : "player.page_video";
+        WebVideoDialogLayout.header(actions, settings, ui(title), true, () -> {
             pageResults = null;
             showInput();
         });
@@ -430,7 +556,7 @@ final class VideoDownloadFlow {
             row.setGravity(android.view.Gravity.CENTER_VERTICAL);
             LinearLayout labels = WebVideoDialogLayout.column(activity);
             TextView host = new TextView(activity);
-            host.setText(source.format + " · " + source.url.getHost());
+            host.setText(source.format.isEmpty() ? source.url.getHost() : source.format + " · " + source.url.getHost());
             host.setSingleLine();
             host.setEllipsize(TextUtils.TruncateAt.END);
             labels.addView(host);
@@ -445,7 +571,7 @@ final class VideoDownloadFlow {
             labelParams.setMarginEnd(WebVideoDialogLayout.dp(activity, 8));
             row.addView(labels, labelParams);
             var select = WebVideoDialogLayout.button(activity, settings,
-                    source.kind == WebVideoFinder.Kind.FILE ? ui("player.download_action") : ui("player.play_action"),
+                    source.kind == WebVideoFinder.Kind.FILE ? ui("player.download_video") : ui("player.play_action"),
                     source == sources.get(0), () -> selectPageSource(source));
             row.addView(select, new LinearLayout.LayoutParams(-2, -2));
             WebVideoDialogLayout.add(actions, row, 8);
@@ -486,7 +612,7 @@ final class VideoDownloadFlow {
         if (active != transfer) return;
         if (transfer.checking) {
             transfer.checking = false;
-            if (visible()) dialog.setTitle(ui("player.downloading_video"));
+            if (dialog != null && dialog.isShowing()) dialog.setTitle(ui("player.downloading_video"));
         }
         transfer.percent = total > 0 ? (int) Math.min(100, 100.0 * bytes / total) : -1;
         String size = android.text.format.Formatter.formatShortFileSize(context, bytes);
@@ -511,7 +637,7 @@ final class VideoDownloadFlow {
     private void updateProgress(Transfer transfer, String status) {
         if (active != transfer) return;
         transfer.status = status;
-        if (visible()) dialog.setMessage(progressMessage(status));
+        if (dialog != null && dialog.isShowing()) dialog.setMessage(progressMessage(status));
         notifyTransferChanged();
     }
 
@@ -609,7 +735,9 @@ final class VideoDownloadFlow {
                 }).create());
     }
 
-    private boolean visible() { return dialog != null && dialog.isShowing(); }
+    private boolean visible() {
+        return (dialog != null && dialog.isShowing()) || (inputSheet != null && inputSheet.isShowing());
+    }
 
     private void display(AlertDialog next) {
         dismiss();
@@ -618,6 +746,8 @@ final class VideoDownloadFlow {
     }
 
     private void dismiss() {
+        if (inputSheet != null) inputSheet.dismiss();
+        inputSheet = null;
         if (dialog != null) dialog.dismiss();
         dialog = null;
     }
