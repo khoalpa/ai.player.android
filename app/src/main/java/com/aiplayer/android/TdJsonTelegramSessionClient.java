@@ -5,6 +5,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Build;
 import org.drinkless.tdlib.JsonClient;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
@@ -199,6 +200,32 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
     }
 
     private long readingAccountId;
+
+    static final class AccountProfile {
+        final String name;
+        final String username;
+
+        AccountProfile(String name, String username) {
+            this.name = name;
+            this.username = username;
+        }
+    }
+
+    void accountProfile(java.util.function.Consumer<AccountProfile> callback) {
+        send(request("getMe"), response -> {
+            if (!"user".equals(response.optString("@type"))) {
+                callback.accept(null);
+                return;
+            }
+            readingAccountId = response.optLong("id");
+            String name = (response.optString("first_name") + " " + response.optString("last_name")).trim();
+            JSONObject usernames = response.optJSONObject("usernames");
+            JSONArray active = usernames == null ? null : usernames.optJSONArray("active_usernames");
+            String username = active == null ? "" : active.optString(0);
+            if (username.isEmpty()) username = response.optString("username");
+            callback.accept(new AccountProfile(name, username));
+        });
+    }
 
     void readingAccount(java.util.function.LongConsumer callback) {
         if (readingAccountId != 0) {

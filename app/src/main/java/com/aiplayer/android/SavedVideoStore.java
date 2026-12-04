@@ -105,6 +105,12 @@ final class SavedVideoStore {
         return metadata.getString(name + ".source", previous);
     }
 
+    String telegramPostAddress(File file) {
+        if (!"Telegram".equals(sourceLabel(file))) return null;
+        String key = metadata.getString(file.getName() + ".key", null);
+        return key == null ? null : "https://t.me/" + key;
+    }
+
     static String nameFromUrl(String url) {
         return url == null ? null : android.net.Uri.parse(url).getLastPathSegment();
     }

@@ -787,7 +787,7 @@ final class TelegramContentScreen {
                     footer.removeAllViews();
                     if (result == null || (useAccount && (session.get() != pageClient || !connected()))) {
                         failed = true;
-                        label(footer, "Không tải được bài cũ hơn.");
+                        label(footer, activity.ui("telegram.older_failed"));
                         action(footer, activity.ui("common.retry"), this::next);
                         return;
                     }
@@ -983,7 +983,7 @@ final class TelegramContentScreen {
                 launchShareSheet(send, activity.ui("telegram.share_original"));
                 return true;
             });
-            if (canDownload) popup.getMenu().add("Tải video").setOnMenuItemClickListener(item -> {
+            if (canDownload) popup.getMenu().add(activity.ui("player.download_video")).setOnMenuItemClickListener(item -> {
                 startDownload(link);
                 return true;
             });
@@ -995,7 +995,8 @@ final class TelegramContentScreen {
                         if (!valid(request) || session.get() != client) return;
                         AlertDialog.Builder result = new PlayerAppearance.DialogBuilder(activity, settings)
                                 .setTitle(activity.ui("telegram.save_permission")).setNegativeButton(activity.ui("common.close"), null);
-                        if (allowed) result.setPositiveButton("Tải video", (d, w) -> startDownload(link));
+                        if (allowed) result.setPositiveButton(activity.ui("player.download_video"),
+                                (d, w) -> startDownload(link));
                         else result.setMessage(activity.ui("telegram.save_unconfirmed"));
                         result.show();
                     });
@@ -2165,10 +2166,14 @@ final class TelegramContentScreen {
         history.edit().putString("urls", new JSONArray(items).toString()).apply();
     }
 
+    void showHistory() {
+        showHistory(draft);
+    }
+
     private void showHistory(String inputDraft) {
         dismiss();
         List<String> items = history();
-        LinearLayout list = column();
+        LinearLayout list = column(0);
         LinearLayout continueReading = column(0);
         Runnable historyBack = () -> showHistory(inputDraft);
         for (String url : items) {
@@ -2177,31 +2182,16 @@ final class TelegramContentScreen {
                 String status = !link.isComment() && saved(link) != null
                         ? activity.ui("telegram.saved") : history.getString("state:" + url, "");
                 LinearLayout entry = column(0);
-                LinearLayout row = new LinearLayout(activity);
-                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                TextView address = new TextView(activity);
-                address.setText(url);
-                address.setTextSize(settings.textSize(15));
-                address.setSingleLine(true);
-                address.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                address.setMinHeight(dp(48));
-                address.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                address.setOnClickListener(view -> open(link, () -> showHistory(inputDraft)));
-                row.addView(address, new LinearLayout.LayoutParams(0, -2, 1));
-                android.widget.ImageButton remove = new android.widget.ImageButton(activity);
-                remove.setImageResource(R.drawable.ic_control_delete);
-                remove.setImageTintList(PlayerAppearance.IconRole.DELETE.tint(activity));
-                remove.setBackgroundColor(android.graphics.Color.TRANSPARENT);
-                remove.setContentDescription(activity.ui("home.remove_history"));
-                remove.setOnClickListener(view -> {
+                HistoryLinkType type = HistoryLinkType.LINK;
+                if (link.isPublicPost() || link.isPrivatePost()) type = HistoryLinkType.POST;
+                else if (link.channel != null && !link.isBotProfile()) type = HistoryLinkType.CHANNEL;
+                addHistoryLink(entry, url, type, () -> open(link, historyBack), null, () -> {
                     items.remove(url);
                     writeHistory(items);
                     history.edit().remove("state:" + url).apply();
                     list.removeView(entry);
                     if (list.getChildCount() == 0) label(list, activity.ui("telegram.no_links"));
                 });
-                row.addView(remove, new LinearLayout.LayoutParams(dp(48), dp(48)));
-                entry.addView(row, new LinearLayout.LayoutParams(-1, -2));
                 if (!status.isEmpty() && !"Tải lỗi".equals(status)) {
                     label(entry, "Chờ tải".equals(status) ? activity.ui("telegram.waiting_download") : status);
                 }
@@ -2214,6 +2204,7 @@ final class TelegramContentScreen {
         ScrollView scroll = new ScrollView(activity);
         LinearLayout sections = column();
         sections.addView(continueReading);
+        addHistoryHeading(sections, "telegram.history_opened");
         sections.addView(list);
         scroll.addView(sections);
         LinearLayout page = column(0);
@@ -2232,24 +2223,97 @@ final class TelegramContentScreen {
             continueReading.removeAllViews();
             List<TelegramReadingHistory.Position> positions = readingHistory.list(account);
             if (positions.isEmpty()) return;
-            label(continueReading, activity.ui("telegram.reading_continue"));
+            addHistoryHeading(continueReading, "telegram.reading_continue");
             for (TelegramReadingHistory.Position position : positions) {
-                LinearLayout entry = column(0);
-                label(entry, position.channel);
-                action(entry, activity.ui("telegram.reading_continue"), true,
-                        () -> resolveReadingAccount(current -> {
-                            if (account.equals(current) && dialog == historyDialog) resumeReading(position, historyBack);
-                        }));
-                action(entry, activity.ui("telegram.reading_latest"),
-                        () -> open(position.channel, historyBack));
-                action(entry, activity.ui("home.remove_history"), () -> {
-                    readingHistory.remove(account, position.channel);
-                    showHistory(inputDraft);
+                Runnable resume = () -> resolveReadingAccount(current -> {
+                    if (account.equals(current) && dialog == historyDialog) resumeReading(position, historyBack);
                 });
-                continueReading.addView(entry);
+                addHistoryLink(continueReading, position.channel, HistoryLinkType.RESUME, resume,
+                        () -> open(position.channel, historyBack), () -> {
+                            readingHistory.remove(account, position.channel);
+                            refreshReadingHistory.run();
+                        });
             }
         });
         refreshReadingHistory.run();
+    }
+
+    private enum HistoryLinkType {
+        RESUME(R.drawable.ic_telegram_history_bookmark, "telegram.reading_continue"),
+        CHANNEL(R.drawable.ic_telegram_history_channel, "telegram.history_channel"),
+        POST(R.drawable.ic_telegram_history_post, "telegram.history_post"),
+        LINK(R.drawable.ic_control_telegram, "telegram.history_link");
+
+        final int icon;
+        final String labelKey;
+
+        HistoryLinkType(int icon, String labelKey) {
+            this.icon = icon;
+            this.labelKey = labelKey;
+        }
+    }
+
+    private void addHistoryHeading(LinearLayout parent, String labelKey) {
+        TextView heading = new TextView(activity);
+        heading.setText(activity.ui(labelKey));
+        heading.setTextSize(settings.textSize(16));
+        heading.setTypeface(null, android.graphics.Typeface.BOLD);
+        heading.setPadding(0, dp(8), 0, dp(4));
+        androidx.core.view.ViewCompat.setAccessibilityHeading(heading, true);
+        parent.addView(heading, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void addHistoryLink(LinearLayout parent, String url, HistoryLinkType type, Runnable openLink,
+                                Runnable openLatest, Runnable remove) {
+        LinearLayout row = new LinearLayout(activity);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        int touchSize = dp(PlayerAppearance.MIN_TOUCH_DP);
+
+        TextView address = new TextView(activity);
+        address.setText(url);
+        address.setTextSize(settings.textSize(15));
+        address.setSingleLine(true);
+        address.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        address.setMinHeight(touchSize);
+        address.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        android.graphics.drawable.Drawable icon = activity.getDrawable(type.icon).mutate();
+        icon.setTintList(PlayerAppearance.IconRole.NEUTRAL.tint(activity));
+        icon.setBounds(0, 0, dp(20), dp(20));
+        address.setCompoundDrawablesRelative(icon, null, null, null);
+        address.setCompoundDrawablePadding(dp(PlayerAppearance.CONTROL_GAP_DP));
+        address.setContentDescription(activity.ui(type.labelKey) + " · " + url);
+        address.setOnClickListener(view -> openLink.run());
+        row.addView(address, new LinearLayout.LayoutParams(0, -2, 1));
+
+        android.widget.ImageButton options = new android.widget.ImageButton(activity);
+        options.setImageResource(R.drawable.ic_control_more);
+        options.setImageTintList(PlayerAppearance.IconRole.NEUTRAL.tint(activity));
+        options.setScaleType(ImageView.ScaleType.CENTER);
+        options.setContentDescription(activity.ui("common.options") + " · " + url);
+        android.util.TypedValue ripple = new android.util.TypedValue();
+        if (activity.getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true)) {
+            options.setBackgroundResource(ripple.resourceId);
+        }
+        options.setOnClickListener(anchor -> {
+            PlayerPopupMenu menu = new PlayerPopupMenu(anchor, settings);
+            if (openLatest != null) {
+                menu.add(activity.ui("telegram.reading_continue")).setOnMenuItemClickListener(item -> {
+                    openLink.run();
+                    return true;
+                });
+                menu.add(activity.ui("telegram.reading_latest")).setOnMenuItemClickListener(item -> {
+                    openLatest.run();
+                    return true;
+                });
+            }
+            menu.add(activity.ui("home.remove_history")).setOnMenuItemClickListener(item -> {
+                remove.run();
+                return true;
+            });
+            menu.show();
+        });
+        row.addView(options, new LinearLayout.LayoutParams(touchSize, touchSize));
+        parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }
 
     static void recordTransfer(Context context, VideoSourceResolver.Source source, String status) {

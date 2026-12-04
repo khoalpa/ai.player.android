@@ -309,6 +309,9 @@ public final class MainActivity extends ComponentActivity {
     private ProgressBar telegramSettingsProgress;
     private Button telegramSettingsAction;
     private Button telegramSettingsLogout;
+    private LinearLayout telegramSettingsProfile;
+    private TextView telegramSettingsAvatar;
+    private TelegramSessionClient telegramProfileClient;
     private boolean telegramRequestPending;
     private boolean telegramLogoutPending;
     private String telegramConnectionError;
@@ -508,6 +511,11 @@ public final class MainActivity extends ComponentActivity {
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         title.setPadding(dp(8), 0, dp(4), 0);
+        android.util.TypedValue titleFeedback = new android.util.TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, titleFeedback, true)) {
+            title.setForeground(getDrawable(titleFeedback.resourceId));
+        }
+        title.setOnClickListener(view -> showVideoFileInfo());
         chrome.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         openSource = iconButton(chrome, R.drawable.ic_control_open, ui("home.open"), false,
                 this::showVideoSources);
@@ -2820,6 +2828,9 @@ public final class MainActivity extends ComponentActivity {
         telegramSettingsProgress = null;
         telegramSettingsAction = null;
         telegramSettingsLogout = null;
+        telegramSettingsProfile = null;
+        telegramSettingsAvatar = null;
+        telegramProfileClient = null;
         setContentView(screenHost);
     }
 
@@ -2836,6 +2847,9 @@ public final class MainActivity extends ComponentActivity {
         telegramSettingsProgress = null;
         telegramSettingsAction = null;
         telegramSettingsLogout = null;
+        telegramSettingsProfile = null;
+        telegramSettingsAvatar = null;
+        telegramProfileClient = null;
         screenHost.getChildAt(0).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         ((ViewGroup) screenHost.getChildAt(0)).setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
         applySystemBars();
@@ -2860,6 +2874,9 @@ public final class MainActivity extends ComponentActivity {
         telegramSettingsProgress = null;
         telegramSettingsAction = null;
         telegramSettingsLogout = null;
+        telegramSettingsProfile = null;
+        telegramSettingsAvatar = null;
+        telegramProfileClient = null;
         settingsDetail = detail;
         settingsParent = null;
         LinearLayout page = column();
@@ -5201,18 +5218,37 @@ public final class MainActivity extends ComponentActivity {
 
     private void showTelegramSettings() {
         LinearLayout form = form();
-        LinearLayout page = settingsPage(ui("settings.telegram"), form, true);
+        settingsPage(ui("settings.telegram"), form, true);
         form.setPadding(dp(20), dp(12), dp(20), dp(20));
         LinearLayout card = column();
         card.setPadding(dp(16), dp(16), dp(16), dp(16));
         PlayerAppearance.styleSurface(card,
                 PlayerAppearance.color(this, android.R.attr.colorBackgroundFloating), false);
         form.addView(card, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout identity = row(card);
+        identity.setGravity(Gravity.CENTER_VERTICAL);
+        telegramSettingsAvatar = new TextView(this);
+        telegramSettingsAvatar.setTextSize(settings.textSize(20));
+        telegramSettingsAvatar.setTypeface(null, Typeface.BOLD);
+        telegramSettingsAvatar.setGravity(Gravity.CENTER);
+        telegramSettingsAvatar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        android.graphics.drawable.GradientDrawable avatarBackground = new android.graphics.drawable.GradientDrawable();
+        avatarBackground.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        avatarBackground.setColor(PlayerAppearance.color(this, android.R.attr.colorBackground));
+        telegramSettingsAvatar.setBackground(avatarBackground);
+        telegramSettingsAvatar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams avatarParams = new LinearLayout.LayoutParams(dp(48), dp(48));
+        avatarParams.setMarginEnd(dp(12));
+        identity.addView(telegramSettingsAvatar, avatarParams);
+        LinearLayout profileText = column();
+        identity.addView(profileText, new LinearLayout.LayoutParams(0, -2, 1));
+        telegramSettingsProfile = column();
+        telegramProfileClient = null;
+        profileText.addView(telegramSettingsProfile, new LinearLayout.LayoutParams(-1, -2));
         telegramSettingsStatus = new TextView(this);
-        telegramSettingsStatus.setTextSize(settings.textSize(16));
-        telegramSettingsStatus.setTypeface(null, Typeface.BOLD);
+        telegramSettingsStatus.setTextSize(settings.textSize(14));
         telegramSettingsStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        card.addView(telegramSettingsStatus);
+        profileText.addView(telegramSettingsStatus);
         telegramSettingsDescription = new TextView(this);
         telegramSettingsDescription.setTextSize(settings.textSize(14));
         telegramSettingsDescription.setPadding(0, dp(8), 0, 0);
@@ -5222,14 +5258,94 @@ public final class MainActivity extends ComponentActivity {
         telegramSettingsAction = compactButton(card, "", this::handleTelegramSettingsAction);
         telegramSettingsAction.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
 
-        LinearLayout footer = column();
-        footer.setPadding(dp(20), 0, dp(20), dp(12));
-        page.addView(footer, new LinearLayout.LayoutParams(-1, -2));
-        telegramSettingsLogout = compactButton(footer, ui("telegram.logout"), this::confirmTelegramLogout);
-        telegramSettingsLogout.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
-        telegramSettingsLogout.setGravity(Gravity.CENTER);
-        PlayerAppearance.styleButton(telegramSettingsLogout, PlayerAppearance.ButtonRole.SECONDARY, settings);
+        LinearLayout shortcuts = column();
+        PlayerAppearance.styleSurface(shortcuts,
+                PlayerAppearance.color(this, android.R.attr.colorBackgroundFloating), false);
+        shortcuts.setClipToOutline(true);
+        LinearLayout.LayoutParams shortcutParams = new LinearLayout.LayoutParams(-1, -2);
+        shortcutParams.topMargin = dp(PlayerAppearance.CONTROL_GAP_DP);
+        form.addView(shortcuts, shortcutParams);
+        addTelegramSettingsRow(shortcuts, "telegram.account_open_link", R.drawable.ic_control_telegram,
+                true, () -> telegramContent().input());
+        View divider = new View(this);
+        divider.setBackgroundColor(PlayerAppearance.color(this, android.R.attr.textColorSecondary));
+        divider.setAlpha(0.24f);
+        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(-1, dp(1));
+        dividerParams.setMarginStart(dp(16));
+        dividerParams.setMarginEnd(dp(16));
+        shortcuts.addView(divider, dividerParams);
+        addTelegramSettingsRow(shortcuts, "telegram.history", R.drawable.ic_telegram_history_bookmark,
+                true, () -> telegramContent().showHistory());
+
+        telegramSettingsLogout = addTelegramSettingsRow(form, "telegram.logout", R.drawable.ic_telegram_logout,
+                false, this::confirmTelegramLogout);
+        LinearLayout.LayoutParams logoutParams = (LinearLayout.LayoutParams) telegramSettingsLogout.getLayoutParams();
+        logoutParams.topMargin = dp(PlayerAppearance.CONTROL_GAP_DP);
         refreshTelegramSettings();
+    }
+
+    private Button addTelegramSettingsRow(LinearLayout parent, String label, int icon,
+                                          boolean navigation, Runnable action) {
+        Button button = new Button(this);
+        button.setAllCaps(false);
+        button.setText(ui(label));
+        button.setTextSize(settings.textSize(15));
+        button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        button.setMinimumHeight(dp(PlayerAppearance.MIN_TOUCH_DP));
+        android.util.TypedValue ripple = new android.util.TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)) {
+            button.setBackgroundResource(ripple.resourceId);
+        }
+        button.setPaddingRelative(dp(16), dp(8), dp(16), dp(8));
+        PlayerAppearance.IconRole iconRole = navigation ? PlayerAppearance.IconRole.NEUTRAL
+                : PlayerAppearance.IconRole.WARNING;
+        if (!navigation) button.setTextColor(iconRole.tint(this));
+        android.graphics.drawable.Drawable leading = getDrawable(icon).mutate();
+        leading.setBounds(0, 0, dp(20), dp(20));
+        leading.setTintList(iconRole.tint(this));
+        android.graphics.drawable.Drawable trailing = null;
+        if (navigation) {
+            trailing = getDrawable(R.drawable.ic_home_chevron).mutate();
+            trailing.setAutoMirrored(true);
+            trailing.setBounds(0, 0, dp(16), dp(16));
+            trailing.setTint(PlayerAppearance.color(this, android.R.attr.textColorSecondary));
+        }
+        button.setCompoundDrawablesRelative(leading, null, trailing, null);
+        button.setCompoundDrawablePadding(dp(12));
+        button.setOnClickListener(view -> action.run());
+        parent.addView(button, new LinearLayout.LayoutParams(-1, -2));
+        return button;
+    }
+
+    private void loadTelegramSettingsProfile(TdJsonTelegramSessionClient client) {
+        LinearLayout profile = telegramSettingsProfile;
+        Button pageAction = telegramSettingsAction;
+        telegramProfileClient = client;
+        profile.removeAllViews();
+        TextView loading = taskDetailText(profile);
+        loading.setText(ui("telegram.profile_loading"));
+        client.accountProfile(account -> {
+            if (destroyed || telegramSettingsAction != pageAction || telegramSession != client
+                    || loading.getParent() != profile || !isTelegramConnected()) return;
+            profile.removeAllViews();
+            if (account == null) {
+                taskDetailText(profile).setText(ui("telegram.profile_failed"));
+                compactButton(profile, ui("common.retry"), () -> loadTelegramSettingsProfile(client));
+                return;
+            }
+            String name = account.name;
+            String username = account.username;
+            String initialSource = name.isEmpty() ? username : name;
+            String initial = initialSource.isEmpty() ? "T"
+                    : initialSource.substring(0, initialSource.offsetByCodePoints(0, 1)).toUpperCase(Locale.ROOT);
+            telegramSettingsAvatar.setText(initial);
+            telegramSettingsAvatar.setVisibility(View.VISIBLE);
+            TextView displayName = taskDetailText(profile);
+            displayName.setTextSize(settings.textSize(18));
+            displayName.setTypeface(null, Typeface.BOLD);
+            displayName.setText(!name.isEmpty() ? name : username.isEmpty() ? ui("settings.telegram") : "@" + username);
+            if (!name.isEmpty() && !username.isEmpty()) taskDetailText(profile).setText("@" + username);
+        });
     }
 
     private void handleTelegramSettingsAction() {
@@ -5305,7 +5421,7 @@ public final class MainActivity extends ComponentActivity {
         statusParams.topMargin = dp(PlayerAppearance.GROUP_GAP_DP);
         updateCard.addView(updateStatus, statusParams);
         Button releaseLink = new Button(this);
-        releaseLink.setText("Xem bản phát hành");
+        releaseLink.setText(ui("updates.view_release"));
         releaseLink.setAllCaps(false);
         PlayerAppearance.styleButton(releaseLink, PlayerAppearance.ButtonRole.SECONDARY, settings);
         releaseLink.setMinHeight(dp(48));
@@ -5484,13 +5600,19 @@ public final class MainActivity extends ComponentActivity {
             TelegramAuthorizationFlow.State state = telegramSession == null
                     ? TelegramAuthorizationFlow.State.UNAVAILABLE : telegramSession.authorizationState();
             boolean connected = isTelegramConnected();
+            if (!connected || telegramLogoutPending) {
+                telegramProfileClient = null;
+                telegramSettingsProfile.removeAllViews();
+                telegramSettingsAvatar.setVisibility(View.GONE);
+            } else if (telegramSession instanceof TdJsonTelegramSessionClient
+                    && telegramProfileClient != telegramSession) {
+                loadTelegramSettingsProfile((TdJsonTelegramSessionClient) telegramSession);
+            }
             String description = ui("telegram.connect_download_help");
             String action = ui("telegram.connect_account");
             boolean pending = telegramRequestPending || telegramLogoutPending;
             if (pending) {
                 description = ui("telegram.awaiting_response");
-            } else if (connected) {
-                description = ui("telegram.connected_help");
             } else if (state == TelegramAuthorizationFlow.State.CLOSED) {
                 description = ui("telegram.session_closed");
                 action = ui("common.retry");
@@ -5515,15 +5637,15 @@ public final class MainActivity extends ComponentActivity {
             telegramSettingsStatus.setText(statusLabel);
             telegramSettingsStatus.setContentDescription(summary);
             telegramSettingsDescription.setText(displayFailure(description));
+            telegramSettingsDescription.setVisibility(connected && !pending ? View.GONE : View.VISIBLE);
             telegramSettingsProgress.setVisibility(pending ? View.VISIBLE : View.GONE);
             telegramSettingsAction.setVisibility(pending || connected ? View.GONE : View.VISIBLE);
             telegramSettingsLogout.setEnabled(!pending);
             telegramSettingsLogout.setText(telegramLogoutPending ? ui("telegram.logging_out") : ui("telegram.logout"));
-            ((View) telegramSettingsLogout.getParent()).setVisibility(
+            telegramSettingsLogout.setVisibility(
                     connected || telegramLogoutPending ? View.VISIBLE : View.GONE);
             telegramSettingsAction.setText(action);
-            boolean primary = "Kết nối Telegram".equals(action);
-            PlayerAppearance.styleButton(telegramSettingsAction, primary, settings);
+            PlayerAppearance.styleButton(telegramSettingsAction, true, settings);
         }
     }
 
@@ -5788,7 +5910,7 @@ public final class MainActivity extends ComponentActivity {
                     updateControls(null);
                 });
         if (!remaining.isEmpty() && !session.busy) {
-            modeDialog.setNeutralButton("Xử lý",
+            modeDialog.setNeutralButton(ui("transcript.process_missing"),
                     (window, which) -> retryMissingTranslations());
         }
         showSheet(modeDialog);
@@ -6169,8 +6291,7 @@ public final class MainActivity extends ComponentActivity {
         Spinner processor = mode == null ? null
                 : selection(content, "Ưu tiên xử lý model", processorLabels, settings.qwenProcessor.ordinal());
         processingLabel(content, translation
-                ? "Quy ước cho video này, mỗi dòng: cách viết cũ = cách viết chuẩn."
-                : "Từ điển cho video này, mỗi dòng: từ nhận dạng sai = từ đúng.");
+                ? ui("review.translation_rules_help") : ui("review.original_rules_help"));
         EditText rules = new EditText(this);
         rules.setHint(ui("review.rules_hint"));
         rules.setInputType(android.text.InputType.TYPE_CLASS_TEXT
@@ -6180,7 +6301,7 @@ public final class MainActivity extends ComponentActivity {
         rules.setText(improvementRules(legacyKey));
         content.addView(rules, new LinearLayout.LayoutParams(-1, -2));
         showSheet(sheet(title, content).setNegativeButton(ui("common.cancel"), null)
-                .setPositiveButton("Rà soát", (dialog, which) -> {
+                .setPositiveButton(ui("review.start"), (dialog, which) -> {
                     if (session.busy || version != session.transcriptVersion()) return;
                     String dictionary = rules.getText().toString().trim();
                     getPreferences(MODE_PRIVATE).edit().putString(key, dictionary).apply();
@@ -6923,7 +7044,7 @@ public final class MainActivity extends ComponentActivity {
             long application = selected.values().stream().filter(this::canApply).count();
             generate.setText(ui("review.generate") + " (" + generation + ")");
             generate.setVisibility(generation > 0 ? View.VISIBLE : View.GONE);
-            apply.setText("Áp dụng (" + application + ")");
+            apply.setText(ui("common.apply") + " (" + application + ")");
             apply.setVisibility(application > 0 ? View.VISIBLE : View.GONE);
             undo.setVisibility(session.canUndoImprovements(review.translation) ? View.VISIBLE : View.GONE);
             retry.setVisibility(filter == ImprovementFilter.ERRORS
@@ -7357,7 +7478,7 @@ public final class MainActivity extends ComponentActivity {
             audio.addListener(new Player.Listener() {
                 @Override public void onPlayerError(PlaybackException error) {
                     if (preview[0] == audio) {
-                        timing.setText("Không nghe thử được đoạn này.");
+                        timing.setText(ui("transcript.preview_failed"));
                         stopPreview.run();
                     }
                 }
@@ -7907,7 +8028,186 @@ public final class MainActivity extends ComponentActivity {
         if (focused) refreshTelegramSettings();
     }
 
+    private void showVideoFileInfo() {
+        Uri video = currentVideo;
+        if (!hasVideo || video == null) return;
+
+        LinearLayout details = form();
+        String scheme = video.getScheme();
+        String path = "file".equals(scheme) ? video.getPath() : null;
+        File localFile = path == null ? null : new File(path);
+        boolean saved = localFile != null && new File(getFilesDir(), "saved_videos").equals(localFile.getParentFile());
+        String telegramAddress = saved ? videoStore.telegramPostAddress(localFile) : null;
+        String address = path == null ? video.toString() : path;
+        if (telegramAddress != null) address = telegramAddress;
+        String source = "file_info.local";
+        if (saved) {
+            source = "Telegram".equals(videoStore.sourceLabel(localFile))
+                    ? "file_info.telegram" : "file_info.saved";
+        } else if ("https".equals(scheme) || "http".equals(scheme)) {
+            source = "file_info.online";
+        }
+
+        addCopyableFileInfo(details, "file_info.name", title.getText().toString(), "file_info.copy_name", false);
+        long duration = player.getDuration();
+        if (duration > 0) addFileInfo(details, "file_info.duration",
+                android.text.format.DateUtils.formatElapsedTime(duration / 1000));
+        androidx.media3.common.VideoSize size = player.getVideoSize();
+        if (size.width > 0 && size.height > 0) {
+            addFileInfo(details, "file_info.resolution", size.width + " × " + size.height);
+        }
+        LinearLayout sizeRow = column();
+        sizeRow.setVisibility(View.GONE);
+        details.addView(sizeRow);
+        addFileInfo(details, "file_info.source", ui(source));
+        addCopyableFileInfo(details, "file_info.address", address, "file_info.copy_address", true);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        int inset = dp(PlayerAppearance.HORIZONTAL_INSET_DP);
+        header.setPaddingRelative(inset, dp(8), inset, 0);
+        TextView heading = new TextView(this);
+        heading.setText(ui("file_info.title"));
+        heading.setTextSize(settings.textSize(20));
+        heading.setTextColor(PlayerAppearance.color(this, android.R.attr.textColorPrimary));
+        ViewCompat.setAccessibilityHeading(heading, true);
+        header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+
+        android.widget.ImageButton close = new android.widget.ImageButton(this);
+        close.setContentDescription(ui("file_info.close"));
+        close.setImageResource(R.drawable.ic_file_info_close);
+        close.setImageTintList(PlayerAppearance.IconRole.NEUTRAL.tint(this));
+        close.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        android.util.TypedValue ripple = new android.util.TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)) {
+            close.setBackgroundResource(ripple.resourceId);
+        } else {
+            close.setBackground(null);
+        }
+        int target = dp(PlayerAppearance.MIN_TOUCH_DP);
+        header.addView(close, new LinearLayout.LayoutParams(target, target));
+        AlertDialog dialog = sheet(ui("file_info.title"), details).setCustomTitle(header).create();
+        close.setOnClickListener(view -> dialog.dismiss());
+        PlayerAppearance.showDialog(dialog, settings);
+        storageIo.execute(() -> {
+            long bytes = videoFileSize(video, localFile);
+            if (bytes < 0) return;
+            main.post(() -> {
+                if (destroyed || !dialog.isShowing() || !video.equals(currentVideo)) return;
+                addFileInfo(sizeRow, "file_info.size", storageSize(bytes));
+                sizeRow.setVisibility(View.VISIBLE);
+            });
+        });
+    }
+
+    private long videoFileSize(Uri video, File localFile) {
+        try {
+            if (localFile != null) return localFile.isFile() ? localFile.length() : -1;
+            if (!"content".equals(video.getScheme())) return -1;
+            try (android.database.Cursor cursor = getContentResolver().query(video,
+                    new String[]{android.provider.OpenableColumns.SIZE}, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    int size = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE);
+                    if (size >= 0 && !cursor.isNull(size)) return cursor.getLong(size);
+                }
+            }
+        } catch (RuntimeException unavailable) {
+            return -1;
+        }
+        return -1;
+    }
+
+    private void addFileInfo(LinearLayout details, String labelKey, String value) {
+        LinearLayout line = row(details);
+        line.setGravity(Gravity.TOP);
+        TextView label = new TextView(this);
+        label.setText(ui(labelKey));
+        label.setTextSize(settings.textSize(14));
+        label.setTextColor(PlayerAppearance.color(this, android.R.attr.textColorSecondary));
+        label.setPaddingRelative(0, dp(4), dp(PlayerAppearance.CONTROL_GAP_DP), dp(4));
+        line.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+
+        TextView data = new TextView(this);
+        data.setText(value);
+        data.setTextSize(settings.textSize(14));
+        data.setGravity(Gravity.END);
+        data.setPadding(0, dp(4), 0, dp(4));
+        line.addView(data, new LinearLayout.LayoutParams(0, -2, 1));
+    }
+
+    private void addCopyableFileInfo(LinearLayout details, String labelKey, String value,
+                                     String copyKey, boolean collapsible) {
+        if (TextUtils.isEmpty(value)) return;
+        LinearLayout heading = row(details);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label = new TextView(this);
+        label.setText(ui(labelKey));
+        label.setTextSize(settings.textSize(14));
+        label.setTypeface(null, Typeface.BOLD);
+        heading.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        iconButton(heading, R.drawable.ic_control_copy, ui(copyKey), false, () -> {
+            android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
+            if (clipboard == null) return;
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText(ui(labelKey), value));
+            if (android.os.Build.VERSION.SDK_INT < 33) {
+                String copiedKey = "file_info.copy_address".equals(copyKey)
+                        ? "file_info.address_copied" : "file_info.name_copied";
+                Toast.makeText(this, ui(copiedKey), Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        if (!collapsible) {
+            taskDetailText(details).setText(value);
+            return;
+        }
+        LinearLayout addressRow = row(details);
+        addressRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView data = taskDetailText(addressRow);
+        data.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        data.setText(value);
+        data.setMaxLines(2);
+        data.setEllipsize(TextUtils.TruncateAt.END);
+        android.widget.ImageView chevron = new android.widget.ImageView(this);
+        chevron.setImageResource(R.drawable.ic_home_chevron);
+        chevron.setImageTintList(PlayerAppearance.IconRole.NEUTRAL.tint(this));
+        chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        chevron.setVisibility(View.INVISIBLE);
+        LinearLayout.LayoutParams chevronParams = new LinearLayout.LayoutParams(dp(16), dp(16));
+        chevronParams.setMarginStart(dp(PlayerAppearance.CONTROL_GAP_DP));
+        addressRow.addView(chevron, chevronParams);
+        android.util.TypedValue ripple = new android.util.TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)) {
+            addressRow.setBackgroundResource(ripple.resourceId);
+        }
+        addressRow.setOnClickListener(view -> {
+            boolean expand = data.getMaxLines() == 2;
+            data.setMaxLines(expand ? Integer.MAX_VALUE : 2);
+            data.setEllipsize(expand ? null : TextUtils.TruncateAt.END);
+        });
+        addressRow.setClickable(false);
+        addressRow.setFocusable(false);
+        data.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            android.text.Layout layout = data.getLayout();
+            if (layout == null || layout.getLineCount() == 0) return;
+            boolean expanded = data.getMaxLines() > 2;
+            boolean canToggle = expanded || layout.getEllipsisCount(layout.getLineCount() - 1) > 0;
+            chevron.setVisibility(canToggle ? View.VISIBLE : View.INVISIBLE);
+            boolean rtl = addressRow.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+            chevron.setRotation(expanded == rtl ? 90 : -90);
+            addressRow.setClickable(canToggle);
+            addressRow.setFocusable(canToggle);
+            addressRow.setContentDescription(canToggle ? value : null);
+            data.setImportantForAccessibility(canToggle ? View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            ViewCompat.replaceAccessibilityAction(addressRow,
+                    androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_CLICK,
+                    canToggle ? ui(expanded ? "file_info.collapse_address" : "file_info.expand_address") : null, null);
+        });
+    }
+
     private void updateVideoTitleFrame() {
+        title.setClickable(hasVideo && currentVideo != null);
+        title.setFocusable(title.isClickable());
         LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) title.getLayoutParams();
         int height = hasVideo ? dp(48) : ViewGroup.LayoutParams.WRAP_CONTENT;
         if (params.height == height) return;
