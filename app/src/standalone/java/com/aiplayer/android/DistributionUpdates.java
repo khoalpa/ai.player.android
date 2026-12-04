@@ -31,6 +31,10 @@ import java.util.concurrent.Executors;
 import javax.net.ssl.HttpsURLConnection;
 
 final class DistributionUpdates {
+    static String channel() { return "Standalone · GitHub"; }
+
+    static boolean supportsAuthorSupport() { return true; }
+
     private static final String REPOSITORY = "khoalpa/ai.player.android";
     private static final String RELEASE = "https://api.github.com/repos/" + REPOSITORY + "/releases/latest";
     private static final String APK = "app-standalone-release.apk";

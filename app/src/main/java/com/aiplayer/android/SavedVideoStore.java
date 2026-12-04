@@ -11,26 +11,36 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import okhttp3.Call;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
 
 /** App-private video downloads. Callbacks are dispatched on the main thread. */
 final class SavedVideoStore {
+    private static final OkHttpClient DOWNLOAD_CLIENT = PublicVideoHttp.client().newBuilder()
+            .followRedirects(false)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build();
+
     interface Callback { void done(File file, Exception error); }
     interface Progress { void update(long bytes, long total); }
 
     static final class Download {
         private final AtomicBoolean cancelled = new AtomicBoolean(false);
-        private volatile HttpURLConnection activeConnection;
+        private volatile Call activeCall;
         void cancel() {
             cancelled.set(true);
-            HttpURLConnection connection = activeConnection;
-            if (connection != null) connection.disconnect();
+            Call call = activeCall;
+            if (call != null) call.cancel();
         }
         boolean isCancelled() { return cancelled.get(); }
     }
@@ -134,57 +144,58 @@ final class SavedVideoStore {
         return dir;
     }
 
-    Download download(String address, Progress progress, Callback callback) {
+    Download download(String address, boolean offerPlayback, Progress progress, Callback callback) {
         Download task = new Download();
         executor.execute(() -> {
             File temp = null;
-            HttpURLConnection connection = null;
+            Response response = null;
             try {
                 URL url = VideoUrlPolicy.requireHttps(address);
                 URL originalUrl = url;
                 for (int redirects = 0; ; redirects++) {
                     if (task.isCancelled()) throw new IOException(UiText.label("player.download_cancelled"));
-                    VideoUrlPolicy.requireDownloadablePath(url);
-                    connection = (HttpURLConnection) url.openConnection();
-                    task.activeConnection = connection;
-                    connection.setConnectTimeout(15000);
-                    connection.setReadTimeout(30000);
-                    connection.setInstanceFollowRedirects(false);
-                    int status = connection.getResponseCode();
+                    if (!offerPlayback) VideoUrlPolicy.requireDownloadablePath(url);
+                    Call call = DOWNLOAD_CLIENT.newCall(new Request.Builder().url(url)
+                            .header("Accept-Encoding", "identity").build());
+                    task.activeCall = call;
+                    if (task.isCancelled()) throw new IOException(UiText.label("player.download_cancelled"));
+                    response = call.execute();
+                    int status = response.code();
                     if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                         if (redirects >= VideoUrlPolicy.MAX_REDIRECTS) throw new IOException(UiText.label("player.too_many_redirects"));
-                        URL next = VideoUrlPolicy.redirect(url, connection.getHeaderField("Location"));
-                        connection.disconnect();
-                        task.activeConnection = null;
-                        connection = null;
+                        URL next = VideoUrlPolicy.redirect(url, response.header("Location"));
+                        response.body().close();
+                        response = null;
                         url = next;
                         continue;
                     }
-                    if (status != HttpURLConnection.HTTP_OK) {
+                    if (status != 200) {
                         throw new IOException(VideoUrlPolicy.downloadHttpError(status));
                     }
                     break;
                 }
-                try (java.io.BufferedInputStream input = new java.io.BufferedInputStream(connection.getInputStream())) {
+                String contentType = response.header("Content-Type");
+                try (java.io.BufferedInputStream input = new java.io.BufferedInputStream(response.body().byteStream())) {
                     input.mark(WebVideoFinder.PREFIX_BYTES);
                     WebVideoFinder.Kind kind = WebVideoFinder.inspect(
-                            WebVideoFinder.readPrefix(input, WebVideoFinder.PREFIX_BYTES), connection.getContentType());
+                            WebVideoFinder.readPrefix(input, WebVideoFinder.PREFIX_BYTES), contentType);
                     if (task.isCancelled()) throw new IOException(UiText.label("player.download_cancelled"));
                     if (kind == WebVideoFinder.Kind.PAGE) throw new WebVideoFinder.PageResponse();
                     if (kind == WebVideoFinder.Kind.HLS || kind == WebVideoFinder.Kind.DASH) {
+                        if (offerPlayback) throw new WebVideoFinder.StreamResponse(url, kind);
                         throw new IOException(VideoUrlPolicy.streamingMessage());
                     }
                     if (kind == WebVideoFinder.Kind.OTHER) {
                         throw new IOException(UiText.label("player.response_not_video"));
                     }
                     input.reset();
-                    String extension = VideoUrlPolicy.downloadExtension(url, originalUrl, connection.getContentType());
+                    String extension = VideoUrlPolicy.downloadExtension(url, originalUrl, contentType);
                     String name = "video_" + System.currentTimeMillis() + "_" +
                             java.util.UUID.randomUUID().toString().substring(0, 8) + extension;
                     File dir = directory();
                     File destination = new File(dir, name);
                     temp = new File(dir, name + ".part");
-                    long length = connection.getContentLengthLong();
+                    long length = response.body().contentLength();
                     if (length > VideoUrlPolicy.MAX_BYTES) throw new IOException(UiText.label("player.video_limit"));
                     if (length > 0) StorageSpace.require(dir, length + StorageSpace.VIDEO_RESERVE);
                     main.post(() -> progress.update(0, length));
@@ -219,8 +230,8 @@ final class SavedVideoStore {
                 if (temp != null) temp.delete();
                 main.post(() -> callback.done(null, error));
             } finally {
-                task.activeConnection = null;
-                if (connection != null) connection.disconnect();
+                task.activeCall = null;
+                if (response != null) response.body().close();
             }
         });
         return task;

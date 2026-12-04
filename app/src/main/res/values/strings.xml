@@ -3,4 +3,17 @@
     <string name="app_name">AI Player</string>
     <string name="navigation_back">Quay lại</string>
     <string name="cancel_task">Hủy tác vụ</string>
+    <string name="section_expanded" translatable="false">"%1$s  ▾"</string>
+    <string name="section_collapsed" translatable="false">"%1$s  ▸"</string>
+    <string name="text_two_lines" translatable="false">"%1$s\n%2$s"</string>
+    <string name="text_four_details" translatable="false">"%1$s · %2$s · %3$s · %4$s"</string>
+    <string name="text_detail" translatable="false">"%1$s · %2$s"</string>
+    <string name="telegram_handle" translatable="false">"@%1$s"</string>
+    <string name="text_count" translatable="false">"%1$s (%2$d)"</string>
+    <string name="text_with_status_icon" translatable="false">"%1$s%2$s"</string>
+    <string name="text_progress_percent" translatable="false">"%1$s · %2$d%%"</string>
+    <string name="task_pipeline" translatable="false">"%1$s\n%2$s\n\n%3$s\n%4$s"</string>
+    <string name="build_details_expanded" translatable="false">"%1$s  ▴"</string>
+    <string name="build_details_collapsed" translatable="false">"%1$s  ▾"</string>
+    <string name="text_two_paragraphs" translatable="false">"%1$s\n\n%2$s"</string>
 </resources>

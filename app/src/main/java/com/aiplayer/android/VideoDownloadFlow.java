@@ -37,7 +37,7 @@ final class VideoDownloadFlow {
     private String error;
     private File completed;
     private VideoSourceResolver.Source pageSource;
-    private java.util.List<WebVideoFinder.Candidate> pageResults;
+    private WebVideoFinder.SearchResult pageResults;
     private WebVideoSearchDialog webSearch;
 
     VideoDownloadFlow(Context context, SavedVideoStore store) {
@@ -123,7 +123,7 @@ final class VideoDownloadFlow {
         if (error != null) problem.setText(activity.displayFailure(error));
         boolean knownPage = isKnownPage();
         var load = WebVideoDialogLayout.button(activity, settings,
-                activity.ui(knownPage ? "player.find_on_page" : "player.download_video"), true, () -> {});
+                activity.ui(knownPage ? "player.find_on_page" : "player.check_link"), true, () -> {});
         field.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
@@ -132,7 +132,7 @@ final class VideoDownloadFlow {
                 clearError();
                 problem.setText("");
                 actions.setVisibility(android.view.View.GONE);
-                load.setText(activity.ui(isKnownPage() ? "player.find_on_page" : "player.download_video"));
+                load.setText(activity.ui(isKnownPage() ? "player.find_on_page" : "player.check_link"));
                 updateSourceLabel(sourceLabel);
             }
             @Override public void afterTextChanged(android.text.Editable value) {}
@@ -194,6 +194,7 @@ final class VideoDownloadFlow {
                     problem.setText(ui("player.use_telegram_post"));
                     return;
                 }
+                pageSource = null;
                 begin(source, connected() && (source.kind == VideoSourceResolver.Kind.TELEGRAM_PRIVATE_POST
                         || failedSource == null || failedViaAccount));
             } catch (Exception invalid) {
@@ -347,7 +348,7 @@ final class VideoDownloadFlow {
     }
 
     private void download(Transfer transfer, String url) {
-        SavedVideoStore.Download download = store.download(url,
+        SavedVideoStore.Download download = store.download(url, !isTelegram(transfer.source),
                 (bytes, total) -> updateBytes(transfer, bytes, total),
                 (file, failure) -> finish(transfer, file, failure, url));
         transfer.cancelRequest = download::cancel;
@@ -358,6 +359,10 @@ final class VideoDownloadFlow {
     }
 
     private void findPageVideo(java.util.List<String> observedUrls) {
+        findPageVideo(observedUrls, true);
+    }
+
+    private void findPageVideo(java.util.List<String> observedUrls, boolean showDialog) {
         if (active != null || pageSource == null) return;
         WebVideoFinder finder = new WebVideoFinder();
         Transfer transfer = new Transfer(pageSource, false);
@@ -366,10 +371,10 @@ final class VideoDownloadFlow {
         transfer.cancelRequest = finder::cancel;
         pageResults = null;
         active = transfer;
-        showProgress();
+        if (showDialog && activity != null) showProgress();
         notifyTransferChanged();
         new Thread(() -> {
-            java.util.List<WebVideoFinder.Candidate> results = null;
+            WebVideoFinder.SearchResult results = null;
             String problem = null;
             try {
                 results = observedUrls == null ? finder.find(transfer.source.url) : finder.verify(observedUrls);
@@ -408,15 +413,15 @@ final class VideoDownloadFlow {
     }
 
     private void showPageResults() {
-        var sources = pageResults;
+        var sources = pageResults.sources;
         LinearLayout actions = WebVideoDialogLayout.body(activity);
-        WebVideoDialogLayout.header(actions, settings, ui("player.page_video"), true, () -> {
+        WebVideoDialogLayout.header(actions, settings, ui(pageSource == null ? "player.stream_title" : "player.page_video"), true, () -> {
             pageResults = null;
             showInput();
         });
         if (sources.isEmpty()) {
             TextView message = new TextView(activity);
-            message.setText(ui("player.page_source_missing"));
+            message.setText(ui(pageResults.hadCandidates ? "player.page_source_unavailable" : "player.page_source_missing"));
             WebVideoDialogLayout.add(actions, message, 8);
         }
         for (var source : sources) {
@@ -445,10 +450,12 @@ final class VideoDownloadFlow {
             row.addView(select, new LinearLayout.LayoutParams(-2, -2));
             WebVideoDialogLayout.add(actions, row, 8);
         }
-        var openPage = WebVideoDialogLayout.button(activity, settings, ui("player.open_page"),
-                sources.isEmpty(), this::openWebSearch);
-        WebVideoDialogLayout.add(actions, openPage, 16);
-        if (!sources.isEmpty()) addAction(actions, ui("player.search_again"), this::findPageVideo);
+        if (pageSource != null) {
+            var openPage = WebVideoDialogLayout.button(activity, settings, ui("player.open_page"),
+                    sources.isEmpty(), this::openWebSearch);
+            WebVideoDialogLayout.add(actions, openPage, 16);
+            if (!sources.isEmpty()) addAction(actions, ui("player.search_again"), this::findPageVideo);
+        }
         display(new PlayerAppearance.DialogBuilder(activity, settings)
                 .setView(WebVideoDialogLayout.scroll(actions)).create());
     }
@@ -460,7 +467,8 @@ final class VideoDownloadFlow {
             begin(new VideoSourceResolver.Source(VideoSourceResolver.Kind.DIRECT_FILE,
                     candidate.url, null, null), false);
         } else {
-            activity.playWebVideo(candidate, this::findPageVideo, this::openWebSearch);
+            activity.playWebVideo(candidate, pageSource == null ? this::showInput : this::findPageVideo,
+                    pageSource == null ? null : this::openWebSearch);
         }
     }
 
@@ -513,11 +521,22 @@ final class VideoDownloadFlow {
             return;
         }
         if (failure != null) {
+            if (failure instanceof WebVideoFinder.StreamResponse) {
+                active = null;
+                var stream = ((WebVideoFinder.StreamResponse) failure).source;
+                pageResults = new WebVideoFinder.SearchResult(java.util.Collections.singletonList(stream), true);
+                notifyTransferChanged();
+                if (visible()) showPageResults();
+                return;
+            }
             if (transfer.source.kind == VideoSourceResolver.Kind.DIRECT_FILE
                     && failure instanceof WebVideoFinder.PageResponse
                     && (pageSource == null || !address.trim().equals(pageSource.url.toExternalForm()))) {
                 pageSource = transfer.source;
                 address = pageSource.url.toExternalForm();
+                active = null;
+                findPageVideo(null, visible());
+                return;
             }
             fail(transfer, errorMessage(failure), false);
             return;

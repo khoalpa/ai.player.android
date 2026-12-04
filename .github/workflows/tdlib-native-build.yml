@@ -14,7 +14,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: Check official pinned TDLib source and build JSONJava
         run: bash scripts/build-tdlib-jsonjava.sh
       - name: Verify arm64-v8a and generated Java JNI bindings
@@ -37,7 +37,7 @@ jobs:
                   raise SystemExit(f'{path}: not 16 KB ELF page aligned: {load_alignments}')
               print(f'{path}: verified 16 KB ELF alignment')
           PY
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4.8.0
         with:
           distribution: temurin
           java-version: '21'
@@ -51,14 +51,14 @@ jobs:
           ./gradlew --no-daemon :app:assembleStandaloneDebug :app:testStandaloneDebugUnitTest :app:lintStandaloneDebug
           unzip -l app/build/outputs/apk/standalone/debug/app-standalone-debug.apk | grep -F 'lib/arm64-v8a/libtdjsonjava.so'
       - name: Upload TDLib-enabled Android debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ai-player-tdlib-native-debug-apk
           if-no-files-found: error
           retention-days: 14
           path: app/build/outputs/apk/standalone/debug/app-standalone-debug.apk
       - name: Upload audited TDLib Android native candidates
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tdlib-jsonjava-native-candidate
           if-no-files-found: error

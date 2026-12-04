@@ -4,7 +4,10 @@ local.properties
 *.iml
 
 app/build/
-.idea/
+.idea/*
+!.idea/dictionaries/
+.idea/dictionaries/*
+!.idea/dictionaries/AIPlayer.xml
 
 # Local rollback copies for AI Themes
 .theme-backups/

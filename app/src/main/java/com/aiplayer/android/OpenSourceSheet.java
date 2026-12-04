@@ -19,7 +19,7 @@ final class OpenSourceSheet extends Dialog {
     private final LinearLayout content;
     private final AppSettings settings;
 
-    OpenSourceSheet(Context context, AppSettings settings, String title) {
+    OpenSourceSheet(Context context, AppSettings settings, String title, String closeLabel) {
         super(context);
         this.settings = settings;
         requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -46,7 +46,7 @@ final class OpenSourceSheet extends Dialog {
         ImageButton close = new ImageButton(context);
         close.setImageResource(R.drawable.ic_control_cancel);
         close.setImageTintList(PlayerAppearance.controlIconTint(context));
-        close.setContentDescription("Đóng");
+        close.setContentDescription(closeLabel);
         TypedValue selectable = new TypedValue();
         context.getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, selectable, true);
         close.setBackgroundResource(selectable.resourceId);

@@ -5,6 +5,16 @@ import java.net.URL;
 import static org.junit.Assert.*;
 
 public class VideoUrlPolicyTest {
+    @Test public void publicVideoTransportRejectsNonPublicNetworkAddresses() throws Exception {
+        for (String address : new String[]{"127.0.0.1", "10.0.0.1", "100.64.0.1",
+                "169.254.1.1", "172.16.0.1", "192.168.0.1", "198.18.0.1", "224.0.0.1",
+                "::1", "::ffff:127.0.0.1", "fd00::1", "fe80::1", "2001:db8::1", "2002::1"}) {
+            assertFalse(address, PublicVideoHttp.isPublic(java.net.InetAddress.getByName(address)));
+        }
+        assertTrue(PublicVideoHttp.isPublic(java.net.InetAddress.getByName("1.1.1.1")));
+        assertTrue(PublicVideoHttp.isPublic(java.net.InetAddress.getByName("2606:4700:4700::1111")));
+    }
+
     @Test public void directSourceKeyPreservesQueryWithoutStoringItInPlainText() throws Exception {
         URL original = new URL("https://example.com/video.mp4?token=private-value");
         URL other = new URL("https://example.com/video.mp4?token=other-value");

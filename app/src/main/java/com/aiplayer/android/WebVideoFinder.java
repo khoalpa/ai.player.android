@@ -2,8 +2,13 @@ package com.aiplayer.android;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.concurrent.TimeUnit;
+import okhttp3.Call;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -30,7 +35,7 @@ final class WebVideoFinder {
 
     static final class PageResponse extends IOException {
         PageResponse() {
-            super("Liên kết mở một trang xem. Chọn Tìm video trên trang để kiểm tra nguồn phát.");
+            super(UiText.label("player.find_on_page_help"));
         }
     }
 
@@ -50,16 +55,40 @@ final class WebVideoFinder {
         }
     }
 
+    static final class StreamResponse extends IOException {
+        final Candidate source;
+
+        StreamResponse(URL url, Kind kind) {
+            super(VideoUrlPolicy.streamingMessage());
+            source = new Candidate(url, kind, kind.name());
+        }
+    }
+
     private volatile boolean cancelled;
-    private volatile HttpURLConnection current;
+    private static final OkHttpClient PROBE_CLIENT = PublicVideoHttp.client().newBuilder()
+            .followRedirects(false)
+            .connectTimeout(7, TimeUnit.SECONDS)
+            .readTimeout(7, TimeUnit.SECONDS)
+            .build();
+    private volatile Call current;
 
     void cancel() {
         cancelled = true;
-        HttpURLConnection connection = current;
-        if (connection != null) connection.disconnect();
+        Call call = current;
+        if (call != null) call.cancel();
     }
 
-    List<Candidate> find(URL page) throws IOException {
+    static final class SearchResult {
+        final List<Candidate> sources;
+        final boolean hadCandidates;
+
+        SearchResult(List<Candidate> sources, boolean hadCandidates) {
+            this.sources = sources;
+            this.hadCandidates = hadCandidates;
+        }
+    }
+
+    SearchResult find(URL page) throws IOException {
         Document document = readPage(page);
         var urls = new LinkedHashSet<>(candidates(document));
         for (String frame : frames(document)) {
@@ -74,40 +103,36 @@ final class WebVideoFinder {
     }
 
     private Document readPage(URL page) throws IOException {
-        HttpURLConnection connection = connect(page, false);
-        try (InputStream input = connection.getInputStream()) {
-            return Jsoup.parse(new java.io.ByteArrayInputStream(readPrefix(input, MAX_HTML)), null,
-                    connection.getURL().toExternalForm());
-        } finally {
-            connection.disconnect();
+        Response response = connect(page, false);
+        try (ResponseBody body = response.body()) {
+            return Jsoup.parse(new java.io.ByteArrayInputStream(readPrefix(body.byteStream(), MAX_HTML)), null,
+                    response.request().url().toString());
         }
     }
 
-    List<Candidate> verify(Iterable<String> urls) {
+    SearchResult verify(Iterable<String> urls) {
         var sources = new ArrayList<Candidate>();
         var verified = new LinkedHashSet<String>();
         int checked = 0;
         for (String address : urls) {
             if (cancelled || checked++ >= MAX_CANDIDATES) break;
             try {
-                HttpURLConnection connection = connect(VideoUrlPolicy.requireHttps(address), true);
-                try (InputStream input = connection.getInputStream()) {
-                    byte[] prefix = readPrefix(input, PREFIX_BYTES);
-                    Kind kind = inspect(prefix, connection.getContentType());
-                    URL finalUrl = connection.getURL();
+                Response response = connect(VideoUrlPolicy.requireHttps(address), true);
+                try (ResponseBody body = response.body()) {
+                    byte[] prefix = readPrefix(body.byteStream(), PREFIX_BYTES);
+                    Kind kind = inspect(prefix, response.header("Content-Type"));
+                    URL finalUrl = response.request().url().url();
                     if ((kind == Kind.FILE || kind == Kind.HLS || kind == Kind.DASH)
                             && verified.add(finalUrl.toExternalForm())) {
                         String format = kind == Kind.FILE ? fileFormat(prefix, finalUrl) : kind.name();
                         sources.add(new Candidate(finalUrl, kind, format));
                     }
-                } finally {
-                    connection.disconnect();
                 }
             } catch (IOException | IllegalArgumentException unavailable) {
                 // Continue checking the other sources advertised by the page.
             }
         }
-        return sources;
+        return new SearchResult(sources, checked > 0);
     }
 
     static byte[] readPrefix(InputStream input, int limit) throws IOException {
@@ -202,29 +227,26 @@ final class WebVideoFinder {
         return url.getPath().toLowerCase(Locale.ROOT).endsWith(".webm") ? "WebM" : "Matroska / WebM";
     }
 
-    private HttpURLConnection connect(URL url, boolean probe) throws IOException {
+    private Response connect(URL url, boolean probe) throws IOException {
         for (int redirects = 0; ; redirects++) {
-            if (cancelled) throw new IOException("Đã hủy tìm video.");
-            HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-            current = connection;
-            try {
-                if (cancelled) throw new IOException("Đã hủy tìm video.");
-                connection.setConnectTimeout(7000);
-                connection.setReadTimeout(7000);
-                connection.setInstanceFollowRedirects(false);
-                if (probe) connection.setRequestProperty("Range", "bytes=0-4095");
-                int status = connection.getResponseCode();
-                if (status == 200 || (probe && status == 206)) return connection;
+            if (cancelled) throw new IOException(UiText.label("player.search_cancelled"));
+            Request.Builder request = new Request.Builder().url(url);
+            if (probe) request.header("Range", "bytes=0-4095");
+            Call call = PROBE_CLIENT.newCall(request.build());
+            current = call;
+            if (cancelled) throw new IOException(UiText.label("player.search_cancelled"));
+            Response response = call.execute();
+            int status = response.code();
+            if (status == 200 || (probe && status == 206)) return response;
+            try (ResponseBody body = response.body()) {
                 if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) {
                     throw new IOException(VideoUrlPolicy.downloadHttpError(status));
                 }
-                if (redirects >= VideoUrlPolicy.MAX_REDIRECTS) throw new IOException("Quá nhiều lần chuyển hướng.");
-                url = VideoUrlPolicy.redirect(url, connection.getHeaderField("Location"));
-            } catch (IOException | RuntimeException error) {
-                connection.disconnect();
-                throw error;
+                if (redirects >= VideoUrlPolicy.MAX_REDIRECTS) {
+                    throw new IOException(UiText.label("player.too_many_redirects"));
+                }
+                url = VideoUrlPolicy.redirect(url, response.header("Location"));
             }
-            connection.disconnect();
         }
     }
 

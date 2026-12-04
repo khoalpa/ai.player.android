@@ -10,14 +10,20 @@ import java.util.function.IntConsumer;
 /** Counts compressed bytes before ZIP decompression and checks cancellation on each read. */
 final class ModelDownloadStream extends FilterInputStream {
     private final long total;
+    private final long limit;
     private final BooleanSupplier cancelled;
     private final IntConsumer progress;
     private long downloaded;
     private int lastPercent = -1;
 
     ModelDownloadStream(InputStream input, long total, BooleanSupplier cancelled, IntConsumer progress) {
+        this(input, total, Long.MAX_VALUE, cancelled, progress);
+    }
+
+    ModelDownloadStream(InputStream input, long total, long limit, BooleanSupplier cancelled, IntConsumer progress) {
         super(input);
         this.total = total;
+        this.limit = limit;
         this.cancelled = cancelled;
         this.progress = progress;
     }
@@ -44,6 +50,7 @@ final class ModelDownloadStream extends FilterInputStream {
 
     private void report(int count) throws IOException {
         checkCancelled();
+        if (count > limit - downloaded) throw new IOException(UiText.label("models.vosk_archive_limit"));
         downloaded += count;
         if (total <= 0) return;
         int percent = (int) Math.min(99, downloaded * 100.0 / total);

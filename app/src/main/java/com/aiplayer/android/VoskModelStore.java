@@ -201,14 +201,16 @@ final class VoskModelStore {
             conn.setReadTimeout(120000);
             conn.setRequestProperty("User-Agent", "AIPlayerAndroid/0.1");
             long total = conn.getContentLengthLong();
-            try (InputStream raw = new ModelDownloadStream(conn.getInputStream(), total, callback::isCancelled,
+            requireArchiveSize(total, spec);
+            try (InputStream raw = new ModelDownloadStream(conn.getInputStream(), total,
+                    spec.maxExpandedBytes, callback::isCancelled,
                     percent -> {
                         callback.onDownloadProgress(percent);
                         callback.onStatus(UiText.label("models.vosk_unpacking",
                                 "model", spec.assetName, "percent", String.valueOf(percent)));
                     });
                  ZipInputStream zip = new ZipInputStream(raw)) {
-                extractArchive(zip, tempDir, null, callback);
+                extractArchive(zip, tempDir, null, spec, callback);
             }
             if (!isModelReady(tempDir)) throw new IOException(UiText.label("models.vosk_zip_incomplete"));
             checkCancelled(callback);
@@ -253,10 +255,12 @@ final class VoskModelStore {
                 String root = packageName.substring(0, packageName.length() - 4);
                 try (android.content.res.AssetFileDescriptor descriptor = resolver.openAssetFileDescriptor(uri, "r")) {
                     if (descriptor == null) throw new IOException(UiText.label("models.vosk_zip_unreadable"));
+                    requireArchiveSize(descriptor.getLength(), spec);
                     try (InputStream raw = new ModelDownloadStream(descriptor.createInputStream(),
-                            descriptor.getLength(), callback::isCancelled, callback::onDownloadProgress);
+                            descriptor.getLength(), spec.maxExpandedBytes,
+                            callback::isCancelled, callback::onDownloadProgress);
                          ZipInputStream zip = new ZipInputStream(raw)) {
-                        extractArchive(zip, staging, root, callback);
+                        extractArchive(zip, staging, root, spec, callback);
                     }
                 }
                 if (!isModelReady(staging)) throw new IOException(UiText.label("models.vosk_zip_incomplete"));
@@ -323,21 +327,35 @@ final class VoskModelStore {
         java.nio.file.Files.move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE);
     }
 
+    private static void requireArchiveSize(long total, ModelSpec spec) throws IOException {
+        if (total > spec.maxExpandedBytes) throw new IOException(UiText.label("models.vosk_archive_limit"));
+    }
+
     private void extractArchive(ZipInputStream zip, File tempDir, String expectedRoot,
-                                Callback callback) throws IOException {
+                                ModelSpec spec, Callback callback) throws IOException {
+        long remaining = spec.maxExpandedBytes;
+        int entries = 0;
         ZipEntry entry;
         byte[] buffer = new byte[64 * 1024];
         while ((entry = zip.getNextEntry()) != null) {
             checkCancelled(callback);
+            if (++entries > 4096 || entry.getSize() > remaining || entry.getName().length() > 512) {
+                throw new IOException(UiText.label("models.vosk_archive_limit"));
+            }
+            String strippedName = stripTopFolder(entry.getName());
             if (expectedRoot != null && !entry.getName().startsWith(expectedRoot + "/")) {
                 throw new IOException(UiText.label("models.vosk_wrong_package", "file", expectedRoot + ".zip"));
             }
-            String strippedName = stripTopFolder(entry.getName());
             if (strippedName.isEmpty()) {
+                if (!entry.isDirectory() || zip.read() != -1) {
+                    throw new IOException(UiText.label("models.vosk_archive_limit"));
+                }
                 continue;
             }
+            StorageSpace.require(tempDir, StorageSpace.VIDEO_RESERVE);
             File outFile = ModelArchive.destination(tempDir, strippedName);
             if (entry.isDirectory()) {
+                if (zip.read() != -1) throw new IOException(UiText.label("models.vosk_archive_limit"));
                 outFile.mkdirs();
                 continue;
             }
@@ -345,12 +363,16 @@ final class VoskModelStore {
             if (parent != null) {
                 parent.mkdirs();
             }
-            if (entry.getSize() > 0) StorageSpace.require(tempDir, entry.getSize());
+            if (entry.getSize() > 0) {
+                StorageSpace.require(tempDir, entry.getSize() + StorageSpace.VIDEO_RESERVE);
+            }
             try (FileOutputStream out = new FileOutputStream(outFile)) {
                 int read;
                 while ((read = zip.read(buffer)) != -1) {
                     checkCancelled(callback);
-                    StorageSpace.require(tempDir, read);
+                    if (read > remaining) throw new IOException(UiText.label("models.vosk_archive_limit"));
+                    remaining -= read;
+                    StorageSpace.require(tempDir, read + StorageSpace.VIDEO_RESERVE);
                     out.write(buffer, 0, read);
                 }
             }
@@ -480,10 +502,12 @@ final class VoskModelStore {
     private static final class ModelSpec {
         final String assetName;
         final String url;
+        final long maxExpandedBytes;
 
         ModelSpec(String assetName, String url) {
             this.assetName = assetName;
             this.url = url;
+            this.maxExpandedBytes = (assetName.endsWith("-large") ? 6L : 1L) * 1024 * 1024 * 1024;
         }
     }
 }

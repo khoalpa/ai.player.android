@@ -13,6 +13,14 @@ import java.util.zip.ZipOutputStream;
 import static org.junit.Assert.*;
 
 public class ModelDownloadStreamTest {
+    @Test public void stopsUnknownLengthArchiveAtCompressedLimit() throws Exception {
+        try (ModelDownloadStream input = new ModelDownloadStream(
+                new ByteArrayInputStream(new byte[5]), -1, 4, () -> false, value -> {})) {
+            assertEquals(4, input.read(new byte[4]));
+            assertThrows(java.io.IOException.class, input::read);
+        }
+    }
+
     @Test public void countsCompressedBytesWithoutDoubleCountingReads() throws Exception {
         List<Integer> progress = new ArrayList<>();
         try (ModelDownloadStream input = new ModelDownloadStream(

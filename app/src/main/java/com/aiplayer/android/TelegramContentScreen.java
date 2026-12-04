@@ -69,6 +69,10 @@ final class TelegramContentScreen {
     private Dialog dialog;
     private AlertDialog postLanguageDialog;
     private Runnable pendingPostLoad;
+    private Runnable pendingPublicSearch;
+    private PublicSearchScreen activeSearch;
+    private PublicSearchScreen returnSearch;
+    private TextView contentHeading;
     private Runnable pendingChannelLoad;
     private ScrollView contentScroll;
     private String currentAddress;
@@ -121,8 +125,19 @@ final class TelegramContentScreen {
     }
 
     Bundle saveState() {
-        if (currentAddress == null || contentScroll == null || dialog == null || !dialog.isShowing()) return null;
+        if (dialog == null || !dialog.isShowing()) return null;
         Bundle state = new Bundle();
+        state.putString("draft", draft);
+        if (dialog instanceof OpenSourceSheet) {
+            state.putBoolean("linkInput", true);
+            return state;
+        }
+        if (activeSearch != null) {
+            state.putBundle("search", activeSearch.save(true));
+            return state;
+        }
+        if (currentAddress == null || contentScroll == null) return null;
+        if (returnSearch != null) state.putBundle("search", returnSearch.save(false));
         state.putString("address", currentAddress);
         state.putInt("scroll", pendingScroll >= 0 ? pendingScroll : contentScroll.getScrollY());
         if (pendingPost != null) {
@@ -149,9 +164,17 @@ final class TelegramContentScreen {
     }
 
     void restoreState(Bundle state) {
+        draft = state.getString("draft", "");
         String address = state.getString("address");
-        if (address == null) return;
-        openAddress(address);
+        Bundle searchState = state.getBundle("search");
+        PublicSearchScreen search = searchState == null ? null : new PublicSearchScreen(searchState);
+        if (address == null) {
+            if (search != null) search.show();
+            else if (state.getBoolean("linkInput")) input();
+            return;
+        }
+        if (search == null) openAddress(address);
+        else search.openResult(address);
         applySavedPosition(state);
     }
 
@@ -175,14 +198,18 @@ final class TelegramContentScreen {
         return bounds;
     }
 
+    private static final java.util.regex.Pattern LINK_INPUT = java.util.regex.Pattern.compile(
+            "(?i)(?:[a-z][a-z0-9+.-]*://|\\btg:|\\b(?:t\\.me|telegram\\.me)(?:[/?#]|\\b))");
+
     void input() {
         dismiss();
-        OpenSourceSheet input = new OpenSourceSheet(activity, settings, activity.ui("telegram.open_app"));
+        OpenSourceSheet input = new OpenSourceSheet(activity, settings, activity.ui("telegram.open_app"),
+                activity.ui("common.close"));
         LinearLayout row = new LinearLayout(activity);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
         EditText field = new EditText(activity);
         field.setSingleLine(true);
-        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        field.setInputType(InputType.TYPE_CLASS_TEXT);
         field.setTextSize(settings.textSize(16));
         field.setHint(activity.ui("telegram.link_hint"));
         field.setContentDescription(activity.ui("telegram.link_hint"));
@@ -203,22 +230,303 @@ final class TelegramContentScreen {
             field.setSelection(field.length());
         });
         input.content().addView(row, new LinearLayout.LayoutParams(-1, -2));
-        input.addAction(activity.ui("telegram.link_history"), R.drawable.ic_control_library, false,
-                () -> showHistory(field.getText().toString()));
-        Button open = input.addAction(activity.ui("telegram.open_link"), 0, true, () -> {
-            draft = field.getText().toString();
-            openInput(draft, field);
+        input.addAction(activity.ui("telegram.search_public"), R.drawable.ic_telegram_search, true, () -> {
+            String value = draft.trim();
+            new PublicSearchScreen(isSearchQuery(value) ? value : "").show();
         });
+        Button open = input.addAction(activity.ui("telegram.account_open_link"), R.drawable.ic_control_telegram,
+                false, () -> openInput(draft.trim(), field));
         open.setEnabled(!draft.trim().isEmpty());
+        input.addAction(activity.ui("telegram.link_history"), R.drawable.ic_control_library, false,
+                () -> showHistory(this::input, 0));
         field.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
-                open.setEnabled(!text.toString().trim().isEmpty());
+                draft = text.toString();
+                open.setEnabled(!draft.trim().isEmpty());
             }
             @Override public void afterTextChanged(android.text.Editable text) {}
         });
         dialog = input;
         input.show();
+    }
+
+    private static boolean isSearchQuery(String value) {
+        return !value.isEmpty() && !value.startsWith("@") && !LINK_INPUT.matcher(value).find();
+    }
+
+    private final class PublicSearchScreen {
+        private String query;
+        private String inputText;
+        private int filter;
+        private int position;
+        private List<TdJsonTelegramSessionClient.PublicChat> matches;
+        private boolean incomplete;
+        private boolean awaitingPosition;
+        private EditText field;
+        private LinearLayout body;
+        private TextView status;
+        private ScrollView scroll;
+
+        PublicSearchScreen(String query) {
+            this.query = query;
+            inputText = query;
+        }
+
+        PublicSearchScreen(Bundle state) {
+            query = state.getString("query", "");
+            inputText = state.getString("input", query);
+            filter = state.getInt("filter");
+            position = state.getInt("position");
+        }
+
+        Bundle save(boolean visible) {
+            Bundle state = new Bundle();
+            state.putString("query", query);
+            state.putString("input", visible ? field.getText().toString() : inputText);
+            state.putInt("filter", filter);
+            state.putInt("position", visible && !awaitingPosition ? scroll.getScrollY() : position);
+            return state;
+        }
+
+        void openResult(String address) {
+            open(address, this::show);
+            returnSearch = this;
+        }
+
+        void show() {
+            dismiss();
+            activeSearch = this;
+            awaitingPosition = position > 0;
+            LinearLayout page = column();
+            page.setFocusableInTouchMode(true);
+            PlayerAppearance.addPageHeader(page, settings, activity.ui("telegram.search_public"), this::back);
+            LinearLayout bar = new LinearLayout(activity);
+            bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            field = new EditText(activity);
+            field.setSingleLine(true);
+            field.setInputType(InputType.TYPE_CLASS_TEXT);
+            field.setTextSize(settings.textSize(16));
+            field.setHint(activity.ui("telegram.search_hint"));
+            field.setText(inputText);
+            field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+            field.setOnEditorActionListener((view, id, event) -> {
+                if (id != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
+                submit();
+                return true;
+            });
+            bar.addView(field, new LinearLayout.LayoutParams(0, -2, 1));
+            int target = dp(PlayerAppearance.MIN_TOUCH_DP);
+            android.widget.ImageButton clear = new android.widget.ImageButton(activity);
+            clear.setImageResource(R.drawable.ic_file_info_close);
+            clear.setImageTintList(PlayerAppearance.IconRole.NEUTRAL.tint(activity));
+            clear.setContentDescription(activity.ui("telegram.search_clear"));
+            setSearchRipple(clear);
+            clear.setOnClickListener(view -> {
+                field.setText("");
+                query = "";
+                position = 0;
+                awaitingPosition = false;
+                matches = null;
+                pendingPublicSearch = null;
+                generation++;
+                body.removeAllViews();
+                status.setText(activity.ui("telegram.search_hint"));
+                field.requestFocus();
+                android.view.inputmethod.InputMethodManager keyboard =
+                        activity.getSystemService(android.view.inputmethod.InputMethodManager.class);
+                if (keyboard != null) keyboard.showSoftInput(field, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            });
+            bar.addView(clear, new LinearLayout.LayoutParams(target, target));
+            android.widget.ImageButton search = new android.widget.ImageButton(activity);
+            search.setImageResource(R.drawable.ic_telegram_search);
+            search.setImageTintList(PlayerAppearance.IconRole.NEUTRAL.tint(activity));
+            search.setContentDescription(activity.ui("telegram.search_public"));
+            setSearchRipple(search);
+            search.setOnClickListener(view -> submit());
+            bar.addView(search, new LinearLayout.LayoutParams(target, target));
+            page.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+
+            android.widget.RadioGroup filters = new android.widget.RadioGroup(activity);
+            filters.setOrientation(LinearLayout.HORIZONTAL);
+            String[] choices = {"telegram.search_all", "telegram.search_channel", "telegram.search_group"};
+            for (int index = 0; index < choices.length; index++) {
+                int choice = index;
+                android.widget.RadioButton button = new android.widget.RadioButton(activity);
+                button.setId(View.generateViewId());
+                button.setText(activity.ui(choices[index]));
+                button.setTextSize(settings.textSize(14));
+                button.setMinimumHeight(target);
+                filters.addView(button, new android.widget.RadioGroup.LayoutParams(0, -2, 1));
+                if (choice == filter) filters.check(button.getId());
+                button.setOnClickListener(view -> {
+                    if (filter == choice) return;
+                    filter = choice;
+                    position = 0;
+                    awaitingPosition = false;
+                    if (matches != null) render();
+                });
+            }
+            page.addView(filters, new LinearLayout.LayoutParams(-1, -2));
+            status = new TextView(activity);
+            status.setTextSize(settings.textSize(15));
+            status.setPadding(0, dp(6), 0, dp(6));
+            status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            page.addView(status, new LinearLayout.LayoutParams(-1, -2));
+            body = column(0);
+            scroll = new ScrollView(activity);
+            scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
+            page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+            AlertDialog screen = new PlayerAppearance.DialogBuilder(activity, settings).setView(page).create();
+            screen.setOnCancelListener(ignored -> back());
+            dialog = screen;
+            page.requestFocus();
+            screen.show();
+            Window window = screen.getWindow();
+            if (window != null) {
+                window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(
+                        PlayerAppearance.color(activity, android.R.attr.colorBackground)));
+                window.setLayout(-1, -1);
+                configureSearchKeyboard(window, page);
+            }
+            if (matches != null) render();
+            else if (query.isEmpty()) status.setText(activity.ui("telegram.search_hint"));
+            else load(generation);
+        }
+
+        private void back() {
+            input();
+        }
+
+        private void submit() {
+            String value = field.getText().toString().trim();
+            if (value.isEmpty()) {
+                field.setError(activity.ui("telegram.search_hint"));
+                return;
+            }
+            query = value;
+            matches = null;
+            position = 0;
+            awaitingPosition = false;
+            pendingPublicSearch = null;
+            android.view.inputmethod.InputMethodManager keyboard =
+                    activity.getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (keyboard != null) keyboard.hideSoftInputFromWindow(field.getWindowToken(), 0);
+            load(++generation);
+        }
+
+        private void load(int request) {
+            if (!valid(request)) return;
+            body.removeAllViews();
+            if (!(session.get() instanceof TdJsonTelegramSessionClient) || !connected()) {
+                status.setText(activity.ui("telegram.search_connect"));
+                pendingPublicSearch = () -> load(request);
+                action(body, activity.ui("telegram.connect_account"), true, login);
+                return;
+            }
+            body.addView(new android.widget.ProgressBar(activity, null, android.R.attr.progressBarStyleSmall),
+                    new LinearLayout.LayoutParams(dp(24), dp(24)));
+            status.setText(activity.ui("telegram.search_loading"));
+            TdJsonTelegramSessionClient client = (TdJsonTelegramSessionClient) session.get();
+            client.searchPublicGroups(query, (results, failed) -> {
+                if (!valid(request)) return;
+                if (session.get() != client || !connected()) {
+                    load(request);
+                    return;
+                }
+                matches = results;
+                incomplete = failed;
+                render();
+            });
+        }
+
+        private void render() {
+            body.removeAllViews();
+            if (!awaitingPosition) scroll.scrollTo(0, 0);
+            int visibleCount = 0;
+            for (TdJsonTelegramSessionClient.PublicChat chat : matches) {
+                if ((filter == 1 && !chat.channel) || (filter == 2 && chat.channel)) continue;
+                if (visibleCount++ > 0) {
+                    View divider = new View(activity);
+                    divider.setBackgroundColor(PlayerAppearance.color(activity, android.R.attr.textColorSecondary));
+                    divider.setAlpha(0.24f);
+                    body.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
+                }
+                String handle = "@" + chat.username;
+                String type = activity.ui(chat.channel ? "telegram.search_channel" : "telegram.search_group");
+                Button row = actionButton(chat.title.isEmpty() ? handle : chat.title + "\n" + handle, false, () -> {
+                    position = scroll.getScrollY();
+                    inputText = field.getText().toString();
+                    openResult(handle);
+                });
+                setSearchRipple(row);
+                row.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
+                row.setPaddingRelative(dp(12), dp(10), dp(12), dp(10));
+                int icon = chat.channel ? R.drawable.ic_telegram_history_channel : R.drawable.ic_telegram_search_group;
+                android.graphics.drawable.Drawable leading = activity.getDrawable(icon).mutate();
+                leading.setTintList(PlayerAppearance.IconRole.NEUTRAL.tint(activity));
+                leading.setBounds(0, 0, dp(20), dp(20));
+                row.setCompoundDrawablesRelative(leading, null, null, null);
+                row.setCompoundDrawablePadding(dp(12));
+                row.setContentDescription(type + " · " + row.getText());
+                body.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            }
+            if (incomplete) {
+                status.setText(activity.ui(matches.isEmpty() ? "telegram.search_failed" : "telegram.search_partial"));
+                action(body, activity.ui("common.retry"), () -> {
+                    if (!awaitingPosition) position = scroll.getScrollY();
+                    awaitingPosition = position > 0;
+                    matches = null;
+                    load(++generation);
+                });
+            } else {
+                status.setText(visibleCount == 0 ? activity.ui("telegram.search_empty")
+                        : activity.ui("telegram.search_results", "count", Integer.toString(visibleCount)));
+            }
+            if (awaitingPosition && (!matches.isEmpty() || !incomplete)) {
+                int request = generation;
+                ScrollView results = scroll;
+                results.post(() -> {
+                    if (!valid(request) || !awaitingPosition) return;
+                    results.scrollTo(0, position);
+                    awaitingPosition = false;
+                });
+            }
+        }
+
+        private void setSearchRipple(View view) {
+            android.util.TypedValue ripple = new android.util.TypedValue();
+            if (activity.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)) {
+                view.setBackgroundResource(ripple.resourceId);
+            }
+        }
+    }
+
+    private static void configureSearchKeyboard(Window window, View page) {
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            configureLegacySearchKeyboard(window);
+            return;
+        }
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        int left = page.getPaddingLeft();
+        int top = page.getPaddingTop();
+        int right = page.getPaddingRight();
+        int bottom = page.getPaddingBottom();
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(page, (view, insets) -> {
+            androidx.core.graphics.Insets visible = insets.getInsets(WindowInsetsCompat.Type.systemBars()
+                    | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
+            view.setPadding(left + visible.left, top + visible.top,
+                    right + visible.right, bottom + visible.bottom);
+            return insets;
+        });
+        androidx.core.view.ViewCompat.requestApplyInsets(page);
+    }
+
+    @SuppressWarnings("deprecation") // Android 8–10 resize the dialog through its window.
+    private static void configureLegacySearchKeyboard(Window window) {
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
     }
 
     private void openInput(String value, EditText field) {
@@ -250,11 +558,23 @@ final class TelegramContentScreen {
         });
         openPostLink = target -> {
             if (valid(request) && !link.url.equals(target.url)) {
-                open(target, () -> open(link, back));
+                Bundle state = saveState();
+                PublicSearchScreen search = returnSearch;
+                open(target, () -> {
+                    open(link, back);
+                    returnSearch = search;
+                    if (state != null) applySavedPosition(state);
+                });
+                returnSearch = search;
             }
         };
-        LinearLayout layout = column();
-        PlayerAppearance.addPageHeader(layout, settings, activity.ui("telegram.content"), back);
+        LinearLayout layout = column(0);
+        PlayerAppearance.addPageHeader(layout, settings, activity.ui("telegram.content"), back,
+                heading -> {
+                    contentHeading = heading;
+                    heading.setMaxLines(1);
+                    heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                }, contentOptions(link));
         ScrollView scroll = new ScrollView(activity) {
             private float touchStart;
 
@@ -285,7 +605,7 @@ final class TelegramContentScreen {
                 }
             }
         });
-        LinearLayout body = column(0);
+        LinearLayout body = column();
         scroll.addView(body);
         scroll.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
             if (contentScroll != scroll || scroll.getHeight() == 0) return;
@@ -323,7 +643,12 @@ final class TelegramContentScreen {
             if (dialog == screen) dismiss();
         });
         screen.show();
-        if (screen.getWindow() != null) screen.getWindow().setLayout(-1, -1);
+        Window window = screen.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(
+                    PlayerAppearance.color(activity, android.R.attr.colorBackground)));
+            window.setLayout(-1, -1);
+        }
         label(body, link.isPrivatePost() ? activity.ui("telegram.private_post") : link.url.toString());
         if (!link.isComment()) showSaved(body, link);
         LinearLayout content = column(0);
@@ -366,7 +691,9 @@ final class TelegramContentScreen {
                         label(content, activity.ui("telegram.preview_failed"));
                         addTelegramOpenActions(content, activity.ui("common.retry"), link, () -> {
                             Bundle state = saveState();
+                            PublicSearchScreen search = returnSearch;
                             open(link, back);
+                            returnSearch = search;
                             if (state != null) applySavedPosition(state);
                         });
                         if (link.channel != null) {
@@ -394,7 +721,11 @@ final class TelegramContentScreen {
         addResumeFallback(body, back);
         addTelegramOpenActions(body, activity.ui("common.retry"), link, () -> {
             if (resumedPosition != null) resumeReading(resumedPosition, back);
-            else open(link, back);
+            else {
+                PublicSearchScreen search = returnSearch;
+                open(link, back);
+                returnSearch = search;
+            }
         });
         action(body, connected() ? activity.ui("telegram.load_with_account") : activity.ui("telegram.connect_account"), () -> {
             if (!valid(request)) return;
@@ -425,6 +756,7 @@ final class TelegramContentScreen {
             if (session.get() != client || !connected()) {
                 loadAccount(link, body, request);
             } else if (result != null) {
+                updateContentHeading(result.title);
                 renderPosts(body, result.posts, request, true);
             } else if (denied) {
                 label(body, activity.ui("telegram.no_permission"));
@@ -454,6 +786,34 @@ final class TelegramContentScreen {
         }
     }
 
+    private View contentOptions(TelegramLink link) {
+        android.widget.ImageButton options = new android.widget.ImageButton(activity);
+        options.setImageResource(R.drawable.ic_control_more);
+        options.setImageTintList(PlayerAppearance.IconRole.NEUTRAL.tint(activity));
+        options.setScaleType(ImageView.ScaleType.CENTER);
+        options.setContentDescription(activity.ui("common.options"));
+        android.util.TypedValue ripple = new android.util.TypedValue();
+        if (activity.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)) {
+            options.setBackgroundResource(ripple.resourceId);
+        }
+        options.setOnClickListener(anchor -> {
+            PlayerPopupMenu menu = new PlayerPopupMenu(anchor, settings);
+            String share = activity.ui("telegram.share_link");
+            menu.add(share).setOnMenuItemClickListener(item -> {
+                android.content.Intent send = new android.content.Intent(android.content.Intent.ACTION_SEND)
+                        .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, link.url.toString());
+                launchShareSheet(send, share);
+                return true;
+            });
+            menu.show();
+        });
+        return options;
+    }
+
+    private void updateContentHeading(String title) {
+        if (contentHeading != null && !title.isEmpty()) contentHeading.setText(title);
+    }
+
     private void loadPrivateChannel(TelegramLink link, LinearLayout body, int request) {
         if (!valid(request)) return;
         body.removeAllViews();
@@ -480,7 +840,7 @@ final class TelegramContentScreen {
                 activity.runOnUiThread(() -> {
                     if (!valid(request) || preview.getParent() != body) return;
                     preview.removeAllViews();
-                    if (!data.title.isEmpty()) label(preview, data.title);
+                    updateContentHeading(data.title);
                     image(preview, data.image, request);
                     if (!data.description.isEmpty()) label(preview, data.description);
                 });
@@ -641,7 +1001,7 @@ final class TelegramContentScreen {
                         action(footer, activity.ui("common.retry"), true, () -> load(before));
                         return;
                     }
-                    if (before == 0 && !result.title.isEmpty()) label(posts, result.title);
+                    if (before == 0) updateContentHeading(result.title);
                     renderPage(result);
                     if (oldest == 0) {
                         label(footer, before == 0 ? activity.ui("telegram.no_posts")
@@ -689,7 +1049,11 @@ final class TelegramContentScreen {
         resolveReadingAccount(account -> {
             if (generation == request && currentAddress != null) readingAccount = account;
         });
-        if (pendingChannelLoad != null) {
+        if (pendingPublicSearch != null) {
+            Runnable search = pendingPublicSearch;
+            pendingPublicSearch = null;
+            search.run();
+        } else if (pendingChannelLoad != null) {
             Runnable load = pendingChannelLoad;
             pendingChannelLoad = null;
             load.run();
@@ -702,7 +1066,7 @@ final class TelegramContentScreen {
 
     private void render(TelegramLink link, LinearLayout body, TelegramPublicContent data, int request) {
         body.removeAllViews();
-        if (!data.title.isEmpty()) label(body, data.title);
+        updateContentHeading(data.title);
         image(body, data.image, request);
         if (!data.description.isEmpty()) label(body, data.description);
         if (link.isBotProfile()) {
@@ -745,6 +1109,7 @@ final class TelegramContentScreen {
                 label(body, activity.ui("telegram.no_displayable_posts"));
                 action(body, activity.ui("common.reload"), () -> loadRecentPosts(link, body, request));
             } else {
+                updateContentHeading(result.title);
                 showRecentPosts(link, body, result.posts, request, client);
             }
         });
@@ -1873,7 +2238,7 @@ final class TelegramContentScreen {
                 java.util.Set<String> urls = new java.util.HashSet<>();
                 for (URLSpan span : spans) {
                     if (!urls.add(span.getURL())) continue;
-                    links.append(links.length() == 0 ? "Liên kết trong bài gốc\n" : "\n");
+                    links.append(links.length() == 0 ? activity.ui("telegram.original_links") + "\n" : "\n");
                     int start = links.length();
                     links.append(original.toString(), original.getSpanStart(span), original.getSpanEnd(span));
                     links.setSpan(new URLSpan(span.getURL()), start, links.length(),
@@ -2142,9 +2507,13 @@ final class TelegramContentScreen {
 
     private List<String> history() {
         List<String> items = new ArrayList<>();
+        java.util.Set<String> addresses = new java.util.HashSet<>();
         try {
             JSONArray array = new JSONArray(history.getString("urls", "[]"));
-            for (int i = 0; i < array.length(); i++) items.add(array.getString(i));
+            for (int i = 0; i < array.length(); i++) {
+                String url = array.getString(i);
+                if (addresses.add(historyAddressKey(url))) items.add(url);
+            }
         } catch (org.json.JSONException ignored) {
             return items;
         }
@@ -2153,7 +2522,17 @@ final class TelegramContentScreen {
 
     private void remember(String url) {
         List<String> items = history();
-        items.remove(url);
+        String key = historyAddressKey(url);
+        for (java.util.Iterator<String> iterator = items.iterator(); iterator.hasNext();) {
+            String existing = iterator.next();
+            if (!key.equals(historyAddressKey(existing))) continue;
+            iterator.remove();
+            if (!url.equals(existing)) {
+                String state = history.getString("state:" + existing, null);
+                history.edit().remove("state:" + existing).putString("state:" + url, state).apply();
+            }
+            break;
+        }
         items.add(0, url);
         if (items.size() > HISTORY_LIMIT) {
             String evicted = items.remove(items.size() - 1);
@@ -2162,20 +2541,42 @@ final class TelegramContentScreen {
         writeHistory(items);
     }
 
+    private static String historyAddressKey(String url) {
+        try {
+            TelegramLink link = TelegramLink.parse(url);
+            if (link.channel != null && !link.isBotProfile()) {
+                String query = link.url.getRawQuery();
+                return "https://t.me" + link.url.getRawPath().toLowerCase(java.util.Locale.ROOT)
+                        + (query == null ? "" : "?" + query);
+            }
+        } catch (Exception ignored) {
+            // Keep an obsolete address comparable by its stored value.
+        }
+        return url;
+    }
+
     private void writeHistory(List<String> items) {
         history.edit().putString("urls", new JSONArray(items).toString()).apply();
     }
 
     void showHistory() {
-        showHistory(draft);
+        showHistory(this::dismiss, 0);
     }
 
-    private void showHistory(String inputDraft) {
+    private void showHistory(Runnable back, int scrollPosition) {
         dismiss();
         List<String> items = history();
         LinearLayout list = column(0);
         LinearLayout continueReading = column(0);
-        Runnable historyBack = () -> showHistory(inputDraft);
+        ScrollView scroll = new ScrollView(activity);
+        String inputDraft = draft;
+        Supplier<Runnable> historyBack = () -> {
+            int position = scroll.getScrollY();
+            return () -> {
+                draft = inputDraft;
+                showHistory(back, position);
+            };
+        };
         for (String url : items) {
             try {
                 TelegramLink link = TelegramLink.parse(url);
@@ -2185,7 +2586,7 @@ final class TelegramContentScreen {
                 HistoryLinkType type = HistoryLinkType.LINK;
                 if (link.isPublicPost() || link.isPrivatePost()) type = HistoryLinkType.POST;
                 else if (link.channel != null && !link.isBotProfile()) type = HistoryLinkType.CHANNEL;
-                addHistoryLink(entry, url, type, () -> open(link, historyBack), null, () -> {
+                addHistoryLink(entry, url, type, () -> open(link, historyBack.get()), null, () -> {
                     items.remove(url);
                     writeHistory(items);
                     history.edit().remove("state:" + url).apply();
@@ -2201,38 +2602,44 @@ final class TelegramContentScreen {
             }
         }
         if (list.getChildCount() == 0) label(list, activity.ui("telegram.no_links"));
-        ScrollView scroll = new ScrollView(activity);
         LinearLayout sections = column();
         sections.addView(continueReading);
         addHistoryHeading(sections, "telegram.history_opened");
         sections.addView(list);
         scroll.addView(sections);
         LinearLayout page = column(0);
-        Runnable back = () -> {
-            draft = inputDraft;
-            input();
-        };
         PlayerAppearance.addPageHeader(page, settings, activity.ui("telegram.history"), back);
-        page.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
+        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         AlertDialog historyDialog = new PlayerAppearance.DialogBuilder(activity, settings).setView(page).create();
         historyDialog.setOnCancelListener(ignored -> back.run());
         dialog = historyDialog;
         historyDialog.show();
+        Window window = historyDialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(
+                    PlayerAppearance.color(activity, android.R.attr.colorBackground)));
+            window.setLayout(-1, -1);
+        }
+        if (scrollPosition > 0) scroll.post(() -> scroll.scrollTo(0, scrollPosition));
+        boolean[] restoreAfterReadingLoads = {scrollPosition > 0};
         refreshReadingHistory = () -> resolveReadingAccount(account -> {
             if (dialog != historyDialog || !historyDialog.isShowing()) return;
             continueReading.removeAllViews();
             List<TelegramReadingHistory.Position> positions = readingHistory.list(account);
-            if (positions.isEmpty()) return;
-            addHistoryHeading(continueReading, "telegram.reading_continue");
+            if (!positions.isEmpty()) addHistoryHeading(continueReading, "telegram.reading_continue");
             for (TelegramReadingHistory.Position position : positions) {
                 Runnable resume = () -> resolveReadingAccount(current -> {
-                    if (account.equals(current) && dialog == historyDialog) resumeReading(position, historyBack);
+                    if (account.equals(current) && dialog == historyDialog) resumeReading(position, historyBack.get());
                 });
                 addHistoryLink(continueReading, position.channel, HistoryLinkType.RESUME, resume,
-                        () -> open(position.channel, historyBack), () -> {
+                        () -> open(position.channel, historyBack.get()), () -> {
                             readingHistory.remove(account, position.channel);
                             refreshReadingHistory.run();
                         });
+            }
+            if (restoreAfterReadingLoads[0]) {
+                restoreAfterReadingLoads[0] = false;
+                scroll.post(() -> scroll.scrollTo(0, scrollPosition));
             }
         });
         refreshReadingHistory.run();
@@ -2321,9 +2728,11 @@ final class TelegramContentScreen {
             String url = TelegramLink.parse(source.url.toExternalForm()).url.toString();
             SharedPreferences history = context.getSharedPreferences("telegram_link_history", Context.MODE_PRIVATE);
             JSONArray urls = new JSONArray(history.getString("urls", "[]"));
+            String key = historyAddressKey(url);
             for (int i = 0; i < urls.length(); i++) {
-                if (!url.equals(urls.optString(i))) continue;
-                history.edit().putString("state:" + url, status).apply();
+                String stored = urls.optString(i);
+                if (!key.equals(historyAddressKey(stored))) continue;
+                history.edit().putString("state:" + stored, status).apply();
                 break;
             }
         } catch (Exception ignored) {
@@ -2401,8 +2810,12 @@ final class TelegramContentScreen {
         generation++;
         if (postLanguageDialog != null) postLanguageDialog.dismiss();
         pendingPostLoad = null;
+        pendingPublicSearch = null;
+        activeSearch = null;
+        returnSearch = null;
         pendingChannelLoad = null;
         contentScroll = null;
+        contentHeading = null;
         currentAddress = null;
         readingAccount = null;
         resumedPosition = null;

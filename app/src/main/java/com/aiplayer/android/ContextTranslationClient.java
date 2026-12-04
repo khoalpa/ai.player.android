@@ -1074,7 +1074,8 @@ final class ContextTranslationClient implements AutoCloseable {
                 if (closed) throw new IOException("Đã hủy dịch Qwen.");
             }
             status = !preferGpu ? "CPU" : gpuAvailable
-                    ? "CPU (lỗi khởi tạo GPU Vulkan)" : "CPU (GPU Vulkan không khả dụng)";
+                    ? UiText.label("review.cpu_vulkan_init_failed")
+                    : UiText.label("review.cpu_vulkan_unavailable");
             engine = openModel(path, false);
         }
         if (engine == 0) {
@@ -1184,7 +1185,7 @@ final class ContextTranslationClient implements AutoCloseable {
         gpuActive = false;
         active = openModel(store.file.getAbsolutePath(), false);
         if (active == 0) throw new IOException(UiText.label("models.qwen_cpu_after_vulkan"), failure);
-        processorStatus = "CPU (lỗi xử lý Vulkan)";
+        processorStatus = UiText.label("review.cpu_vulkan_inference_failed");
     }
 
     private static String runtimeFailureMessage() {

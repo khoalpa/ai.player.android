@@ -209,6 +209,11 @@ final class PlayerAppearance {
     }
 
     static ImageButton addPageHeader(LinearLayout page, AppSettings settings, String title, Runnable onBack) {
+        return addPageHeader(page, settings, title, onBack, null, null);
+    }
+
+    static ImageButton addPageHeader(LinearLayout page, AppSettings settings, String title, Runnable onBack,
+                                     java.util.function.Consumer<TextView> configureHeading, View trailingAction) {
         Context context = page.getContext();
         float density = context.getResources().getDisplayMetrics().density;
         int touchSize = Math.round(MIN_TOUCH_DP * density);
@@ -236,7 +241,11 @@ final class PlayerAppearance {
         heading.setTextSize(settings.textSize(22));
         heading.setPadding(titlePadding, 0, titlePadding, 0);
         if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+        if (configureHeading != null) configureHeading.accept(heading);
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        if (trailingAction != null) {
+            header.addView(trailingAction, new LinearLayout.LayoutParams(touchSize, touchSize));
+        }
         page.addView(header, new LinearLayout.LayoutParams(-1, -2));
         return back;
     }

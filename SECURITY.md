@@ -1,21 +1,16 @@
-# Security Policy
+# AI Player security policy
 
-## Supported Versions
+## Supported versions
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
+Security fixes are prepared for the latest stable AI Player version on GitHub Releases and Google Play. Include your distribution, version name and build number in your report.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 5.1.x   | :white_check_mark: |
-| 5.0.x   | :x:                |
-| 4.0.x   | :white_check_mark: |
-| < 4.0   | :x:                |
+| Distribution | Latest release |
+| --- | --- |
+| Standalone | [GitHub Releases](https://github.com/khoalpa/ai.player.android/releases/latest) |
+| Google Play | [AI Player on Google Play](https://play.google.com/store/apps/details?id=com.aiplayer.android) |
 
-## Reporting a Vulnerability
+## Reporting a vulnerability
 
-Use this section to tell people how to report a vulnerability.
+Use GitHub's private [Report a vulnerability](https://github.com/khoalpa/ai.player.android/security/advisories/new) form if available. If the form is unavailable, use the developer contact listed under App support on Google Play and ask for a private channel before sharing technical details.
 
-Tell them where to go, how often they can expect to get an update on a
-reported vulnerability, what to expect if the vulnerability is accepted or
-declined, etc.
+Include the affected feature, Android version, impact and steps for the maintainer to verify the issue. Remove account credentials, Telegram authentication codes and private content from attachments. Keep vulnerability details private while a fix is being coordinated.

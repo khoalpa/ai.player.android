@@ -45,7 +45,7 @@ final class WebVideoDialogLayout {
         ImageButton close = new ImageButton(context);
         close.setImageResource(android.R.drawable.ic_menu_close_clear_cancel);
         close.setImageTintList(PlayerAppearance.controlIconTint(context));
-        close.setContentDescription("Đóng");
+        close.setContentDescription(((MainActivity) context).ui("common.close"));
         close.setOnClickListener(view -> exit.run());
         int target = dp(context, PlayerAppearance.MIN_TOUCH_DP);
         row.addView(close, new LinearLayout.LayoutParams(target, target));

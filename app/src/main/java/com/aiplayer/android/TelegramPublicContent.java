@@ -91,6 +91,7 @@ final class TelegramPublicContent {
 
     private static Document fetch(String path) throws IOException {
         return Jsoup.connect("https://t.me" + path).followRedirects(false)
+                .parser(org.jsoup.parser.Parser.htmlParser())
                 .timeout(10_000).maxBodySize(2 * 1024 * 1024).get();
     }
 

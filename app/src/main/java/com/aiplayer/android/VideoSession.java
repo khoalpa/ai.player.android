@@ -92,7 +92,7 @@ final class VideoSession {
     Task finishedTask;
     Task unsuccessfulTask;
     private Task failedTask;
-    String translationInterruption = "Dịch bị gián đoạn";
+    String translationInterruption = UiText.label("task.translation_interrupted");
     private String translationTaskTarget;
 
     String runningTranslationTarget() {
@@ -133,17 +133,18 @@ final class VideoSession {
         if (stage == null && translationProgress != null) stage = translationProgress.stage;
         StringBuilder output = new StringBuilder();
         if (runningTask != null && activeModel != null && stage != null) {
-            output.append(activeModel).append(" · ").append(stage).append(" · ")
+            output.append(activeModel).append(" · ").append(ModelTaskTiming.stageLabel(stage)).append(" · ")
                     .append(elapsed(SystemClock.elapsedRealtime() - modelStartedAt));
             if (runningTask == Task.TRANSCRIPT && recognizedAudioMs > 0) {
-                output.append("\nÂm thanh đã xử lý · ").append(elapsed(recognizedAudioMs));
+                output.append('\n').append(UiText.label("task.audio_processed"))
+                        .append(" · ").append(elapsed(recognizedAudioMs));
                 if (recognitionDurationMs > 0) {
                     output.append(" / ").append(elapsed(recognitionDurationMs));
                 }
             } else if (translationProgress != null && translationProgress.total > 0) {
-                output.append("\nĐã xử lý ").append(translationProgress.completed).append("/")
-                        .append(translationProgress.total)
-                        .append(translationProgress.unit.isEmpty() ? " nhóm" : " câu");
+                String key = translationProgress.unit.isEmpty() ? "task.groups_processed" : "task.sentences_processed";
+                output.append('\n').append(UiText.label(key, "progress",
+                        translationProgress.completed + "/" + translationProgress.total));
             }
         }
         if (runningTask != null && draftProgress != null) {
@@ -341,7 +342,7 @@ final class VideoSession {
         translationModelUnavailable = false;
         cancel();
         failedTask = null;
-        translationInterruption = "Dịch bị gián đoạn";
+        translationInterruption = UiText.label("task.translation_interrupted");
         translationTaskTarget = null;
         video = uri;
         videoIdentity = restored == null ? null : restored.identity;
@@ -388,7 +389,7 @@ final class VideoSession {
                 String mime = format.getString(MediaFormat.KEY_MIME);
                 if (mime != null && mime.startsWith("audio/")) {
                     String trackLanguage = format.getString(MediaFormat.KEY_LANGUAGE);
-                    String label = "Track " + (result.size() + 1) + " · " + mime;
+                    String label = UiText.label("player.numbered_audio_track", "number", Integer.toString(result.size() + 1)) + " · " + mime;
                     if (trackLanguage != null && !trackLanguage.isEmpty()) {
                         label += " · " + trackLanguage;
                     }
@@ -1210,7 +1211,7 @@ final class VideoSession {
         else if (retrySentences) translator.useInstalledMlKit();
         long startedAt = SystemClock.elapsedRealtime();
         runningTask = Task.TRANSLATION;
-        translationInterruption = "Dịch bị gián đoạn";
+        translationInterruption = UiText.label("task.translation_interrupted");
         if (!inContext && retrySentences && target.equals(timedTranslationTarget)) {
             taskTiming.stage("Chuẩn bị model dịch");
         } else {
@@ -1435,14 +1436,14 @@ final class VideoSession {
                     if (request != revision) return;
                     if (error instanceof java.net.SocketTimeoutException) {
                         if (selected == null) {
-                            translationInterruption = "Qwen phản hồi quá chậm";
+                            translationInterruption = UiText.label("task.qwen_slow");
                         }
                         taskError = "\n" + UiText.label("task.last_error") + " · " + error.getMessage();
                         String status = UiText.label("task.qwen_slow");
                         callback.onFinished(refined[0], status);
                         return;
                     }
-                    if (selected == null) translationInterruption = "Lỗi xử lý bản dịch theo ngữ cảnh";
+                    if (selected == null) translationInterruption = UiText.label("task.context_processing_failed");
                     taskError = "\n" + UiText.label("task.last_error") + " · "
                             + UiText.label(error instanceof java.io.IOException ? "task.context_io_error" : "task.context_failed");
                     callback.onFinished(refined[0], error instanceof java.io.IOException
@@ -1606,11 +1607,11 @@ final class VideoSession {
         if (translator != null) {
             finishedTranslationDiagnostics = translationDiagnostics(false);
             String live = translator.liveQwenResponse();
-            finishedQwenResponse = live == null ? null : "Đã hủy · Phản hồi chưa hoàn tất\n\n" + live;
+            finishedQwenResponse = live == null ? null : UiText.label("task.live_stopped") + "\n\n" + live;
         }
         taskEstimate.clear();
         if (runningTask == Task.TRANSLATION && failedTask == Task.TRANSLATION) {
-            translationInterruption = "Đã dừng dịch";
+            translationInterruption = UiText.label("task.translation_stopped");
         }
         activeTranslationCue = null;
         taskTiming.stage(null);

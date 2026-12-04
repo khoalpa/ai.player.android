@@ -126,6 +126,7 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
         } catch (Exception | LinkageError failure) {
             // Never log raw TDLib responses or user credentials.
             running = false;
+            pending.clear();
             flow.onError();
             Listener listener = stateListener;
             if (listener != null) main.post(() -> listener.authorizationChanged(flow.state()));
@@ -138,6 +139,7 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
         if ("authorizationStateWaitTdlibParameters".equals(kind)) configureTdlib();
         if ("authorizationStateClosed".equals(kind)) {
             running = false;
+            pending.clear();
             main.post(() -> finishLogout(null));
         }
         Listener listener = stateListener;
@@ -164,12 +166,14 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
             params.put("device_model", Build.MODEL);
             params.put("system_version", Build.VERSION.RELEASE);
             params.put("application_version", "AI Player 0.1");
+            String key = TelegramDatabaseKey.load(database.getParentFile());
+            params.put("database_encryption_key", key);
             send(params, response -> {
-                if ("error".equals(response.optString("@type"))) {
-                    android.util.Log.w(TAG, "setTdlibParameters failed, code=" + response.optInt("code", -1));
-                    flow.onError();
-                    Listener listener = stateListener;
-                    if (listener != null) listener.authorizationChanged(flow.state());
+                if (response.optInt("code") == 401
+                        && "Wrong database encryption key".equals(response.optString("message"))) {
+                    migrateLegacyDatabase(params, key);
+                } else if (!"ok".equals(response.optString("@type"))) {
+                    databaseConfigurationFailed(response);
                 }
             });
         } catch (Exception error) {
@@ -177,6 +181,36 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
             Listener listener = stateListener;
             if (listener != null) main.post(() -> listener.authorizationChanged(flow.state()));
         }
+    }
+
+    private void migrateLegacyDatabase(JSONObject params, String key) {
+        try {
+            params.put("database_encryption_key", "");
+            send(params, response -> {
+                if (!"ok".equals(response.optString("@type"))) {
+                    databaseConfigurationFailed(response);
+                    return;
+                }
+                try {
+                    send(request("setDatabaseEncryptionKey").put("new_encryption_key", key), changed -> {
+                        if (!"ok".equals(changed.optString("@type"))) {
+                            android.util.Log.w(TAG, "TDLib database key migration failed");
+                        }
+                    });
+                } catch (org.json.JSONException error) {
+                    android.util.Log.w(TAG, "TDLib database key migration request failed");
+                }
+            });
+        } catch (org.json.JSONException error) {
+            databaseConfigurationFailed(new JSONObject());
+        }
+    }
+
+    private void databaseConfigurationFailed(JSONObject response) {
+        android.util.Log.w(TAG, "setTdlibParameters failed, code=" + response.optInt("code", -1));
+        flow.onError();
+        Listener listener = stateListener;
+        if (listener != null) listener.authorizationChanged(flow.state());
     }
 
     private JSONObject request(String name) {
@@ -188,7 +222,10 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
     }
 
     private void send(JSONObject data, java.util.function.Consumer<JSONObject> handler) {
-        String key = Long.toString(requestIds.incrementAndGet());
+        send(Long.toString(requestIds.incrementAndGet()), data, handler);
+    }
+
+    private void send(String key, JSONObject data, java.util.function.Consumer<JSONObject> handler) {
         try {
             data.put("@extra", key);
             pending.put(key, handler);
@@ -219,12 +256,15 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
             }
             readingAccountId = response.optLong("id");
             String name = (response.optString("first_name") + " " + response.optString("last_name")).trim();
-            JSONObject usernames = response.optJSONObject("usernames");
-            JSONArray active = usernames == null ? null : usernames.optJSONArray("active_usernames");
-            String username = active == null ? "" : active.optString(0);
-            if (username.isEmpty()) username = response.optString("username");
-            callback.accept(new AccountProfile(name, username));
+            callback.accept(new AccountProfile(name, activeUsername(response)));
         });
+    }
+
+    private static String activeUsername(JSONObject account) {
+        JSONObject usernames = account.optJSONObject("usernames");
+        JSONArray active = usernames == null ? null : usernames.optJSONArray("active_usernames");
+        String username = active == null ? "" : active.optString(0);
+        return username.isEmpty() ? account.optString("username") : username;
     }
 
     void readingAccount(java.util.function.LongConsumer callback) {
@@ -392,6 +432,73 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
 
     private final java.util.Set<String> pendingInvites = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+    static final class PublicChat {
+        final String title;
+        final String username;
+        final boolean channel;
+
+        PublicChat(String title, String username, boolean channel) {
+            this.title = title;
+            this.username = username;
+            this.channel = channel;
+        }
+    }
+
+    void searchPublicGroups(String query,
+                            java.util.function.BiConsumer<java.util.List<PublicChat>, Boolean> callback) {
+        inviteRequest(request("searchPublicChats"), "query", query, result -> {
+            JSONArray ids = result.optJSONArray("chat_ids");
+            if (ids == null) {
+                callback.accept(java.util.Collections.emptyList(), true);
+                return;
+            }
+            int count = Math.min(ids.length(), 30);
+            if (count == 0) {
+                callback.accept(java.util.Collections.emptyList(), false);
+                return;
+            }
+            PublicChat[] matches = new PublicChat[count];
+            int[] remaining = {count};
+            boolean[] incomplete = {false};
+            for (int index = 0; index < count; index++) {
+                int slot = index;
+                loadPublicGroup(ids.optLong(index), (match, failed) -> {
+                    matches[slot] = match;
+                    incomplete[0] |= failed;
+                    if (--remaining[0] != 0) return;
+                    java.util.List<PublicChat> groups = new java.util.ArrayList<>();
+                    for (PublicChat entry : matches) {
+                        if (entry != null) groups.add(entry);
+                    }
+                    callback.accept(groups, incomplete[0]);
+                });
+            }
+        });
+    }
+
+    private void loadPublicGroup(long id, java.util.function.BiConsumer<PublicChat, Boolean> callback) {
+        inviteRequest(request("getChat"), "chat_id", id, chat -> {
+            JSONObject type = chat.optJSONObject("type");
+            if (type == null || !"chat".equals(chat.optString("@type"))) {
+                callback.accept(null, true);
+                return;
+            }
+            if (!"chatTypeSupergroup".equals(type.optString("@type"))) {
+                callback.accept(null, false);
+                return;
+            }
+            inviteRequest(request("getSupergroup"), "supergroup_id", type.optLong("supergroup_id"), group -> {
+                if (!"supergroup".equals(group.optString("@type"))) {
+                    callback.accept(null, true);
+                    return;
+                }
+                String username = activeUsername(group);
+                callback.accept(username.isEmpty() ? null
+                        : new PublicChat(chat.optString("title"), username, type.optBoolean("is_channel")), false);
+            });
+        });
+    }
+
     void checkInvite(String link, java.util.function.Consumer<JSONObject> callback) {
         inviteRequest(request("checkChatInviteLink"), "invite_link", link, callback);
     }
@@ -501,11 +608,13 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
             return;
         }
         java.util.concurrent.atomic.AtomicBoolean completed = new java.util.concurrent.atomic.AtomicBoolean();
+        String key = Long.toString(requestIds.incrementAndGet());
         Runnable timeout = () -> {
+            pending.remove(key);
             if (completed.compareAndSet(false, true)) callback.accept(new JSONObject());
         };
         main.postDelayed(timeout, 20_000);
-        send(data, result -> {
+        send(key, data, result -> {
             if (!completed.compareAndSet(false, true)) return;
             main.removeCallbacks(timeout);
             callback.accept(result);
@@ -581,7 +690,8 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
         JSONObject get = request("getMessageLinkInfo");
         try {
             get.put("url", link.url.toString());
-            send(get, info -> {
+            sendPreviewRequest(get, info -> {
+                if (completed.get()) return;
                 JSONObject message = info.optJSONObject("message");
                 if (message == null) {
                     finish.accept(null, info.optInt("code") == 403
@@ -602,7 +712,8 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
                     history.put("offset", -9);
                     history.put("limit", 20);
                     history.put("only_local", false);
-                    send(history, nearby -> {
+                    sendPreviewRequest(history, nearby -> {
+                        if (completed.get()) return;
                         org.json.JSONArray items = nearby.optJSONArray("messages");
                         String prefix = link.url.toString().replaceFirst("/[0-9]+/?$", "/");
                         for (int i = 0; items != null && i < items.length(); i++) {

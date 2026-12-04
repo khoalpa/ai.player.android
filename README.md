@@ -90,9 +90,11 @@ Nếu gặp `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, APK đang cài và APK mới c
 ## Mở và lưu video
 
 - **Mở video → Chọn tệp trên thiết bị** để phát tệp cục bộ. Màn hình khởi động hiển thị tối đa hai video gần đây và cho phép mở lại tại vị trí đã lưu.
-- **Mở video → Tải video từ URL** để tải video từ liên kết được hỗ trợ. Nếu liên kết dẫn đến một trang web, thử **Tìm video trên trang**. Video tải thành công xuất hiện trong **Video đã lưu**.
+- **Mở video → Tải video từ URL**. Dán liên kết HTTPS rồi chọn **Kiểm tra liên kết**. Nếu đó là trang web, AI Player dò nguồn video. Nếu chưa tìm thấy nguồn phát, chọn **Mở trang để tìm video**, phát video trên trang rồi chọn **Kiểm tra nguồn**.
+- Video tải thành công xuất hiện trong **Video đã lưu**. Với luồng HLS hoặc DASH được hỗ trợ, chọn phát trong **Video trực tuyến**. Luồng dò, tải và phát qua URL yêu cầu máy chủ Internet công cộng. Nếu video nằm trong mạng nội bộ, lưu tệp vào thiết bị trước rồi mở bằng **Chọn tệp trên thiết bị**.
 - Có thể chia sẻ tệp video từ Telegram sang AI Player bằng menu chia sẻ Android. Với liên kết bài đăng Telegram, ứng dụng có thể thử tải từ bài đăng công khai hoặc dùng tài khoản Telegram qua TDLib. Khả năng tải phụ thuộc vào quyền truy cập và quyền lưu của bài đăng. Xem [luồng nhập Telegram](docs/telegram-import.md) và [tích hợp TDLib](docs/telegram-tdlib-integration.md).
 - Có thể mở liên kết `t.me`, `www.t.me` và `telegram.me` qua AI Player khi Android chuyển liên kết cho ứng dụng. Bạn cũng có thể dùng **Chia sẻ → AI Player** hoặc chọn **Mở video → Mở liên kết Telegram** rồi dán liên kết bài đăng hoặc kênh. Quản lý đăng nhập tại **Cài đặt → Tài khoản Telegram**.
+- Trong **Mở liên kết Telegram**, nhập `@username` để mở trực tiếp hoặc chọn **Tìm trên Telegram** để tìm theo từ khóa và lọc **Kênh** hoặc **Nhóm** công khai. Tìm kiếm cần kết nối tài khoản Telegram. Nếu yêu cầu hết thời gian chờ, chọn **Thử lại**.
 
 **Cài đặt → Dữ liệu và bộ nhớ → Xóa lịch sử hoạt động** cho phép xóa video gần đây cùng vị trí phát đã lưu, lịch sử liên kết Telegram hoặc cả hai. Video đã lưu, transcript, bản dịch và phiên đăng nhập Telegram vẫn được giữ.
 
@@ -159,6 +161,8 @@ Mở **Cài đặt → Model và giọng đọc**. Để tải một model, ch�
 | **M2M100** | Trong **Dịch offline**, chọn **⋮ → Nhập tệp model** và chọn ZIP đã xuất hoặc các tệp rời. | **Cài lại từ tệp** hoặc **Xuất model** (ZIP). |
 
 Sau khi chọn **Xuất model**, chọn nơi lưu tệp. Dùng tệp đã xuất để cài trên thiết bị khác hoặc cài lại trên thiết bị hiện tại. Gói ML Kit được tải qua ứng dụng.
+
+Với Vosk, chọn đúng gói ZIP cho ngôn ngữ và dòng **Small** hoặc **Large**. Cần đủ dung lượng cho các tệp sau giải nén. Khi tải hoặc nhập, ứng dụng giới hạn kích thước ZIP, dung lượng giải nén và số mục trong gói. Nếu cài lại thất bại, AI Player giữ model cũ. Nếu gặp lỗi, kiểm tra dung lượng trống và thử tải lại gói tương ứng trong ứng dụng.
 
 Nếu tải năm tệp M2M100 bên dưới trên máy tính rồi chuyển sang điện thoại, có thể nhập các tệp rời qua nhiều lượt khi cài lần đầu. Khi cài lại, chọn đủ năm tệp rời trong một lượt.
 
@@ -230,6 +234,8 @@ Workflow **Android build** khi chạy thủ công cũng xuất APK Standalone ri
 ```
 
 ## Mã nguồn
+
+Để báo cáo lỗ hổng qua kênh riêng tư, xem [chính sách bảo mật](SECURITY.md).
 
 | Thành phần                                                           | Trách nhiệm                                                               |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------- |

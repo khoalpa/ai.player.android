@@ -19,6 +19,10 @@ import com.google.android.play.core.install.model.InstallStatus;
 import com.google.android.play.core.install.model.UpdateAvailability;
 
 final class DistributionUpdates {
+    static String channel() { return "Google Play"; }
+
+    static boolean supportsAuthorSupport() { return false; }
+
     private static final AppUpdateOptions FLEXIBLE = AppUpdateOptions.defaultOptions(AppUpdateType.FLEXIBLE);
     private static final String ERROR = "updates.play_check_failed";
 
