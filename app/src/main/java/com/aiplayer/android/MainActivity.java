@@ -271,6 +271,7 @@ public final class MainActivity extends ComponentActivity {
     private TextView progressLabel;
     private TextView missingTranslationNotice, transcriptTranslationStatus;
     private TextView captionBufferNotice;
+    private String captionBufferNoticeMilestone;
     private View captionBufferNoticeRow;
     private Button captionBufferAction;
     private Button playWithoutCaptionBuffer, cancelCaptionBufferWait;
@@ -731,19 +732,22 @@ public final class MainActivity extends ComponentActivity {
         cancel = PlayerAppearance.taskCancelButton(this);
         cancel.setOnClickListener(button -> cancelVideoTask());
         feedback.addView(cancel, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        LinearLayout bufferRow = column();
-        root.addView(bufferRow, root.indexOfChild(playbackFooter), new LinearLayout.LayoutParams(-1, -2));
-        bufferRow.setPaddingRelative(dp(8), 0, dp(8), 0);
-        captionBufferNoticeRow = bufferRow;
+        LinearLayout bufferNotice = column();
+        root.addView(bufferNotice, root.indexOfChild(playbackFooter), new LinearLayout.LayoutParams(-1, -2));
+        bufferNotice.setPaddingRelative(dp(8), 0, dp(8), 0);
+        captionBufferNoticeRow = bufferNotice;
+        LinearLayout bufferRow = row(bufferNotice);
+        bufferRow.setGravity(Gravity.CENTER_VERTICAL);
         captionBufferNotice = new TextView(this);
         captionBufferNotice.setTextSize(settings.textSize(12));
-        captionBufferNotice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        bufferRow.addView(captionBufferNotice, new LinearLayout.LayoutParams(-1, -2));
-        LinearLayout bufferActions = row(bufferRow);
-        captionBufferAction = compactButton(bufferActions, ui("common.retry"), this::handleCaptionBufferIssue);
-        playWithoutCaptionBuffer = compactButton(bufferActions, ui("player.buffer_play_now"), this::startBufferedPlayback);
-        cancelCaptionBufferWait = compactButton(bufferActions, ui("common.cancel"), this::pausePlayback);
-        bufferRow.setVisibility(View.GONE);
+        captionBufferNoticeMilestone = null;
+        bufferRow.addView(captionBufferNotice, new LinearLayout.LayoutParams(0, -2, 1));
+        playWithoutCaptionBuffer = iconButton(bufferRow, R.drawable.ic_home_play,
+                ui("player.buffer_play_now"), false, this::startBufferedPlayback);
+        cancelCaptionBufferWait = iconButton(bufferRow, R.drawable.ic_control_cancel,
+                ui("player.buffer_cancel_wait"), false, this::pausePlayback);
+        captionBufferAction = compactButton(row(bufferNotice), ui("common.retry"), this::handleCaptionBufferIssue);
+        bufferNotice.setVisibility(View.GONE);
         actions = column();
         playbackFooter.addView(actions, new LinearLayout.LayoutParams(-1, -2));
         missingTranslationNotice = new TextView(this);
@@ -1009,8 +1013,7 @@ public final class MainActivity extends ComponentActivity {
         TextViewCompat.setCompoundDrawableTintList(button, PlayerAppearance.controlIconTint(button.getContext()));
         button.setSelected(button.isEnabled() && mode != CueTimeline.Mode.OFF);
         List<String> modes = modeLabels();
-        button.setText(ui("player.mode_label", "label", label, "mode",
-                modes.get(button.isEnabled() ? mode.ordinal() : 0)));
+        button.setText(modes.get(button.isEnabled() ? mode.ordinal() : CueTimeline.Mode.OFF.ordinal()));
         describeControl(button, ui("player.mode_description", "label", label, "mode",
                 button.isEnabled() ? modes.get(mode.ordinal()) : ui("recent.no_transcript")));
     }
@@ -8911,13 +8914,19 @@ public final class MainActivity extends ComponentActivity {
             }
         }
         if (captionBufferIssue != null) label = captionBufferIssue;
-        renderCaptionBufferNotice(label == null ? null : ui(label));
+        renderCaptionBufferNotice(label == null ? null : ui(label), label);
+    }
+
+    private String captionBufferTranscriptBlocker() {
+        if (session.hasTranscriptPreview() || session.transcriptReview != null) {
+            return "player.buffer_waiting_for_review";
+        }
+        return session.busy ? "player.buffer_waiting_for_transcript" : null;
     }
 
     private CaptionBufferReadiness captionBufferReadiness(long position, long horizon,
                                                            boolean needsTranslation, boolean speechEnabled) {
-        if (horizon <= position || session.busy || session.hasTranscriptPreview()
-                || session.transcriptReview != null) return null;
+        if (horizon <= position || captionBufferTranscriptBlocker() != null) return null;
         return CaptionBufferReadiness.evaluate(position, horizon,
                 session.captionBuffer.recognizedThrough(position, horizon), session.cues, session.timeline,
                 needsTranslation, cue -> !speechEnabled || cue.startMs < position - BufferedCueSpeech.START_TOLERANCE_MS
@@ -8929,11 +8938,14 @@ public final class MainActivity extends ComponentActivity {
         captionBufferIssue = null;
         captionBufferTranslationIssue = false;
         captionBufferVoiceIssue = false;
-        String progress = ui("player.buffer_waiting");
+        String milestone = captionBufferTranscriptBlocker();
+        if (milestone == null) milestone = "player.buffer_waiting";
+        String progress = ui(milestone);
         if (readiness != null) {
             long totalSeconds = (horizon - position + 999) / 1_000;
             if (readiness.readyThrough >= horizon) {
-                renderCaptionBufferNotice(ui("player.buffer_prepared", "seconds", String.valueOf(totalSeconds)));
+                renderCaptionBufferNotice(ui("player.buffer_prepared", "seconds", String.valueOf(totalSeconds)),
+                        "player.buffer_prepared");
                 return;
             }
             PlaybackCaptionBuffer buffer = session.captionBuffer;
@@ -8956,11 +8968,21 @@ public final class MainActivity extends ComponentActivity {
                 captionBufferVoiceIssue = "player.buffer_voice_missing".equals(captionBufferIssue);
             }
         }
-        if (captionBufferIssue != null) progress += "\n" + ui(captionBufferIssue);
-        renderCaptionBufferNotice(progress);
+        if (captionBufferIssue != null) {
+            progress += "\n" + ui(captionBufferIssue);
+            milestone = captionBufferIssue;
+        }
+        renderCaptionBufferNotice(progress, milestone);
     }
 
-    private void renderCaptionBufferNotice(String text) {
+    private void renderCaptionBufferNotice(String text, String milestone) {
+        boolean announce = milestone != null && (captionBufferNoticeRow.getVisibility() != View.VISIBLE
+                || !milestone.equals(captionBufferNoticeMilestone));
+        captionBufferNoticeMilestone = milestone;
+        if (announce || text == null || !text.contentEquals(captionBufferNotice.getText())) {
+            captionBufferNotice.setAccessibilityLiveRegion(announce
+                    ? View.ACCESSIBILITY_LIVE_REGION_POLITE : View.ACCESSIBILITY_LIVE_REGION_NONE);
+        }
         captionBufferNoticeRow.setVisibility(text == null ? View.GONE : View.VISIBLE);
         if (text == null) return;
         if (!text.contentEquals(captionBufferNotice.getText())) captionBufferNotice.setText(text);
