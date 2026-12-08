@@ -29,7 +29,7 @@ function Invoke-Device {
 Invoke-Device get-state
 Invoke-Device shell getprop ro.product.model
 Invoke-Checked (Join-Path $root 'gradlew.bat') @(
-    '-p', $root, ':app:assembleStandaloneDebug', ':app:assembleStandaloneDebugAndroidTest'
+    '-p', $root, ':app:assembleDebug', ':app:assembleDebugAndroidTest'
 )
 
 New-Item -ItemType Directory -Force $corpus | Out-Null
@@ -48,8 +48,8 @@ foreach ($model in $models) {
     }
 }
 
-Invoke-Device install -r (Join-Path $root 'app/build/outputs/apk/standalone/debug/app-standalone-debug.apk')
-Invoke-Device install -r (Join-Path $root 'app/build/outputs/apk/androidTest/standalone/debug/app-standalone-debug-androidTest.apk')
+Invoke-Device install -r (Join-Path $root 'app/build/outputs/apk/debug/app-debug.apk')
+Invoke-Device install -r (Join-Path $root 'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk')
 Write-Host "Uploading benchmark files..."
 Invoke-Device push $inputDir /data/local/tmp/
 Write-Host "Copying models and audio into the app sandbox..."

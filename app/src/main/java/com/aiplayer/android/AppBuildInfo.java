@@ -27,8 +27,7 @@ final class AppBuildInfo {
         } catch (PackageManager.NameNotFoundException ignored) {
             // Use the build metadata if package inspection is unavailable.
         }
-        variant = BuildConfig.DISTRIBUTION_FLAVOR.isEmpty() ? BuildConfig.BUILD_TYPE
-                : BuildConfig.DISTRIBUTION_FLAVOR + " / " + BuildConfig.BUILD_TYPE;
+        variant = BuildConfig.BUILD_TYPE;
         String commit = BuildConfig.GIT_COMMIT;
         String fullCommit = commit.isEmpty() ? activity.ui("build.unknown") : commit;
         shortCommit = commit.isEmpty() ? fullCommit : commit.substring(0, Math.min(12, commit.length()));

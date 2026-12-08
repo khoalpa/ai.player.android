@@ -34,6 +34,7 @@ final class AppUpdates {
     private final BooleanSupplier canNotify;
     private final SharedPreferences prefs;
     private final DistributionUpdates source;
+    private final boolean fromPlay;
     private Update update;
     private boolean checking;
     interface CheckStatus {
@@ -52,7 +53,16 @@ final class AppUpdates {
         this.activity = activity;
         this.canNotify = canNotify;
         prefs = activity.getSharedPreferences("app_updates", 0);
-        source = new DistributionUpdates(activity, this);
+        fromPlay = DistributionUpdates.installedFromPlay(activity);
+        source = fromPlay ? new PlayUpdates(activity, this) : new GitHubUpdates(activity, this);
+    }
+
+    boolean fromPlay() {
+        return fromPlay;
+    }
+
+    String channel() {
+        return activity.ui(fromPlay ? "updates.channel_play" : "updates.channel_apk");
     }
 
     boolean automatic() {
@@ -132,10 +142,6 @@ final class AppUpdates {
         if (!closed) update = result;
     }
 
-    void offerAgain() {
-        notifiedCode = 0;
-    }
-
     void clear() {
         update = null;
         notifiedCode = 0;
@@ -177,7 +183,7 @@ final class AppUpdates {
                         message(activity.ui("updates.finish_work"));
                         return;
                     }
-                    if (!item.ready) awaitingInstall = true;
+                    if (fromPlay && !item.ready) awaitingInstall = true;
                     item.run.run();
                 })
                 .setNegativeButton(activity.ui("common.later"), (d, w) -> snooze(item))

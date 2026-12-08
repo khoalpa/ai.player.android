@@ -30,7 +30,7 @@ jobs:
       - name: Report resolved Gradle dependencies
         run: |
           ./gradlew --no-daemon buildEnvironment :app:buildEnvironment
-          for variant in standaloneDebug playDebug standaloneRelease playRelease; do
+          for variant in debug release; do
             ./gradlew --no-daemon :app:dependencies --configuration "${variant}RuntimeClasspath"
           done
       - name: Build pinned TDLib JSONJava and verify JNI bindings
@@ -54,22 +54,19 @@ jobs:
       - name: Build, unit tests and lint
         run: >-
           ./gradlew --no-daemon --stacktrace
-          :app:assembleStandaloneDebug :app:testStandaloneDebugUnitTest :app:lintStandaloneDebug
-          :app:assemblePlayDebug :app:testPlayDebugUnitTest :app:lintPlayDebug
+          :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
       - name: Verify native libraries are packaged in the standard APK
         run: |
-          for flavor in standalone play; do
-            apk="app/build/outputs/apk/$flavor/debug/app-$flavor-debug.apk"
-            unzip -l "$apk" | grep -F 'lib/arm64-v8a/libtdjsonjava.so'
-            unzip -l "$apk" | grep -F 'lib/arm64-v8a/libaiplayer_m2m.so'
-            unzip -Z -1 "$apk" | grep -Fx 'lib/arm64-v8a/libaiplayer_context.so'
-            "${ANDROID_HOME}/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk"
-          done
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libtdjsonjava.so'
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libaiplayer_m2m.so'
+          unzip -Z -1 "$apk" | grep -Fx 'lib/arm64-v8a/libaiplayer_context.so'
+          "${ANDROID_HOME}/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk"
       - name: Build unsigned release packages
         if: github.event_name == 'workflow_dispatch'
         run: >-
           ./gradlew --no-daemon --stacktrace
-          :app:bundlePlayRelease :app:assembleStandaloneRelease
+          :app:bundleRelease :app:assembleRelease
       - name: Upload unsigned release packages
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -78,14 +75,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           path: |
-            app/build/outputs/bundle/playRelease/app-play-release.aab
-            app/build/outputs/apk/standalone/release/app-standalone-release-unsigned.apk
-      - name: Build and verify unsigned Standalone ARM64 APK
+            app/build/outputs/bundle/release/app-release.aab
+            app/build/outputs/apk/release/app-release-unsigned.apk
+      - name: Build and verify unsigned ARM64 APK
         if: github.event_name == 'workflow_dispatch'
         run: |
-          ./gradlew --no-daemon --stacktrace -PaiplayerStandaloneArm64=true :app:assembleStandaloneRelease
-          source="app/build/outputs/apk/standalone/release/app-standalone-release-unsigned.apk"
-          apk="app/build/outputs/arm64/app-standalone-arm64-release-unsigned.apk"
+          ./gradlew --no-daemon --stacktrace -PaiplayerArm64Only=true :app:assembleRelease
+          source="app/build/outputs/apk/release/app-release-unsigned.apk"
+          apk="app/build/outputs/arm64/app-arm64-release-unsigned.apk"
           mkdir -p "$(dirname "$apk")"
           cp "$source" "$apk"
           python3 - "$apk" <<'PY'
@@ -102,14 +99,14 @@ jobs:
                   apk.getinfo(f"lib/arm64-v8a/{name}")
           PY
           "${ANDROID_HOME}/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk"
-      - name: Upload unsigned Standalone ARM64 APK
+      - name: Upload unsigned ARM64 APK
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ai-player-standalone-arm64-unsigned-${{ github.sha }}
+          name: ai-player-arm64-unsigned-${{ github.sha }}
           if-no-files-found: error
           retention-days: 14
-          path: app/build/outputs/arm64/app-standalone-arm64-release-unsigned.apk
+          path: app/build/outputs/arm64/app-arm64-release-unsigned.apk
       - name: Upload reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -128,7 +125,7 @@ jobs:
           name: ai-player-debug-apk
           if-no-files-found: error
           retention-days: 14
-          path: app/build/outputs/apk/*/debug/app-*-debug.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
 
   dependency-submission:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
