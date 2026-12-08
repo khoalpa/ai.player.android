@@ -5673,7 +5673,7 @@ public final class MainActivity extends ComponentActivity {
         form.addView(updateCard, updateParams);
         settingsHeading(updateCard, ui("updates.section"));
         addBuildDetail(updateCard, ui("updates.channel"),
-                DistributionUpdates.channel(), false);
+                appUpdates.channel(), false);
         android.widget.CheckBox automatic = new android.widget.CheckBox(this);
         automatic.setText(ui("updates.automatic"));
         automatic.setButtonTintList(PlayerAppearance.controlIconTint(this));
@@ -5790,7 +5790,7 @@ public final class MainActivity extends ComponentActivity {
         copyParams.topMargin = dp(PlayerAppearance.GROUP_GAP_DP);
         details.addView(copy, copyParams);
 
-        if (DistributionUpdates.supportsAuthorSupport()) {
+        if (!appUpdates.fromPlay()) {
             addAuthorSupportEntry(form, () -> showBuildSettings(build, fromHome));
         }
         settingsPage(ui("settings.about"), form, !fromHome);
@@ -8137,7 +8137,7 @@ public final class MainActivity extends ComponentActivity {
         copy.setGravity(Gravity.CENTER_VERTICAL);
         copy.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_control_copy, 0, 0, 0);
         copy.setCompoundDrawablePadding(dp(PlayerAppearance.CONTROL_GAP_DP));
-        String build = new AppBuildInfo(this).versionSummary + " · " + BuildConfig.DISTRIBUTION_FLAVOR;
+        String build = new AppBuildInfo(this).versionSummary + " · " + BuildConfig.BUILD_TYPE;
         AlertDialog.Builder builder = sheet(ui("task.details"), content);
         if (open == null) {
             builder.setPositiveButton(ui("common.close"), null);

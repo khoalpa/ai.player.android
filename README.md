@@ -26,7 +26,7 @@ Trên bản APK GitHub đã cấu hình VietQR, mở **Cài đặt → Thông ti
 <details>
 <summary>Cấu hình bản APK phát hành</summary>
 
-Trong `app/src/standalone/assets/author-support/`, sao chép `docs/VietQR.jpg` thành `vietqr.jpg` và tạo tệp `recipient.properties` (UTF-8) có ba dòng `bank=<ngân hàng>`, `name=<tên người nhận>`, `account=<số tài khoản>`. Dùng thông tin trùng với mã QR và kiểm tra người nhận trong ứng dụng ngân hàng trước khi phát hành. Các tệp cấu hình cục bộ được đóng gói vào APK GitHub. Bản Google Play không đóng gói các tệp này.
+Trong `app/src/standalone/assets/author-support/`, sao chép `docs/VietQR.jpg` thành `vietqr.jpg` và tạo tệp `recipient.properties` (UTF-8) có ba dòng `bank=<ngân hàng>`, `name=<tên người nhận>`, `account=<số tài khoản>`. Dùng thông tin trùng với mã QR và kiểm tra người nhận trong ứng dụng ngân hàng trước khi phát hành. Để đóng gói các tệp này, build riêng APK GitHub bằng `./gradlew -PaiplayerIncludeAuthorSupport=true :app:assembleRelease` (trên Windows dùng `.\gradlew.bat`). Khi tạo AAB cho Google Play, dùng cấu hình mặc định để giữ thông tin ủng hộ ngoài gói Play.
 
 </details>
 
@@ -43,8 +43,7 @@ Trong **Cài đặt → Thông tin ứng dụng**, xem phiên bản đang cài v
 Khi bật **Tự động kiểm tra cập nhật**, AI Player kiểm tra tối đa một lần mỗi 24 giờ trong lúc ứng dụng đang mở. **Để sau** hoãn thông báo cùng phiên bản trong 7 ngày. Nút kiểm tra thủ công luôn có sẵn.
 
 - **Google Play** tải bản cập nhật nền sau khi người dùng đồng ý. Chọn **Khởi động lại để cập nhật** khi đã hoàn tất phát video và các tác vụ.
-- **Standalone release** kiểm tra bản ổn định mới nhất từ GitHub Releases. Chọn **Tải APK**, sau đó **Cài đặt** và xác nhận trong trình cài đặt Android. Nếu Android yêu cầu cho phép cài từ AI Player, bật quyền rồi quay lại cài đặt.
-- **Standalone debug** có thể kiểm tra phiên bản và đọc ghi chú phát hành. Để nâng cấp tại chỗ, dùng APK debug mới hơn có cùng chữ ký.
+- **APK từ GitHub** kiểm tra bản ổn định mới nhất. Chọn **Xem bản phát hành**, tải APK từ trình duyệt rồi cài thủ công. Nếu đang dùng bản debug, dùng APK debug mới hơn cùng chữ ký để cập nhật tại chỗ.
 
 Khi phát hành Standalone, ký APK bằng khóa tương thích với bản đã phân phối và tăng `versionCode`. Sau khi đặt tên tệp là `app-standalone-release.apk`, tạo metadata từ chính APK đã ký:
 
@@ -52,11 +51,11 @@ Khi phát hành Standalone, ký APK bằng khóa tương thích với bản đã
 .\scripts\new-standalone-update-manifest.ps1 -ApkPath .\app-standalone-release.apk -BuildToolsPath 'C:\path\to\Android\Sdk\build-tools\36.0.0'
 ```
 
-Đính kèm APK và `update.json` vào cùng một GitHub Release ổn định trước khi công bố. AI Player kiểm tra mã phiên bản, SHA-256, package và chữ ký trước khi mở trình cài đặt.
+Đính kèm APK và `update.json` vào cùng một GitHub Release ổn định trước khi công bố. Giữ tên APK này để trình cập nhật của các bản đã phát hành vẫn tìm thấy tệp. AI Player đọc mã phiên bản từ metadata và mở trang phát hành. Android kiểm tra chữ ký khi cài đè.
 
 ### Cài bản standalone release đã ký
 
-1. Mở [GitHub Releases](https://github.com/khoalpa/ai.player.android/releases), chọn bản phát hành và tải `app-standalone-release.apk` trong mục **Assets**. Nếu chưa có APK trên Releases và bạn đã build bản đã ký bằng Android Studio, dùng tệp `app/standalone/release/app-standalone-release.apk` trong dự án hoặc đường dẫn xuất đã chọn khi build.
+1. Mở [GitHub Releases](https://github.com/khoalpa/ai.player.android/releases), chọn bản phát hành và tải `app-standalone-release.apk` trong mục **Assets**. Nếu chưa có APK trên Releases và bạn đã build bản đã ký bằng Android Studio, dùng tệp `app/release/app-release.apk` trong dự án hoặc đường dẫn xuất đã chọn khi build.
 2. Nếu tải trên máy tính, chép APK sang điện thoại. Mở tệp APK bằng trình quản lý tệp hoặc từ mục tải xuống của trình duyệt.
 3. Khi Android hỏi quyền, bật **Cho phép từ nguồn này** cho ứng dụng đang mở APK. Quay lại màn hình cài đặt, chọn **Cài đặt**, rồi chọn **Mở** để chạy AI Player.
 
@@ -75,14 +74,14 @@ Nếu chưa có bản standalone trên Releases hoặc cần thử một commit 
 
 1. Đăng nhập GitHub và mở workflow [Android build](https://github.com/khoalpa/ai.player.android/actions/workflows/android-build.yml).
 2. Chọn lần chạy thành công mới nhất của nhánh `main` hoặc lần chạy ứng với commit bạn muốn thử. Ở cuối trang **Summary**, tải artifact **ai-player-debug-apk** trong mục **Artifacts**. Artifact được giữ 14 ngày. Nếu đã hết hạn, chọn lần chạy thành công còn artifact hoặc tự build theo hướng dẫn bên dưới.
-3. Giải nén tệp ZIP và lấy `app-standalone-debug.apk` để dùng thử hoặc `app-play-debug.apk` để kiểm thử biến thể Play.
+3. Giải nén tệp ZIP và lấy `app-debug.apk` để dùng thử.
 4. Chuyển APK sang điện thoại nếu tải trên máy tính. Mở APK trên điện thoại, cấp quyền **Cài đặt ứng dụng không rõ nguồn gốc** cho trình duyệt hoặc trình quản lý tệp đang mở APK khi Android yêu cầu, rồi chọn **Cài đặt**.
 
 Nếu dùng ADB, bật **Gỡ lỗi USB**, kết nối điện thoại và chạy lệnh sau từ thư mục chứa APK.
 
 ```powershell
 adb devices
-adb install -r .\app-standalone-debug.apk
+adb install -r .\app-debug.apk
 ```
 
 Nếu gặp `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, APK đang cài và APK mới có chữ ký khác nhau. Dùng APK có cùng chữ ký để cập nhật và giữ dữ liệu. Nếu cần gỡ bản cũ trước khi cài, hãy lưu lại dữ liệu cần giữ vì thao tác gỡ sẽ xóa dữ liệu riêng của ứng dụng.
@@ -153,7 +152,7 @@ Trong **Cài đặt → Dữ liệu và bộ nhớ**, xem dung lượng còn tr�
 
 Trong tab **Dịch offline**, mở mục **ML Kit** để xem các gói ngôn ngữ. Các dòng M2M100 có nhãn **Dịch trực tiếp**. Các model Qwen khả dụng nằm dưới mục **Cải thiện văn bản**.
 
-Mở **Cài đặt → Model và giọng đọc**. Để tải một model, chọn **⋮ → Tải model** ở bên phải dòng tương ứng. Với ML Kit, dùng **Tải gói thiếu** để tải các gói còn thiếu cho cả cặp ngôn ngữ. Các thao tác dưới đây áp dụng cho cả `standalone` và `play`.
+Mở **Cài đặt → Model và giọng đọc**. Để tải một model, chọn **⋮ → Tải model** ở bên phải dòng tương ứng. Với ML Kit, dùng **Tải gói thiếu** để tải các gói còn thiếu cho cả cặp ngôn ngữ. Các thao tác dưới đây áp dụng cho cả hai kênh cài đặt.
 
 | Model      | Cài lần đầu từ tệp                                                                            | Menu **⋮** sau khi đã cài                     |
 | ---------- | --------------------------------------------------------------------------------------------- | --------------------------------------------- |
@@ -177,7 +176,7 @@ Nếu tải năm tệp M2M100 bên dưới trên máy tính rồi chuyển sang 
 
 Bản build chuẩn của cả hai biến thể đóng gói bộ tách token M2M100, TDLib và bộ chạy Qwen CPU (`libaiplayer_context.so`). Vulkan là backend tùy chọn, không phải điều kiện để đóng gói Qwen. Cấu hình mặc định hiện là `OFF`; dùng `-PaiplayerVulkan=true` khi đã cài đủ công cụ Vulkan. Workflow Android build kiểm tra sự hiện diện của cả ba thư viện trong APK. Việc có thư viện trong APK không thay thế kiểm thử nạp model và chạy suy luận trên thiết bị.
 
-Kịch bản kiểm tra trên Redmi cho cả Play và Standalone nằm trong [tài liệu nghiệm thu model và hiệu đính](docs/model-acceptance-ja-vi.md).
+Kịch bản kiểm tra trên Redmi nằm trong [tài liệu nghiệm thu model và hiệu đính](docs/model-acceptance-ja-vi.md).
 
 Để tự build từ GitHub, tải mã nguồn bằng Git.
 
@@ -186,12 +185,7 @@ git clone https://github.com/khoalpa/ai.player.android.git
 cd ai.player.android
 ```
 
-Cần JDK 21, Android SDK Platform 36, Build Tools 36.0.0, NDK 28.2.13676358 và CMake 3.22.1. Lần build native đầu tiên cần kết nối mạng để tải mã nguồn SentencePiece. Workflow Qwen Vulkan tải thêm llama.cpp. Để chạy APK, dùng thiết bị hoặc máy ảo ARM64 chạy Android 8.0 (API 26) trở lên. Trong Android Studio, chọn JDK 21 cho Gradle, mở thư mục gốc dự án, chọn `standaloneDebug` hoặc `playDebug` trong **Build Variants**, rồi chọn thiết bị và bấm **Run**.
-
-| Biến thể     | Mục đích                       |
-| ------------ | ------------------------------ |
-| `standalone` | Cài đặt riêng bằng APK         |
-| `play`       | Bản build dành cho Google Play |
+Cần JDK 21, Android SDK Platform 36, Build Tools 36.0.0, NDK 28.2.13676358 và CMake 3.22.1. Lần build native đầu tiên cần kết nối mạng để tải mã nguồn SentencePiece. Workflow Qwen Vulkan tải thêm llama.cpp. Để chạy APK, dùng thiết bị hoặc máy ảo ARM64 chạy Android 8.0 (API 26) trở lên. Trong Android Studio, chọn JDK 21 cho Gradle, mở thư mục gốc dự án, chọn `debug` trong **Build Variants**, rồi chọn thiết bị và bấm **Run**.
 
 Để kiểm tra đăng nhập Telegram qua TDLib trên thiết bị `arm64-v8a`, cần đóng gói thư viện native tương ứng. Trên Linux hoặc WSL2 có Docker, chạy `bash scripts/build-tdlib-jsonjava.sh` trước khi build. Xem [hướng dẫn TDLib](docs/telegram-tdlib-integration.md).
 
@@ -204,33 +198,32 @@ Cần JDK 21, Android SDK Platform 36, Build Tools 36.0.0, NDK 28.2.13676358 và
 Chạy từ thư mục gốc trên Windows. Trên Linux hoặc macOS, thay `.\gradlew.bat` bằng `./gradlew`.
 
 ```powershell
-.\gradlew.bat :app:assembleStandaloneDebug :app:testStandaloneDebugUnitTest :app:lintStandaloneDebug
-.\gradlew.bat :app:assemblePlayDebug :app:testPlayDebugUnitTest :app:lintPlayDebug
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
 Để nghiệm thu hai tác vụ cải thiện, mở video đã có bản dịch và tắt mạng. Kiểm tra bản xem trước, hủy khi đang rà soát, áp dụng một số câu và hoàn tác. Đối chiếu mốc tua, câu đã sửa tay và bản dịch được đánh dấu cần xem lại sau khi sửa nội dung câu gốc.
 
-APK debug nằm trong `app/build/outputs/apk/<flavor>/debug/`. Trên thiết bị, kiểm tra video có một, nhiều hoặc không có track âm thanh, nhập SRT/VTT, tải model lần đầu, dịch offline sau khi tải model, đổi video khi tác vụ đang chạy và tua/tạm dừng khi giọng đọc đang phát.
+APK debug nằm trong `app/build/outputs/apk/debug/`. Trên thiết bị, kiểm tra video có một, nhiều hoặc không có track âm thanh, nhập SRT/VTT, tải model lần đầu, dịch offline sau khi tải model, đổi video khi tác vụ đang chạy và tua/tạm dừng khi giọng đọc đang phát.
 
 ### Chuẩn bị bản phát hành
 
-Hai biến thể dùng chung mã nguồn, package `com.aiplayer.android` và cấu hình SDK. Kiểm tra `versionName` và `versionCode` trong [app/build.gradle](app/build.gradle) để biết phiên bản của checkout đang build. Chạy workflow **Android build** thủ công từ commit đã chốt để tạo cặp AAB và APK chưa ký, hoặc chạy lệnh sau trên cùng checkout:
+AI Player dùng cấu hình release chung với package `com.aiplayer.android`. AAB và APK được build từ cùng commit. Kiểm tra `versionName` và `versionCode` trong [app/build.gradle](app/build.gradle) để biết phiên bản của checkout đang build. Chạy workflow **Android build** thủ công từ commit đã chốt để tạo cặp AAB và APK chưa ký, hoặc chạy lệnh sau trên cùng checkout:
 
 ```powershell
-.\gradlew.bat :app:bundlePlayRelease :app:assembleStandaloneRelease
+.\gradlew.bat :app:bundleRelease :app:assembleRelease
 ```
 
-| Biến thể            | Gói phát hành                                                                  | Khóa ký                                                                                   |
+| Kênh            | Gói phát hành                                                                  | Khóa ký                                                                                   |
 | ------------------- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
-| `playRelease`       | `app/build/outputs/bundle/playRelease/app-play-release.aab`                    | Upload key đăng ký trong Play Console. Google Play ký APK phân phối bằng app signing key. |
-| `standaloneRelease` | `app/build/outputs/apk/standalone/release/app-standalone-release-unsigned.apk` | Khóa phát hành APK cài trực tiếp. Giữ khóa tương thích với APK đã phân phối.              |
+| Google Play       | `app/build/outputs/bundle/release/app-release.aab`                    | Upload key đăng ký trong Play Console. Google Play ký APK phân phối bằng app signing key. |
+| GitHub Releases | `app/build/outputs/apk/release/app-release-unsigned.apk` | Khóa phát hành APK cài trực tiếp. Giữ khóa tương thích với APK đã phân phối.              |
 
 Dùng **Build → Generate Signed Bundle / APK** trong Android Studio để tạo bản đã ký từ cùng commit. Kiểm tra `versionCode` với lịch sử phát hành trước khi tải lên. Chuyển kênh tại chỗ cần chữ ký tương thích và `versionCode` phù hợp. So sánh chứng thư của APK phân phối qua Play với APK cài trực tiếp và thử cập nhật trên thiết bị có dữ liệu trước khi công bố khả năng chuyển kênh.
 
-Workflow **Android build** khi chạy thủ công cũng xuất APK Standalone riêng cho thiết bị ARM64. Để tạo gói này cục bộ, lưu bản APK đa kiến trúc sang vị trí khác trước khi chạy lệnh dưới đây vì hai lần build ghi cùng tên tệp. Ký APK ARM64 bằng khóa phát hành Standalone hiện tại. Kiểm tra cập nhật trên thiết bị đang dùng bản trước với `versionCode` thấp hơn, rồi đối chiếu video đã lưu, transcript và model.
+Workflow **Android build** khi chạy thủ công cũng xuất APK riêng cho thiết bị ARM64. Để tạo gói này cục bộ, lưu bản APK đa kiến trúc sang vị trí khác trước khi chạy lệnh dưới đây vì hai lần build ghi cùng tên tệp. Ký APK ARM64 bằng khóa phát hành Standalone hiện tại. Kiểm tra cập nhật trên thiết bị đang dùng bản trước với `versionCode` thấp hơn, rồi đối chiếu video đã lưu, transcript và model.
 
 ```powershell
-.\gradlew.bat -PaiplayerStandaloneArm64=true :app:assembleStandaloneRelease
+.\gradlew.bat -PaiplayerArm64Only=true :app:assembleRelease
 ```
 
 ## Mã nguồn

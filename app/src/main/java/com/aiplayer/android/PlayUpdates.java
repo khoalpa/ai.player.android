@@ -18,11 +18,7 @@ import com.google.android.play.core.install.model.AppUpdateType;
 import com.google.android.play.core.install.model.InstallStatus;
 import com.google.android.play.core.install.model.UpdateAvailability;
 
-final class DistributionUpdates {
-    static String channel() { return "Google Play"; }
-
-    static boolean supportsAuthorSupport() { return false; }
-
+final class PlayUpdates implements DistributionUpdates {
     private static final AppUpdateOptions FLEXIBLE = AppUpdateOptions.defaultOptions(AppUpdateType.FLEXIBLE);
     private static final String ERROR = "updates.play_check_failed";
 
@@ -35,7 +31,7 @@ final class DistributionUpdates {
     private int versionCode;
     private boolean closed;
 
-    DistributionUpdates(MainActivity activity, AppUpdates ui) {
+    PlayUpdates(MainActivity activity, AppUpdates ui) {
         this.activity = activity;
         prefs = activity.getSharedPreferences("app_updates", 0);
         this.ui = ui;
@@ -68,7 +64,8 @@ final class DistributionUpdates {
         manager.registerListener(listener);
     }
 
-    void resume() {
+    @Override
+    public void resume() {
         if (prefs.getInt("play_download_version", 0) <= BuildConfig.VERSION_CODE) return;
         manager.getAppUpdateInfo().addOnSuccessListener(info -> {
             if (!closed && info.installStatus() == InstallStatus.DOWNLOADED) {
@@ -82,7 +79,8 @@ final class DistributionUpdates {
         });
     }
 
-    void check() {
+    @Override
+    public void check() {
         manager.getAppUpdateInfo().addOnSuccessListener(info -> {
             if (closed) return;
             versionCode = info.availableVersionCode();
@@ -155,7 +153,8 @@ final class DistributionUpdates {
         prefs.edit().putInt("play_download_version", started ? versionCode : 0).apply();
     }
 
-    void close() {
+    @Override
+    public void close() {
         closed = true;
         manager.unregisterListener(listener);
     }

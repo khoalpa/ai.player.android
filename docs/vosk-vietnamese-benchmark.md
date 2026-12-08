@@ -12,9 +12,9 @@ So sánh `vosk-model-small-vn-0.4` (đang dùng) và `vosk-model-vn-0.4` trên c
 ## Chạy trên thiết bị
 
 ```powershell
-.\gradlew.bat :app:assembleStandaloneDebug :app:assembleStandaloneDebugAndroidTest
-adb install -r app/build/outputs/apk/standalone/debug/app-standalone-debug.apk
-adb install -r app/build/outputs/apk/androidTest/standalone/debug/app-standalone-debug-androidTest.apk
+.\gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 
 adb push vosk-benchmark /data/local/tmp/
 adb shell "run-as com.aiplayer.android mkdir -p files/vosk-benchmark"

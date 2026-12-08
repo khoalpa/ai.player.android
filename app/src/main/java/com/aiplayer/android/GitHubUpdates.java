@@ -1,40 +1,24 @@
 package com.aiplayer.android;
 
 import android.content.Intent;
-import android.content.pm.PackageInfo;
-import android.content.pm.PackageManager;
-import android.content.pm.Signature;
 import android.net.Uri;
-import android.os.Build;
-import android.provider.Settings;
 import android.util.Log;
-
-import androidx.core.content.FileProvider;
-import androidx.core.content.pm.PackageInfoCompat;
 
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import javax.net.ssl.HttpsURLConnection;
 
-final class DistributionUpdates {
-    static String channel() { return "Standalone · GitHub"; }
-
-    static boolean supportsAuthorSupport() { return true; }
-
+final class GitHubUpdates implements DistributionUpdates {
     private static final String REPOSITORY = "khoalpa/ai.player.android";
     private static final String RELEASE = "https://api.github.com/repos/" + REPOSITORY + "/releases/latest";
     private static final String APK = "app-standalone-release.apk";
@@ -62,48 +46,35 @@ final class DistributionUpdates {
         final long code;
         final String version;
         final String notes;
-        final String url;
         final String pageUrl;
-        final String sha256;
-        final long size;
 
-        Release(long code, String version, String notes, String url, String pageUrl, String sha256, long size) {
+        Release(long code, String version, String notes, String pageUrl) {
             this.code = code;
             this.version = version;
             this.notes = notes;
-            this.url = url;
             this.pageUrl = pageUrl;
-            this.sha256 = sha256;
-            this.size = size;
         }
     }
 
     private final MainActivity activity;
     private final AppUpdates ui;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private final File directory;
-    private boolean downloading;
-    private boolean requestedInstallPermission;
 
-    DistributionUpdates(MainActivity activity, AppUpdates ui) {
+    GitHubUpdates(MainActivity activity, AppUpdates ui) {
         this.activity = activity;
         this.ui = ui;
-        directory = new File(activity.getCacheDir(), "app-updates");
     }
 
-    void resume() {
-        if (requestedInstallPermission && activity.getPackageManager().canRequestPackageInstalls()) {
-            requestedInstallPermission = false;
-            ui.offerAgain();
-        }
-    }
+    @Override
+    public void resume() {}
 
-    void check() {
+    @Override
+    public void check() {
         worker.execute(() -> {
             try {
                 Release release = findRelease();
                 AppUpdates.Update available = release.code > BuildConfig.VERSION_CODE
-                        ? update(release, cached(release).isFile()) : null;
+                        ? update(release) : null;
                 String summary = release.code < BuildConfig.VERSION_CODE
                         ? activity.ui("updates.local_newer") : activity.ui("updates.up_to_date");
                 String published = release.version + " · " + activity.ui("updates.build") + " " + release.code;
@@ -120,7 +91,7 @@ final class DistributionUpdates {
     }
 
     private void reportCheckFailure(Exception error, String key) {
-        Log.w("AppUpdates", "Standalone update check failed: " + key, error);
+        Log.w("AppUpdates", "GitHub update check failed: " + key, error);
         activity.runOnUiThread(() -> ui.checked(null, error instanceof CheckFailure
                 && ((CheckFailure) error).httpStatus != 0
                 ? activity.ui(key, "status", Integer.toString(((CheckFailure) error).httpStatus))
@@ -160,11 +131,11 @@ final class DistributionUpdates {
                 || version.trim().isEmpty() || version.length() > 80 || size <= 0 || size > MAX_APK_BYTES) {
             throw new CheckFailure(INVALID_METADATA);
         }
-        String url = assetUrl(apk, APK);
+        assetUrl(apk, APK);
         String tag = release.getString("tag_name");
         if (tag.trim().isEmpty()) throw new CheckFailure(INVALID_METADATA);
         String pageUrl = "https://github.com/" + REPOSITORY + "/releases/tag/" + Uri.encode(tag);
-        return new Release(code, version, release.optString("body"), url, pageUrl, sha, size);
+        return new Release(code, version, release.optString("body"), pageUrl);
     }
 
     private static void checkResponse(HttpsURLConnection connection, String notFound) throws IOException {
@@ -245,141 +216,20 @@ final class DistributionUpdates {
         }
     }
 
-    private AppUpdates.Update update(Release release, boolean ready) {
-        if (BuildConfig.DEBUG) {
-            return new AppUpdates.Update(release.code, activity.ui("updates.version") + " " + release.version,
-                    release.notes, null, activity.ui("common.close"), null, false);
-        }
-        return new AppUpdates.Update(release.code, activity.ui("updates.version") + " " + release.version, release.notes, null,
-                ready ? activity.ui("updates.install") : activity.ui("updates.download_apk"), () -> prepare(release, ready), ready);
-    }
-
-    private File cached(Release release) {
-        return new File(directory, release.code + ".apk");
-    }
-
-    private void prepare(Release release, boolean install) {
-        if (downloading) {
-            ui.message(activity.ui("updates.preparing"));
-            return;
-        }
-        downloading = true;
-        ui.message(install ? activity.ui("updates.verifying_apk") : activity.ui("updates.downloading_apk"));
-        worker.execute(() -> {
-            File file = cached(release);
+    private AppUpdates.Update update(Release release) {
+        Runnable openRelease = () -> {
             try {
-                if (file.isFile()) verify(release, file);
-                else download(release, file);
-                activity.runOnUiThread(() -> {
-                    downloading = false;
-                    if (!install || !ui.isResumed()) {
-                        ui.ready(update(release, true));
-                    } else if (activity.canInstallAppUpdate()) {
-                        install(file);
-                    } else {
-                        ui.message(activity.ui("updates.finish_work"));
-                    }
-                });
-            } catch (Exception error) {
-                file.delete();
-                Log.w("AppUpdates", "Standalone APK preparation failed", error);
-                activity.runOnUiThread(() -> {
-                    downloading = false;
-                    ui.ready(update(release, false));
-                    ui.message(activity.ui("updates.verify_failed"));
-                });
+                activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(release.pageUrl)));
+            } catch (android.content.ActivityNotFoundException error) {
+                ui.message(activity.ui("updates.release_page_failed"));
             }
-        });
+        };
+        return new AppUpdates.Update(release.code, activity.ui("updates.version") + " " + release.version,
+                release.notes, null, activity.ui("updates.view_release"), openRelease, false);
     }
 
-    private void download(Release release, File file) throws Exception {
-        if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("No update directory");
-        File partial = File.createTempFile("download-", ".apk", directory);
-        try {
-            HttpsURLConnection connection = open(release.url);
-            try (InputStream input = connection.getInputStream(); FileOutputStream output = new FileOutputStream(partial)) {
-                byte[] buffer = new byte[64 * 1024];
-                long total = 0;
-                int count;
-                while ((count = input.read(buffer)) != -1) {
-                    total += count;
-                    if (Thread.currentThread().isInterrupted() || total > release.size) {
-                        throw new IOException("APK download interrupted or too large");
-                    }
-                    output.write(buffer, 0, count);
-                }
-            } finally {
-                connection.disconnect();
-            }
-            verify(release, partial);
-            if (!partial.renameTo(file)) throw new IOException("Cannot save verified APK");
-        } finally {
-            partial.delete();
-        }
-    }
-
-    @SuppressWarnings("deprecation") // Android 8 uses GET_SIGNATURES.
-    private void verify(Release release, File file) throws Exception {
-        if (file.length() != release.size) throw new IOException("APK size mismatch");
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        try (InputStream input = new java.io.FileInputStream(file)) {
-            byte[] buffer = new byte[64 * 1024];
-            int count;
-            while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count);
-        }
-        StringBuilder hex = new StringBuilder(64);
-        for (byte value : digest.digest()) {
-            hex.append(Character.forDigit((value >>> 4) & 15, 16));
-            hex.append(Character.forDigit(value & 15, 16));
-        }
-        if (!release.sha256.equalsIgnoreCase(hex.toString())) throw new IOException("APK digest mismatch");
-        PackageManager pm = activity.getPackageManager();
-        int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
-        PackageInfo candidate = pm.getPackageArchiveInfo(file.getAbsolutePath(), flags);
-        PackageInfo installed = pm.getPackageInfo(activity.getPackageName(), flags);
-        if (candidate == null || !installed.packageName.equals(candidate.packageName)
-                || PackageInfoCompat.getLongVersionCode(candidate) != release.code
-                || !release.version.equals(candidate.versionName)
-                || !matchesSigners(installed, candidate)) {
-            throw new IOException("APK package, version or signer mismatch");
-        }
-    }
-
-    @SuppressWarnings("deprecation")
-    private static boolean matchesSigners(PackageInfo installed, PackageInfo candidate) {
-        Signature[] current;
-        Signature[] update;
-        if (Build.VERSION.SDK_INT >= 28) {
-            if (installed.signingInfo == null || candidate.signingInfo == null) return false;
-            current = installed.signingInfo.getApkContentsSigners();
-            update = candidate.signingInfo.getApkContentsSigners();
-        } else {
-            current = installed.signatures;
-            update = candidate.signatures;
-        }
-        return current != null && current.length > 0 && update != null && current.length == update.length
-                && Arrays.asList(current).containsAll(Arrays.asList(update));
-    }
-
-    private void install(File file) {
-        try {
-            if (!activity.getPackageManager().canRequestPackageInstalls()) {
-                requestedInstallPermission = true;
-                ui.message(activity.ui("updates.permission"));
-                activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:" + activity.getPackageName())));
-                return;
-            }
-            Uri uri = FileProvider.getUriForFile(activity, activity.getPackageName() + ".updates", file);
-            activity.startActivity(new Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(uri, "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
-        } catch (RuntimeException error) {
-            ui.message(activity.ui("updates.installer_failed"));
-        }
-    }
-
-    void close() {
+    @Override
+    public void close() {
         worker.shutdownNow();
     }
 }

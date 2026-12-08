@@ -1,6 +1,6 @@
 # Nghiệm thu nhận dạng, dịch theo câu và hiệu đính
 
-Thực hiện trên Redmi Turbo 4 Pro cho cả Standalone Debug và Play Debug. Ghi mã build trong **Cài đặt → Thông tin ứng dụng**.
+Thực hiện trên Redmi Turbo 4 Pro với APK debug. Ghi mã build trong **Cài đặt → Thông tin ứng dụng**.
 
 ## Quản lý model và dịch ngoại tuyến
 
@@ -29,7 +29,7 @@ Chấm mỗi bản dịch theo ba tiêu chí, mỗi tiêu chí từ 0 đến 2 �
 
 ## Model nhận dạng trên Redmi
 
-Dùng cùng đoạn video tiếng Việt khoảng 30 giây cho cả hai model. Lặp lại trên Play Debug và Standalone Debug.
+Dùng cùng đoạn video tiếng Việt khoảng 30 giây cho cả hai model.
 
 | Bước | Kết quả mong đợi |
 |---|---|
