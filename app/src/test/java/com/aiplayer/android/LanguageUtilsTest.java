@@ -38,4 +38,11 @@ public class LanguageUtilsTest {
         assertEquals("en", LanguageUtils.normalizeLanguage("EN", "vi"));
         assertEquals("ja", LanguageUtils.normalizeLanguage("ja", "vi"));
     }
+
+    @Test
+    public void recognitionLanguageSupportsLanguagesOutsideTranslationCatalog() {
+        assertEquals("yue", LanguageUtils.recognitionLanguage("YUE", "auto"));
+        assertEquals("ja", LanguageUtils.recognitionLanguage("jp", "auto"));
+        assertEquals("auto", LanguageUtils.recognitionLanguage("und", "auto"));
+    }
 }

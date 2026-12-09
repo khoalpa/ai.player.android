@@ -23,6 +23,8 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 final class VoskModelStore {
+    static final List<String> CATALOG_LANGUAGES = List.of("ja", "en", "vi", "ko", "zh");
+
     interface Callback {
         boolean isCancelled();
 
@@ -37,6 +39,7 @@ final class VoskModelStore {
     }
 
     private final Context context;
+    private final android.content.SharedPreferences addedModels;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private volatile HttpURLConnection activeConnection;
     private volatile Callback activeDownload;
@@ -61,6 +64,69 @@ final class VoskModelStore {
 
     VoskModelStore(Context context) {
         this.context = context.getApplicationContext();
+        addedModels = this.context.getSharedPreferences("added_vosk_models", Context.MODE_PRIVATE);
+    }
+
+    static boolean isAdded(String key) {
+        return key != null && !key.endsWith(".tmp") && !key.endsWith(".backup")
+                && key.matches("added~[a-z]{2,3}~[a-z0-9][a-z0-9._-]{0,119}");
+    }
+
+    static String addedLanguage(String key) {
+        return key.substring(6, key.indexOf('~', 6));
+    }
+
+    static String speechLanguage(String key) {
+        if (isAdded(key)) return addedLanguage(key);
+        return key.endsWith("-large") ? key.substring(0, key.indexOf('-')) : key;
+    }
+
+    static String keyForPackage(String language, String name) {
+        String root = name.toLowerCase(Locale.ROOT);
+        if (root.endsWith(".zip")) root = root.substring(0, root.length() - 4);
+        List<String> catalog = new ArrayList<>(CATALOG_LANGUAGES);
+        catalog.addAll(largeModelKeys());
+        for (String key : catalog) {
+            if (modelName(key).equals(root)) return key;
+        }
+        String key = "added~" + language + "~" + root;
+        return isAdded(key) ? key : null;
+    }
+
+    static String archiveRoot(android.content.ContentResolver resolver, android.net.Uri uri) throws IOException {
+        try (InputStream input = resolver.openInputStream(uri)) {
+            if (input == null) throw new IOException(UiText.label("models.vosk_zip_unreadable"));
+            try (ZipInputStream zip = new ZipInputStream(input)) {
+                ZipEntry entry = zip.getNextEntry();
+                if (entry == null || entry.getName().indexOf('/') <= 0) {
+                    throw new IOException(UiText.label("models.vosk_zip_incomplete"));
+                }
+                return entry.getName().substring(0, entry.getName().indexOf('/'));
+            }
+        }
+    }
+
+    List<String> installedAddedModels() {
+        java.util.Set<String> keys = new java.util.TreeSet<>();
+        File[] directories = modelDir("").listFiles();
+        if (directories != null) for (File file : directories) {
+            String key = file.getName();
+            if (key.endsWith(".backup")) key = key.substring(0, key.length() - 7);
+            if (isAdded(key) && isModelReady(readableModelDir(key))) keys.add(key);
+        }
+        return new ArrayList<>(keys);
+    }
+
+    boolean rememberDownload(String key, String url) {
+        return addedModels.edit().putString("url:" + key, url).commit();
+    }
+
+    boolean canDownload(String key) {
+        return !isAdded(key) || addedModels.contains("url:" + key);
+    }
+
+    void preferModel(String key) {
+        addedModels.edit().putString("preferred:" + speechLanguage(key), key).apply();
     }
 
     private static final java.util.Map<String, String> LARGE_MODELS = largeModels();
@@ -89,14 +155,21 @@ final class VoskModelStore {
         if (large != null && (isDownloaded(large) || isBundled(large))) {
             models.add(large);
         }
-        if (isDownloaded(language) || isBundled(language)) {
+        if (CATALOG_LANGUAGES.contains(language) && (isDownloaded(language) || isBundled(language))) {
             models.add(language);
         }
+        String preferred = addedModels.getString("preferred:" + language, "");
+        for (String key : installedAddedModels()) {
+            if (addedLanguage(key).equals(language) && loadError(key) == null) {
+                models.add(key);
+            }
+        }
+        if (models.remove(preferred)) models.add(0, preferred);
         return models;
     }
 
     static String modelVersion(String sourceLanguage) {
-        return specFor(sourceLanguage).url;
+        return isAdded(sourceLanguage) ? sourceLanguage : specFor(sourceLanguage).url;
     }
 
     String modelKey(String sourceLanguage) {
@@ -126,7 +199,13 @@ final class VoskModelStore {
             deleteRecursive(backup);
             deleteRecursive(directory);
             boolean deleted = !directory.exists() && !backup.exists();
-            if (deleted) loadErrors.remove(directory.getName());
+            if (deleted) {
+                loadErrors.remove(directory.getName());
+                android.content.SharedPreferences.Editor editor = addedModels.edit().remove("url:" + language);
+                String preference = "preferred:" + speechLanguage(language);
+                if (language.equals(addedModels.getString(preference, null))) editor.remove(preference);
+                editor.apply();
+            }
             finished.accept(deleted);
         });
     }
@@ -180,7 +259,8 @@ final class VoskModelStore {
             try {
                 File directory = readableModelDir(spec.assetName);
                 if (isModelReady(directory) && loadError(language) == null) openModel(directory, spec.assetName, callback, "disk");
-                else downloadAndOpen(spec, modelDir(spec.assetName), callback, network);
+                else downloadAndOpen(spec, modelDir(spec.assetName), callback, network,
+                        addedModels.getString("url:" + language, null));
             } finally {
                 finished.run();
             }
@@ -194,10 +274,11 @@ final class VoskModelStore {
     }
 
     private void downloadAndOpen(ModelSpec spec, File modelDir, Callback callback) {
-        downloadAndOpen(spec, modelDir, callback, null);
+        downloadAndOpen(spec, modelDir, callback, null, null);
     }
 
-    private void downloadAndOpen(ModelSpec spec, File modelDir, Callback callback, android.net.Network network) {
+    private void downloadAndOpen(ModelSpec spec, File modelDir, Callback callback, android.net.Network network,
+                                 String requestedUrl) {
         if (callback.isCancelled()) return;
         callback.onModelStage(null);
         File tempDir = new File(modelDir.getParentFile(), modelDir.getName() + ".tmp");
@@ -208,7 +289,9 @@ final class VoskModelStore {
             recoverModelBackup(modelDir, backup);
             deleteRecursive(tempDir);
             java.nio.file.Files.createDirectories(tempDir.toPath());
-            URL url = new URL(spec.url);
+            String address = requestedUrl != null ? requestedUrl : spec.url;
+            if (address == null) throw new IOException(UiText.label("models.recognition_missing"));
+            URL url = new URL(address);
             conn = (HttpURLConnection) (network == null ? url.openConnection() : network.openConnection(url));
             activeDownload = callback;
             activeConnection = conn;
@@ -226,7 +309,9 @@ final class VoskModelStore {
                                 "model", spec.assetName, "percent", String.valueOf(percent)));
                     });
                  ZipInputStream zip = new ZipInputStream(raw)) {
-                extractArchive(zip, tempDir, null, spec, callback);
+                String expectedRoot = requestedUrl != null && spec.url != null
+                        ? spec.url.substring(spec.url.lastIndexOf('/') + 1, spec.url.length() - 4) : null;
+                extractArchive(zip, tempDir, expectedRoot, spec, callback);
             }
             if (!isModelReady(tempDir)) throw new IOException(UiText.label("models.vosk_zip_incomplete"));
             checkCancelled(callback);
@@ -276,7 +361,7 @@ final class VoskModelStore {
                             descriptor.getLength(), spec.maxExpandedBytes,
                             callback::isCancelled, callback::onDownloadProgress);
                          ZipInputStream zip = new ZipInputStream(raw)) {
-                        extractArchive(zip, staging, root, spec, callback);
+                        extractArchive(zip, staging, isAdded(language) ? null : root, spec, callback);
                     }
                 }
                 if (!isModelReady(staging)) throw new IOException(UiText.label("models.vosk_zip_incomplete"));
@@ -359,6 +444,15 @@ final class VoskModelStore {
                 throw new IOException(UiText.label("models.vosk_archive_limit"));
             }
             String strippedName = stripTopFolder(entry.getName());
+            if (expectedRoot == null && isAdded(spec.assetName)) {
+                int separator = entry.getName().indexOf('/');
+                if (separator <= 0) throw new IOException(UiText.label("models.vosk_zip_incomplete"));
+                expectedRoot = entry.getName().substring(0, separator);
+                if (!modelName(spec.assetName).equals(expectedRoot.toLowerCase(Locale.ROOT))) {
+                    throw new IOException(UiText.label("models.vosk_wrong_package",
+                            "file", downloadPackage(spec.assetName)));
+                }
+            }
             if (expectedRoot != null && !entry.getName().startsWith(expectedRoot + "/")) {
                 throw new IOException(UiText.label("models.vosk_wrong_package", "file", expectedRoot + ".zip"));
             }
@@ -415,6 +509,7 @@ final class VoskModelStore {
     }
 
     static String downloadPackage(String language) {
+        if (isAdded(language)) return modelName(language) + ".zip";
         String url = specFor(language).url;
         return url.substring(url.lastIndexOf('/') + 1);
     }
@@ -424,7 +519,7 @@ final class VoskModelStore {
     }
 
     long installedBytes(String language) {
-        File directory = modelDir(modelKey(language));
+        File directory = readableModelDir(modelKey(language));
         if (!isModelReady(directory)) return -1;
         long bytes = directoryBytes(directory);
         return bytes > 0 && isModelReady(directory) ? bytes : -1;
@@ -490,11 +585,26 @@ final class VoskModelStore {
     }
 
     static String modelName(String language) {
+        if (isAdded(language)) return language.substring(language.indexOf('~', 6) + 1);
         String url = specFor(language).url;
         return url.substring(url.lastIndexOf('/') + 1, url.length() - ".zip".length());
     }
 
+    static String transcriptModelName(String origin) {
+        if (isAdded(origin) || CATALOG_LANGUAGES.contains(origin) || LARGE_MODELS.containsKey(origin)) {
+            return modelName(origin);
+        }
+        return origin;
+    }
+
+    static String transcriptModelFamily(String name) {
+        if (name.startsWith("vosk-model-small-")) return "Vosk Small";
+        if (LARGE_MODELS.containsValue(name)) return "Vosk Large";
+        return "Vosk";
+    }
+
     private static ModelSpec specFor(String sourceLanguage) {
+        if (isAdded(sourceLanguage)) return new ModelSpec(sourceLanguage, null);
         String language = sourceLanguage == null ? "" : sourceLanguage.trim().toLowerCase(Locale.US);
         if ("ja".equals(language) || "jp".equals(language)) {
             return new ModelSpec("model-ja", "https://alphacephei.com/vosk/models/vosk-model-small-ja-0.22.zip");
@@ -523,7 +633,7 @@ final class VoskModelStore {
         ModelSpec(String assetName, String url) {
             this.assetName = assetName;
             this.url = url;
-            this.maxExpandedBytes = (assetName.endsWith("-large") ? 6L : 1L) * 1024 * 1024 * 1024;
+            this.maxExpandedBytes = (isAdded(assetName) || assetName.endsWith("-large") ? 6L : 1L) * 1024 * 1024 * 1024;
         }
     }
 }

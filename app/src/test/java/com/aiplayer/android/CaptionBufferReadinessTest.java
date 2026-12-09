@@ -11,8 +11,11 @@ import static org.junit.Assert.assertSame;
 public class CaptionBufferReadinessTest {
     @Test
     public void acceptsLongDurationsAndFallsBackForInvalidPreferences() {
-        assertEquals(List.of(0, 5, 10, 20, 30, 60), CaptionBufferReadiness.PREBUFFER_SECONDS);
+        assertEquals(List.of(0, 5, 10, 20, 30, 60, CaptionBufferReadiness.WHOLE_VIDEO), CaptionBufferReadiness.PREBUFFER_SECONDS);
         assertEquals(60, CaptionBufferReadiness.prebufferSeconds(60));
+        assertEquals(CaptionBufferReadiness.WHOLE_VIDEO,
+                CaptionBufferReadiness.prebufferSeconds(CaptionBufferReadiness.WHOLE_VIDEO));
+        assertEquals(60_000L, CaptionBufferReadiness.timedBufferMs(CaptionBufferReadiness.WHOLE_VIDEO));
         assertEquals(0, CaptionBufferReadiness.prebufferSeconds(15));
     }
 

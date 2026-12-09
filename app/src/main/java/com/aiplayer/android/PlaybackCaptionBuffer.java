@@ -74,6 +74,12 @@ final class PlaybackCaptionBuffer {
         return end;
     }
 
+    void rememberCompleteTranscript() {
+        if (session.transcriptOrigin() == null && !session.cues.isEmpty() && recognitionModel != null) {
+            session.markBufferedTranscriptComplete(recognitionModel);
+        }
+    }
+
     boolean translates(TranscriptCue cue) { return translating.contains(cue); }
 
     void retry() {
@@ -100,7 +106,10 @@ final class PlaybackCaptionBuffer {
         translating = List.of();
     }
 
+    private String recognitionModel;
+
     void clear() {
+        recognitionModel = null;
         prioritize();
         recognized.clear();
         retry();
@@ -169,7 +178,7 @@ final class PlaybackCaptionBuffer {
             return;
         }
         if (recognitionIssueWindow == start) recognitionIssue = null;
-        Recognition request = new Recognition(start, end, source);
+        Recognition request = new Recognition(start, end, source, installed.get(0));
         activeRecognition = request;
         generator.generate(session.videoUri(), audioTrack, installed.get(0),
                 Math.max(0, start - CONTEXT_MS), Math.min(duration, end + CONTEXT_MS), request);
@@ -179,12 +188,14 @@ final class PlaybackCaptionBuffer {
         private final long start;
         private final long end;
         private final String language;
+        private final String modelKey;
         private volatile boolean cancelled;
 
-        Recognition(long start, long end, String language) {
+        Recognition(long start, long end, String language, String modelKey) {
             this.start = start;
             this.end = end;
             this.language = language;
+            this.modelKey = modelKey;
         }
 
         @Override public boolean isCancelled() { return cancelled; }
@@ -199,6 +210,7 @@ final class PlaybackCaptionBuffer {
                 if (activeRecognition != this) return;
                 merge(cues);
                 if (activeRecognition != this) return;
+                recognitionModel = modelKey;
                 recognized.add(start);
                 activeRecognition = null;
             });

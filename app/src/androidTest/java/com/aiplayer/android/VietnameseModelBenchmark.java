@@ -35,6 +35,7 @@ public final class VietnameseModelBenchmark extends Instrumentation {
     private boolean timingOnly;
     private boolean chineseTranslation;
     private boolean improvementReview;
+    private boolean speechPlayback;
 
     @Override
     public void onCreate(Bundle arguments) {
@@ -43,6 +44,7 @@ public final class VietnameseModelBenchmark extends Instrumentation {
         timingOnly = "true".equals(arguments.getString("timingOnly"));
         chineseTranslation = "zh-vi".equals(arguments.getString("translation"));
         improvementReview = "true".equals(arguments.getString("improvementReview"));
+        speechPlayback = "true".equals(arguments.getString("speechPlayback"));
         start();
     }
 
@@ -50,13 +52,47 @@ public final class VietnameseModelBenchmark extends Instrumentation {
     public void onStart() {
         Bundle result = new Bundle();
         try {
-            JSONObject report = improvementReview ? checkImprovementReview()
+            JSONObject report = speechPlayback ? checkSpeechPlayback()
+                    : improvementReview ? checkImprovementReview()
                     : chineseTranslation ? benchmarkChineseTranslation() : benchmark();
             result.putString("benchmark", report.toString());
             finish(android.app.Activity.RESULT_OK, result);
         } catch (Exception | LinkageError error) {
             result.putString("error", error.toString());
             finish(android.app.Activity.RESULT_CANCELED, result);
+        }
+    }
+
+    private JSONObject checkSpeechPlayback() throws Exception {
+        TranscriptCue cue = new TranscriptCue(1_000, 3_000, "Speech regression");
+        BufferedCueSpeech.StartWindow window = new BufferedCueSpeech.StartWindow();
+        File invalidWave = File.createTempFile("invalid-wave-", ".wav", getTargetContext().getCacheDir());
+        try {
+            android.media.MediaPlayer player = new android.media.MediaPlayer();
+            boolean rejected = false;
+            try {
+                player.setDataSource(invalidWave.getAbsolutePath());
+                player.prepare();
+            } catch (IOException | RuntimeException expected) {
+                rejected = true;
+            } finally {
+                player.release();
+            }
+            if (!rejected) throw new IOException("Empty WAV was unexpectedly playable");
+            window.waveUnavailable(cue);
+            if (window.canUseWave(cue) || !window.canStart(cue, 1_350, true)) {
+                throw new IOException("Failed WAV did not allow direct speech");
+            }
+            window.markAttempted(cue);
+            if (!window.alreadyAttempted(cue)) throw new IOException("Direct speech could be replayed");
+            window.seek(cue);
+            if (window.alreadyAttempted(cue) || !window.canStart(cue, 2_500, false)
+                    || window.canStart(cue, 2_501, true)) {
+                throw new IOException("Unexpected start window after seeking");
+            }
+            return new JSONObject().put("speechPlayback", "passed");
+        } finally {
+            Files.deleteIfExists(invalidWave.toPath());
         }
     }
 

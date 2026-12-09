@@ -22,6 +22,7 @@ import java.io.File;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.DocumentsContract;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.accessibility.AccessibilityManager;
@@ -56,6 +57,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -90,6 +92,8 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private final ActivityResultLauncher<Intent> videoPicker = documentLauncher(DocumentRequest.OPEN_VIDEO);
+    private final ActivityResultLauncher<Intent> folderBrowser = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), result -> {});
     private final ActivityResultLauncher<Intent> subtitlePicker = documentLauncher(DocumentRequest.OPEN_SUBTITLES);
     private final ActivityResultLauncher<Intent> transcriptExporter = documentLauncher(DocumentRequest.EXPORT_TRANSCRIPT);
     private final ActivityResultLauncher<Intent> onlineVideoExporter = documentLauncher(DocumentRequest.EXPORT_ONLINE_VIDEO);
@@ -230,6 +234,9 @@ public final class MainActivity extends ComponentActivity {
     private ExoPlayer player;
     private Player playbackController;
     private boolean waitingForCaptionBuffer;
+    private long captionPrebufferProgress;
+    private long captionPrebufferProgressAt;
+    private boolean wholeVideoBufferCancelled;
     private boolean seekingPlayback;
     private AlertDialog sentenceSplitDialog;
     private AlertDialog webVideoPlayer;
@@ -385,7 +392,8 @@ public final class MainActivity extends ComponentActivity {
         playerView.setPlayer(playbackController);
         applySystemBars();
         speech = new CueSpeech(this, this::showStatus, this::applyVideoVolume);
-        bufferedSpeech = new BufferedCueSpeech(this, this::applyVideoVolume);
+        bufferedSpeech = new BufferedCueSpeech(this, this::applyVideoVolume,
+                this::canStartBufferedSpeech, () -> player.getCurrentPosition());
         work.attach(workObserver);
         work.attachModels(modelObserver);
         applyVideoVolume();
@@ -406,6 +414,11 @@ public final class MainActivity extends ComponentActivity {
                                                 @NonNull Player.PositionInfo newPosition, int reason) {
                 speech.stop();
                 bufferedSpeech.seek();
+                if (reason == Player.DISCONTINUITY_REASON_SEEK
+                        || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
+                    bufferedSpeech.prioritizeAfterSeek(newPosition.positionMs,
+                            session.timeline.at(newPosition.positionMs));
+                }
                 session.captionBuffer.prioritize();
                 sync();
             }
@@ -795,7 +808,7 @@ public final class MainActivity extends ComponentActivity {
         playWithoutCaptionBuffer = iconButton(bufferRow, R.drawable.ic_home_play,
                 ui("player.buffer_play_now"), false, this::startBufferedPlayback);
         cancelCaptionBufferWait = iconButton(bufferRow, R.drawable.ic_control_cancel,
-                ui("player.buffer_cancel_wait"), false, this::pausePlayback);
+                ui("player.buffer_cancel_wait"), false, this::cancelCaptionPrebuffer);
         captionBufferAction = compactButton(row(bufferNotice), ui("common.retry"), this::handleCaptionBufferIssue);
         bufferNotice.setVisibility(View.GONE);
         actions = column();
@@ -2295,13 +2308,8 @@ public final class MainActivity extends ComponentActivity {
             String language = pendingVoskImport;
             pendingVoskImport = null;
             if (language != null && result == RESULT_OK && data != null && data.getData() != null && !session.busy) {
-                work.models.importVoskModel(language, getContentResolver(), data.getData(), failure -> {
-                    if (destroyed) return;
-                    String message = failure == null
-                            ? ui("models.vosk_import_success", "name", VoskModelStore.modelName(language))
-                            : displayFailure(failure);
-                    Toast.makeText(this, message, Toast.LENGTH_LONG).show();
-                });
+                if ("added".equals(language)) inspectAddedVoskArchive(data.getData());
+                else importVoskArchive(language, data.getData());
             }
             return;
         }
@@ -2390,6 +2398,7 @@ public final class MainActivity extends ComponentActivity {
         decoderRetryUsed = false;
         if (ui(DECODER_RECLAIMED_KEY).contentEquals(status.getText())) showStatus("");
         waitingForCaptionBuffer = false;
+        wholeVideoBufferCancelled = false;
         bufferedSpeech.reset();
         speech.stop();
         hasVideo = true;
@@ -2460,9 +2469,22 @@ public final class MainActivity extends ComponentActivity {
         }
     }
 
-    static final List<String> SOURCE_LANGUAGES = List.of("ja", "en", "vi", "ko", "zh");
+    static final List<String> SOURCE_LANGUAGES = VoskModelStore.CATALOG_LANGUAGES;
+
+    List<String> recognitionLanguages() {
+        Set<String> languages = new LinkedHashSet<>(SOURCE_LANGUAGES);
+        for (String key : work.models.vosk.installedAddedModels()) {
+            languages.add(VoskModelStore.addedLanguage(key));
+        }
+        return new ArrayList<>(languages);
+    }
 
     String languageName(String code) {
+        if (VoskModelStore.isAdded(code)) {
+            String name = VoskModelStore.modelName(code);
+            String variant = name.startsWith("vosk-model-small-") ? "Vosk Small" : "Vosk";
+            return languageName(VoskModelStore.addedLanguage(code)) + " · " + variant;
+        }
         if (VoskModelStore.largeModelKeys().contains(code)) {
             return languageName(code.substring(0, code.indexOf('-'))) + " · Vosk Large";
         }
@@ -2806,8 +2828,9 @@ public final class MainActivity extends ComponentActivity {
         }
         LinearLayout form = form();
         Spinner track = selection(form, ui("player.audio_track"), labels, Math.max(0, playing));
-        Spinner language = languages(form, ui("settings.speech_language"), SOURCE_LANGUAGES,
-                videoOnly && SOURCE_LANGUAGES.contains(session.sourceLanguage)
+        List<String> speechLanguages = recognitionLanguages();
+        Spinner language = languages(form, ui("settings.speech_language"), speechLanguages,
+                videoOnly && speechLanguages.contains(session.sourceLanguage)
                         ? session.sourceLanguage : settings.sourceLanguage);
         LinearLayout modelOptions = column();
         form.addView(modelOptions);
@@ -2824,7 +2847,7 @@ public final class MainActivity extends ComponentActivity {
         Button generate = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         VoskModelStore vosk = work.models.vosk;
         Runnable updateModels = () -> {
-            String selected = SOURCE_LANGUAGES.get(language.getSelectedItemPosition());
+            String selected = speechLanguages.get(language.getSelectedItemPosition());
             String large = VoskModelStore.largeModelKey(selected);
             modelKeys.clear();
             modelKeys.addAll(vosk.availableModelKeys(selected));
@@ -2840,7 +2863,8 @@ public final class MainActivity extends ComponentActivity {
             }
             List<String> modelLabels = new ArrayList<>();
             for (String key : modelKeys) {
-                modelLabels.add(key.equals(large) ? "Vosk Large" : "Vosk Small");
+                modelLabels.add(VoskModelStore.isAdded(key) ? VoskModelStore.modelName(key)
+                        : key.equals(large) ? "Vosk Large" : "Vosk Small");
             }
             modelLabels.set(0, ui("models.default_for_run", "model", modelLabels.get(0)));
             Spinner model = selection(modelOptions, ui("models.model_for_run"), modelLabels, 0);
@@ -4634,8 +4658,9 @@ public final class MainActivity extends ComponentActivity {
         String origin = session.transcriptOrigin();
         if (origin == null) return ui("transcript.origin_unknown");
         if (VideoSession.IMPORTED_SUBTITLES.equals(origin)) return ui("transcript.origin_imported");
-        String model = origin.startsWith("vosk-model-small-") ? "Vosk Small" : "Vosk Large";
-        return ui("transcript.origin_model", "model", model, "origin", origin);
+        String name = VoskModelStore.transcriptModelName(origin);
+        String model = VoskModelStore.transcriptModelFamily(name);
+        return ui("transcript.origin_model", "model", model, "origin", name);
     }
 
     private void showVideoProcessing() {
@@ -4765,7 +4790,7 @@ public final class MainActivity extends ComponentActivity {
                     labels.add(ui("settings.voice_use_default") + " · " + describeVoice(code, AppSettings.voice(MainActivity.this, code)));
                 }
                 names.add("");
-                labels.add(ui("settings.system_default"));
+                labels.add(ui("voice.follow_preference"));
                 for (android.speech.tts.Voice voice : voices) {
                     names.add(voice.getName());
                     labels.add(voiceLabel(voice));
@@ -4840,12 +4865,19 @@ public final class MainActivity extends ComponentActivity {
         RadioGroup tabs = new RadioGroup(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         PlayerAppearance.spaceControls(tabs);
-        controls.addView(tabs, new LinearLayout.LayoutParams(-1, -2));
+        HorizontalScrollView tabScroll = new HorizontalScrollView(this);
+        tabScroll.setHorizontalScrollBarEnabled(true);
+        tabScroll.setScrollbarFadingEnabled(false);
+        tabScroll.setScrollBarStyle(View.SCROLLBARS_INSIDE_INSET);
+        tabScroll.addView(tabs, new FrameLayout.LayoutParams(-2, -2));
+        controls.addView(tabScroll, new LinearLayout.LayoutParams(-1, -2));
         android.widget.CheckBox wifiOnly = new android.widget.CheckBox(this);
         wifiOnly.setText(ui("models.wifi_only"));
         wifiOnly.setChecked(work.models.downloads.wifiOnly());
         wifiOnly.setOnCheckedChangeListener((button, checked) -> work.models.downloads.setWifiOnly(checked));
-        controls.addView(wifiOnly, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams wifiLayout = new LinearLayout.LayoutParams(-1, -2);
+        wifiLayout.topMargin = dp(PlayerAppearance.CONTROL_GAP_DP);
+        controls.addView(wifiOnly, wifiLayout);
         int recognitionId = addModelTab(tabs, ui("models.recognition"));
         int translationId = addModelTab(tabs, ui("models.offline"));
         int improvementId = addModelTab(tabs, ui("models.improvement"));
@@ -4866,6 +4898,12 @@ public final class MainActivity extends ComponentActivity {
                 break;
         }
         tabs.check(initialTabId);
+        tabScroll.addOnLayoutChangeListener((view, left, top, right, bottom,
+                                             oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (right - left != oldRight - oldLeft) {
+                revealModelTab(tabs, tabs.getCheckedRadioButtonId());
+            }
+        });
 
         ScrollView scroll = new ScrollView(this);
         modelForm = form();
@@ -4874,6 +4912,7 @@ public final class MainActivity extends ComponentActivity {
         modelTab = initialTab;
 
         tabs.setOnCheckedChangeListener((group, checkedId) -> {
+            revealModelTab(group, checkedId);
             modelTab = checkedId == recognitionId ? ModelTab.RECOGNITION
                     : checkedId == translationId ? ModelTab.TRANSLATION
                     : checkedId == improvementId ? ModelTab.IMPROVEMENT : ModelTab.VOICE;
@@ -4884,6 +4923,13 @@ public final class MainActivity extends ComponentActivity {
         renderModels();
     }
 
+    private void revealModelTab(RadioGroup tabs, int checkedId) {
+        View tab = tabs.findViewById(checkedId);
+        if (tab != null) {
+            tab.requestRectangleOnScreen(new Rect(0, 0, tab.getWidth(), tab.getHeight()));
+        }
+    }
+
     private int addModelTab(RadioGroup tabs, String label) {
         RadioButton tab = new RadioButton(this);
         tab.setId(View.generateViewId());
@@ -4891,9 +4937,10 @@ public final class MainActivity extends ComponentActivity {
         tab.setButtonDrawable(null);
         tab.setGravity(Gravity.CENTER);
         PlayerAppearance.styleButton(tab, PlayerAppearance.ButtonRole.UTILITY, settings);
-        tab.setPadding(dp(4), dp(4), dp(4), dp(4));
+        tab.setSingleLine(true);
+        tab.setPadding(dp(12), dp(8), dp(12), dp(8));
         tab.setMinHeight(dp(48));
-        tabs.addView(tab, new RadioGroup.LayoutParams(0, -2, 1));
+        tabs.addView(tab, new RadioGroup.LayoutParams(-2, -2));
         return tab.getId();
     }
 
@@ -4911,22 +4958,29 @@ public final class MainActivity extends ComponentActivity {
         OfflineModels models = work.models;
         modelSessionBusy = session.busy;
         int version = ++modelRenderVersion;
-        String source = LanguageUtils.normalizeLanguage(settings.sourceLanguage, "auto");
+        String source = settings.sourceLanguage;
         if (modelTab == ModelTab.RECOGNITION) {
             LinearLayout targetForm = modelForm;
+            Set<String> pendingAdded = new LinkedHashSet<>(models.recognition.keySet());
+            pendingAdded.addAll(models.voskImportErrors.keySet());
+            String request = models.downloads.model();
+            if (request != null && request.startsWith("vosk:")) pendingAdded.add(request.substring(5));
+            pendingAdded.removeIf(key -> !VoskModelStore.isAdded(key));
             storageIo.execute(() -> {
                 java.util.Map<String, Long> sizes = new java.util.HashMap<>();
                 for (String language : SOURCE_LANGUAGES) sizes.put(language, models.vosk.installedBytes(language));
                 for (String model : VoskModelStore.largeModelKeys()) {
                     sizes.put(model, models.vosk.installedBytes(model));
                 }
-                List<String> available = SOURCE_LANGUAGES.contains(source)
-                        ? models.vosk.availableModelKeys(source) : java.util.Collections.emptyList();
+                Set<String> added = new LinkedHashSet<>(models.vosk.installedAddedModels());
+                added.addAll(pendingAdded);
+                for (String key : added) sizes.put(key, models.vosk.installedBytes(key));
+                List<String> available = models.vosk.availableModelKeys(source);
                 String defaultModel = available.isEmpty() ? null : available.get(0);
                 runOnUiThread(() -> {
                     if (!destroyed && modelForm == targetForm && version == modelRenderVersion) {
                         resetModelRows();
-                        renderRecognitionModels(models, source, defaultModel, sizes);
+                        renderRecognitionModels(models, source, defaultModel, sizes, added);
                     }
                 });
             });
@@ -4943,6 +4997,26 @@ public final class MainActivity extends ComponentActivity {
         String savedVoice = AppSettings.voice(this, language);
         LinearLayout current = voiceCard(ui("settings.current_voice"), 0);
         TextView selection = processingLabel(current, languageName(language) + " · " + ui("models.checking"));
+        VoicePreference[] preferences = VoicePreference.values();
+        List<String> preferenceLabels = new ArrayList<>();
+        for (VoicePreference preference : preferences) preferenceLabels.add(ui(preference.label));
+        Spinner preferencePicker = selection(current, ui("voice.preference"), preferenceLabels,
+                AppSettings.voicePreference(this).ordinal());
+        boolean offline = settings.automaticCaptionBuffer;
+        Runnable refreshVoice = () -> {
+            CueSpeech catalog = modelVoicePreview;
+            if (catalog == null || catalog.isInitializing()) return;
+            VoicePreference preference = AppSettings.voicePreference(this);
+            android.speech.tts.Voice voice = catalog.configuredVoice(language, savedVoice, offline);
+            String voiceStatus = voice == null ? ui("settings.system_default") : getString(R.string.text_detail,
+                    voice.getName(), ui(voice.isNetworkConnectionRequired() ? "voice.requires_network" : "voice.offline_label"));
+            String description = getString(R.string.text_detail, languageName(language), voiceStatus);
+            boolean matches = voice != null && (savedVoice.equals(voice.getName()) || preference.matches(voice));
+            if (!matches && preference != VoicePreference.AUTO && catalog.supports(language)) {
+                description += "\n" + ui("voice.preference_unavailable", "preference", ui(preference.label));
+            }
+            selection.setText(description);
+        };
         LinearLayout actions = new LinearLayout(this);
         current.addView(actions, new LinearLayout.LayoutParams(-1, -2));
         Button change = compactButton(actions, ui("settings.change_voice"), () -> {
@@ -4957,7 +5031,8 @@ public final class MainActivity extends ComponentActivity {
             status.setText("");
             status.setVisibility(View.GONE);
             if (preview.hasActiveUtterance()) preview.stop();
-            else preview.preview(voiceSample(language), language, settings.dubbingVolume / 100f, savedVoice);
+            else preview.preview(voiceSample(language), language, settings.dubbingVolume / 100f,
+                    savedVoice, offline, null);
             updateModelVoiceButton(listen, preview);
         });
         PlayerAppearance.styleButton(listen, PlayerAppearance.ButtonRole.ACCENT, settings);
@@ -4991,21 +5066,28 @@ public final class MainActivity extends ComponentActivity {
             updateModelVoiceButton(listen, modelVoicePreview);
         }, () -> updateModelVoiceButton(listen, modelVoicePreview), () -> {
             CueSpeech catalog = modelVoicePreview;
-            android.speech.tts.Voice voice = catalog.configuredVoice(language, savedVoice);
-            boolean explicit = voice != null && savedVoice.equals(voice.getName());
-            String voiceMode = explicit
-                    ? ui(voice.isNetworkConnectionRequired() ? "voice.requires_network" : "voice.offline_label")
-                    : ui("settings.system_default");
-            String voiceStatus = voice == null ? voiceMode : getString(R.string.text_detail, voice.getName(), voiceMode);
-            selection.setText(getString(R.string.text_detail, languageName(language), voiceStatus));
+            refreshVoice.run();
             int index = 0;
             for (String code : languages) {
                 dataRows.get(index++).setText(getString(R.string.text_detail, languageName(code), catalog.voiceDataStatus(code)));
             }
             change.setEnabled(true);
-            listen.setEnabled(catalog.supports(language));
+            listen.setEnabled(offline ? catalog.supportsOffline(language) : catalog.supports(language));
         });
         modelVoicePreview = preview;
+        preferencePicker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                VoicePreference preference = preferences[position];
+                if (AppSettings.voicePreference(MainActivity.this) == preference) return;
+                AppSettings.saveVoicePreference(MainActivity.this, preference);
+                preview.stop();
+                status.setVisibility(View.GONE);
+                updateModelVoiceButton(listen, preview);
+                refreshVoice.run();
+            }
+
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
         current.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(@NonNull View view) {}
 
@@ -5068,24 +5150,34 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void renderRecognitionModels(OfflineModels models, String source, String defaultModel,
-                                         java.util.Map<String, Long> sizes) {
+                                         java.util.Map<String, Long> sizes, Set<String> added) {
         Set<String> recognition = new LinkedHashSet<>();
         recognition.add(SOURCE_LANGUAGES.contains(source) ? source : "en");
         recognition.addAll(SOURCE_LANGUAGES);
         recognition.addAll(VoskModelStore.largeModelKeys());
         modelText(ui("models.vosk_title"), true);
         modelText(ui("models.default_speech", "language", languageName(source)), false);
-        if (defaultModel == null && SOURCE_LANGUAGES.contains(source)) {
+        if (defaultModel == null && !"auto".equals(source)) {
             modelText(ui("models.default_missing"), false);
         }
         boolean recognitionAvailable = !session.busy && !OfflineModels.pending(models.recognition);
+        compactButton(modelForm, "+ " + ui("models.add"), () -> showAddVoskModel(sizes))
+                .setEnabled(recognitionAvailable && !models.downloads.active());
         List<String> ordered = new ArrayList<>(recognition);
         java.util.function.ToLongFunction<String> modelSize = language -> {
             Long bytes = sizes.get(language);
             return bytes == null ? -1L : bytes;
         };
         ordered.sort(java.util.Comparator.comparingLong(modelSize).reversed());
+        if (!added.isEmpty()) {
+            modelText(ui("models.added", "count", String.valueOf(added.size())), true);
+            ordered.addAll(0, added);
+        }
         for (String language : ordered) {
+            boolean custom = VoskModelStore.isAdded(language);
+            if (!custom && !added.isEmpty() && language.equals(ordered.get(added.size()))) {
+                modelText(ui("models.catalog"), true);
+            }
             boolean downloaded = models.vosk.isDownloaded(language);
             OfflineModels.Operation operation = models.recognition.get(language);
             String model = VoskModelStore.modelName(language);
@@ -5113,11 +5205,227 @@ public final class MainActivity extends ComponentActivity {
                 pendingVoskImport = language;
                 pick(voskPicker, "*/*");
             };
+            int rowIndex = modelForm.getChildCount();
             modelRow(language, role, downloaded, models.vosk.isBundled(language), operation,
                     models.recognitionPercent, recognitionAvailable, modelSize.applyAsLong(language),
-                    () -> models.downloadRecognition(language), () -> models.deleteRecognition(language), importFile, language);
+                    models.vosk.canDownload(language) ? () -> models.downloadRecognition(language) : null,
+                    () -> models.deleteRecognition(language), importFile, language);
+            if ((downloaded || models.vosk.isBundled(language)) && language.equals(revealVoskModel)) {
+                revealVoskModel = null;
+                View row = modelForm.getChildAt(rowIndex);
+                row.post(() -> row.requestRectangleOnScreen(new Rect(0, 0, row.getWidth(), row.getHeight())));
+            }
         }
 
+    }
+
+    private void showAddVoskModel(java.util.Map<String, Long> sizes) {
+        new PlayerAppearance.DialogBuilder(this, settings)
+                .setTitle(ui("models.add_recognition"))
+                .setItems(new String[]{ui("models.browse_catalog"), ui("models.download_url"), ui("models.import")}, (dialog, index) -> {
+                    if (index == 0) showVoskCatalog(sizes);
+                    else if (index == 1) showVoskLink();
+                    else {
+                        pendingVoskImport = "added";
+                        pick(voskPicker, "*/*");
+                    }
+                })
+                .setNegativeButton(ui("common.cancel"), null).show();
+    }
+
+    private void showVoskCatalog(java.util.Map<String, Long> sizes) {
+        List<String> keys = new ArrayList<>(VoskModelStore.CATALOG_LANGUAGES);
+        keys.addAll(VoskModelStore.largeModelKeys());
+        keys.sort(java.util.Comparator.comparing((String key) ->
+                !VoskModelStore.speechLanguage(key).equals(settings.sourceLanguage)));
+        java.util.function.ToLongFunction<String> modelSize = key -> {
+            Long bytes = sizes.get(key);
+            return bytes == null ? -1L : bytes;
+        };
+        showModelChoices(ui("models.browse_catalog"), keys, key -> {
+            String name = VoskModelStore.modelName(key);
+            String variant = name.startsWith("vosk-model-small-") ? "Vosk Small" : "Vosk Large";
+            long bytes = modelSize.applyAsLong(key);
+            return languageName(VoskModelStore.speechLanguage(key)) + " · " + variant + "\n"
+                    + name + " · " + voskInstallStatus(key) + (bytes > 0 ? " · " + storageSize(bytes) : "");
+        }, key -> confirmVoskInstall(key, null, null, modelSize.applyAsLong(key)));
+    }
+
+    private void showModelChoices(String title, List<String> keys,
+                                  java.util.function.Function<String, String> label,
+                                  java.util.function.Consumer<String> select) {
+        LinearLayout content = form();
+        EditText search = interfaceLanguageField(content, "models.search");
+        android.widget.ListView results = new android.widget.ListView(this);
+        content.addView(results, new LinearLayout.LayoutParams(-1, dp(280)));
+        List<String> visible = new ArrayList<>();
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1) {
+            @Override @NonNull public View getView(int position, View recycled, @NonNull ViewGroup parent) {
+                TextView row = (TextView) super.getView(position, recycled, parent);
+                row.setTextColor(search.getCurrentTextColor());
+                row.setTextSize(settings.textSize(14));
+                return row;
+            }
+        };
+        results.setAdapter(adapter);
+        TextView empty = new TextView(this);
+        empty.setText(ui("models.no_results"));
+        empty.setTextColor(search.getCurrentTextColor());
+        content.addView(empty);
+        results.setEmptyView(empty);
+        AlertDialog dialog = new PlayerAppearance.DialogBuilder(this, settings).setTitle(title)
+                .setView(content).setNegativeButton(ui("common.cancel"), null).create();
+        results.setOnItemClickListener((parent, row, position, id) -> {
+            dialog.dismiss();
+            select.accept(visible.get(position));
+        });
+        Runnable update = () -> {
+            String query = modelSearchText(search.getText().toString().trim());
+            visible.clear();
+            adapter.setNotifyOnChange(false);
+            adapter.clear();
+            for (String key : keys) {
+                String text = label.apply(key);
+                if (modelSearchText(text + " " + key).contains(query)) {
+                    visible.add(key);
+                    adapter.add(text);
+                }
+            }
+            adapter.notifyDataSetChanged();
+        };
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) { update.run(); }
+            @Override public void afterTextChanged(android.text.Editable text) {}
+        });
+        update.run();
+        showSheet(dialog);
+    }
+
+    private static String modelSearchText(String text) {
+        return java.text.Normalizer.normalize(text.toLowerCase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "").replace('đ', 'd');
+    }
+
+    private void inspectAddedVoskArchive(Uri uri) {
+        storageIo.execute(() -> {
+            try {
+                String root = VoskModelStore.archiveRoot(getContentResolver(), uri);
+                long bytes = -1;
+                try (android.content.res.AssetFileDescriptor file = getContentResolver().openAssetFileDescriptor(uri, "r")) {
+                    if (file != null) bytes = file.getLength();
+                } catch (java.io.IOException | RuntimeException ignored) {
+                    // Some document providers do not report package size.
+                }
+                long archiveBytes = bytes;
+                runOnUiThread(() -> {
+                    if (destroyed || session.busy) return;
+                    chooseVoskLanguage(uri, null, root, archiveBytes);
+                });
+            } catch (java.io.IOException | RuntimeException error) {
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    String reason = UiText.label("models.vosk_zip_incomplete").equals(error.getMessage())
+                            ? "models.vosk_zip_invalid_root" : "models.vosk_zip_unreadable";
+                    Toast.makeText(this, ui(reason), Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    private void importVoskArchive(String key, Uri uri) {
+        if (work.models.downloads.active()) return;
+        work.models.importVoskModel(key, getContentResolver(), uri, failure -> {
+            if (destroyed) return;
+            String message = failure == null ? ui("models.vosk_import_success", "name", VoskModelStore.modelName(key))
+                    : displayFailure(failure);
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        });
+    }
+
+    private void showVoskLink() {
+        LinearLayout form = form();
+        EditText url = interfaceLanguageField(form, "models.zip_url");
+        url.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        AlertDialog dialog = sheet(ui("models.download_url"), form).setNegativeButton(ui("common.cancel"), null)
+                .setPositiveButton(ui("common.continue"), null).create();
+        showSheet(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String address = url.getText().toString().trim();
+            Uri parsed = Uri.parse(address);
+            String name = parsed.getLastPathSegment();
+            if (!"https".equalsIgnoreCase(parsed.getScheme()) || TextUtils.isEmpty(parsed.getHost())
+                    || parsed.getUserInfo() != null || name == null || !name.toLowerCase(Locale.ROOT).endsWith(".zip")) {
+                url.setError(ui("models.zip_url"));
+                return;
+            }
+            if (VoskModelStore.keyForPackage("und", name) == null) {
+                url.setError(ui("models.vosk_invalid_name"));
+                return;
+            }
+            dialog.dismiss();
+            chooseVoskLanguage(null, address, name, -1);
+        });
+    }
+
+    private void chooseVoskLanguage(Uri archive, String address, String name, long bytes) {
+        String key = VoskModelStore.keyForPackage("und", name);
+        if (key == null) {
+            Toast.makeText(this, ui("models.vosk_invalid_name"), Toast.LENGTH_LONG).show();
+        } else if (!VoskModelStore.isAdded(key)) {
+            confirmVoskInstall(key, archive, address, bytes);
+        } else {
+            Set<String> codes = new LinkedHashSet<>(java.util.Arrays.asList(Locale.getISOLanguages()));
+            for (Locale locale : Locale.getAvailableLocales()) {
+                codes.add(locale.getLanguage());
+            }
+            codes.removeIf(code -> !code.equals(LanguageUtils.recognitionLanguage(code, null)));
+            List<String> languages = new ArrayList<>(codes);
+            languages.sort(java.util.Comparator.comparing(this::languageName,
+                    java.text.Collator.getInstance(Locale.forLanguageTag(interfaceLanguages.selected().id))));
+            showModelChoices(ui("models.choose_speech_language"), languages,
+                    code -> languageName(code) + " · " + code,
+                    code -> confirmVoskInstall(VoskModelStore.keyForPackage(code, name), archive, address, bytes));
+        }
+    }
+
+    private String voskInstallStatus(String key) {
+        VoskModelStore vosk = work.models.vosk;
+        return ui(vosk.isDownloaded(key) ? "models.downloaded"
+                : vosk.isBundled(key) ? "models.bundled" : "models.not_downloaded");
+    }
+
+    private String revealVoskModel;
+
+    private void confirmVoskInstall(String key, Uri archive, String address, long bytes) {
+        VoskModelStore vosk = work.models.vosk;
+        boolean installed = vosk.isDownloaded(key) || vosk.isBundled(key);
+        LinearLayout details = form();
+        addLabel(details, VoskModelStore.downloadPackage(key));
+        addLabel(details, languageName(VoskModelStore.speechLanguage(key)));
+        if (bytes > 0) addLabel(details, storageSize(bytes));
+        addLabel(details, voskInstallStatus(key));
+        AlertDialog dialog = sheet(ui("models.add_recognition"), details)
+                .setNegativeButton(ui("common.cancel"), null)
+                .setPositiveButton(ui(installed ? "models.view_install"
+                        : archive == null ? "models.download" : "models.import"), null).create();
+        showSheet(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            if (!installed && (session.busy || OfflineModels.pending(work.models.recognition)
+                    || work.models.downloads.active())) {
+                Toast.makeText(this, ui("models.busy"), Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (!installed && address != null && !vosk.rememberDownload(key, address)) {
+                Toast.makeText(this, ui("models.download_error"), Toast.LENGTH_LONG).show();
+                return;
+            }
+            revealVoskModel = key;
+            dialog.dismiss();
+            if (installed) renderModels();
+            else if (archive == null) work.models.downloadRecognition(key);
+            else importVoskArchive(key, archive);
+        });
     }
 
     private void renderM2mModel(OfflineModels models, M2mModelStore model) {
@@ -5538,9 +5846,11 @@ public final class MainActivity extends ComponentActivity {
                           String exportModel) {
         String name = languageName(language);
         boolean recognition = modelTab == ModelTab.RECOGNITION;
+        boolean added = recognition && VoskModelStore.isAdded(language);
         String downloadError = recognition ? work.models.recognitionErrors.get(language) : null;
         String loadError = recognition && downloaded ? work.models.vosk.loadError(language) : null;
-        String status = downloaded ? ui("models.downloaded") : bundled ? ui("models.bundled") : ui("models.not_downloaded");
+        String status = downloaded ? ui(recognition ? "models.added_ready" : "models.downloaded")
+                : bundled ? ui("models.bundled") : ui("models.not_downloaded");
         PlayerAppearance.StatusIcon icon = downloaded || bundled ? PlayerAppearance.StatusIcon.SUCCESS
                 : role.isEmpty() ? PlayerAppearance.StatusIcon.NEUTRAL : PlayerAppearance.StatusIcon.WARNING;
         if (operation != null) {
@@ -5574,7 +5884,14 @@ public final class MainActivity extends ComponentActivity {
             status += "\n" + displayFailure(importError);
             icon = PlayerAppearance.StatusIcon.ERROR;
         }
-        LinearLayout row = modelRowDetails(language, status, role, downloaded ? bytes : -1, icon);
+        if (added && operation == null && !downloaded && ("vosk:" + language).equals(work.models.downloads.model())) {
+            status = displayFailure(work.models.downloads.status());
+            icon = PlayerAppearance.StatusIcon.WORKING;
+        }
+        LinearLayout row = added
+                ? modelRowDetails(name, status, role, downloaded ? bytes : -1, icon, ui("models.vosk_engine"),
+                        VoskModelStore.downloadPackage(language), false)
+                : modelRowDetails(language, status, role, downloaded ? bytes : -1, icon);
         if ((bundled && !downloaded && importFile == null) || operation == OfflineModels.Operation.DOWNLOADING
                 || operation == OfflineModels.Operation.DELETING) return;
         boolean retry = operation == OfflineModels.Operation.DOWNLOAD_FAILED;
@@ -5583,13 +5900,17 @@ public final class MainActivity extends ComponentActivity {
         addModelStorageShortcut(downloadError);
         menu.setOnClickListener(anchor -> {
             PlayerPopupMenu popup = new PlayerPopupMenu(anchor, settings);
-            if (loadError != null) {
+            if (added) {
+                addModelMenuItem(popup, ui("models.info", "name", name), android.R.drawable.ic_menu_info_details,
+                        PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> row.getChildAt(0).performClick());
+            }
+            if (loadError != null && download != null) {
                 addModelMenuItem(popup, ui("models.redownload"), R.drawable.ic_control_download,
                         PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
                     if (!session.busy) download.run();
                     return true;
                 });
-            } else if (!downloaded && !bundled) {
+            } else if (!downloaded && !bundled && download != null) {
                 addModelDownloadItem(popup, retry, download);
             }
             if (importFile != null) {
@@ -5602,6 +5923,17 @@ public final class MainActivity extends ComponentActivity {
             if (!downloaded) {
                 popup.show();
                 return;
+            }
+            if (recognition && loadError == null) {
+                addModelMenuItem(popup, ui("models.use_next"), android.R.drawable.ic_menu_set_as,
+                        PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
+                    if (session.busy || !work.models.vosk.isDownloaded(language)) return true;
+                    work.models.vosk.preferModel(language);
+                    settings.sourceLanguage = VoskModelStore.speechLanguage(language);
+                    settings.save(this);
+                    renderModels();
+                    return true;
+                });
             }
             if (exportModel != null) {
                 addModelMenuItem(popup, ui("models.export"), android.R.drawable.ic_menu_save,
@@ -6207,7 +6539,8 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout form = form();
         List<String> codes = targetLanguages();
         settingsHeading(form, ui("settings.language"));
-        Spinner source = languages(form, ui("settings.speech_language"), SOURCE_LANGUAGES, settings.sourceLanguage);
+        List<String> speechLanguages = recognitionLanguages();
+        Spinner source = languages(form, ui("settings.speech_language"), speechLanguages, settings.sourceLanguage);
         styleLanguagePicker(source);
         addLabel(form, ui("settings.for_transcript"));
         Spinner target = languages(form, ui("settings.translate_into"), codes, settings.targetLanguage);
@@ -6242,11 +6575,16 @@ public final class MainActivity extends ComponentActivity {
         List<Integer> seconds = CaptionBufferReadiness.PREBUFFER_SECONDS;
         List<String> durations = new ArrayList<>();
         for (int duration : seconds) {
-            durations.add(ui("player.buffer_seconds", "seconds", String.valueOf(duration)));
+            durations.add(duration == CaptionBufferReadiness.WHOLE_VIDEO ? ui("player.buffer_whole_video")
+                    : ui("player.buffer_seconds", "seconds", String.valueOf(duration)));
         }
         Spinner prebuffer = selection(prebufferForm, ui("player.buffer_before_play"), durations,
                 seconds.indexOf(settings.captionPrebufferSeconds));
         styleLanguagePicker(prebuffer);
+        TextView wholeVideoHint = new TextView(this);
+        wholeVideoHint.setText(getString(R.string.text_two_lines,
+                ui("player.buffer_whole_video_hint"), ui("player.buffer_whole_video_requires_duration")));
+        prebufferForm.addView(wholeVideoHint);
         prebufferForm.setVisibility(automatic.isChecked() ? View.VISIBLE : View.GONE);
         settingsHeading(form, ui("common.preview"));
         FrameLayout preview = new FrameLayout(this);
@@ -6263,7 +6601,7 @@ public final class MainActivity extends ComponentActivity {
 
         Button save = settingsEditor(ui("settings.subtitles"), form, () -> {
             String previousTarget = settings.targetLanguage;
-            settings.sourceLanguage = SOURCE_LANGUAGES.get(source.getSelectedItemPosition());
+            settings.sourceLanguage = speechLanguages.get(source.getSelectedItemPosition());
             settings.targetLanguage = codes.get(target.getSelectedItemPosition());
             settings.subtitleSize = 12 + 2 * size.getSelectedItemPosition();
             settings.subtitleColor = colors[color.getSelectedItemPosition()];
@@ -6299,6 +6637,8 @@ public final class MainActivity extends ComponentActivity {
                 || seconds.get(prebuffer.getSelectedItemPosition()) != settings.captionPrebufferSeconds;
         languageSettingsChanged = changed;
         Runnable refresh = () -> {
+            wholeVideoHint.setVisibility(seconds.get(prebuffer.getSelectedItemPosition())
+                    == CaptionBufferReadiness.WHOLE_VIDEO ? View.VISIBLE : View.GONE);
             styleSubtitle(sample, 12 + 2 * size.getSelectedItemPosition(),
                     colors[color.getSelectedItemPosition()], backgrounds[background.getSelectedItemPosition()],
                     opacity.getProgress() * opacityStep);
@@ -8653,6 +8993,23 @@ public final class MainActivity extends ComponentActivity {
         details.addView(sizeRow);
         addFileInfo(details, "file_info.source", ui(source));
         addCopyableFileInfo(details, "file_info.address", address, "file_info.copy_address", true);
+        if ("file".equals(scheme) || "content".equals(scheme)) {
+            VideoContainingFolder folder = VideoContainingFolder.from(video, localFile);
+            if (folder != null) {
+                addCopyableFileInfo(details, "file_info.folder", folder.path,
+                        "file_info.copy_folder", true);
+            }
+            if (folder != null && folder.location != null) {
+                Button openFolder = button(row(details), ui("file_info.open_folder"),
+                        () -> openVideoContainingFolder(folder));
+                openFolder.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_file_info_folder, 0, 0, 0);
+                TextViewCompat.setCompoundDrawableTintList(openFolder, PlayerAppearance.IconRole.NEUTRAL.tint(this));
+                openFolder.setCompoundDrawablePadding(dp(PlayerAppearance.CONTROL_GAP_DP));
+            } else {
+                taskDetailText(details).setText(ui(folder == null
+                        ? "file_info.folder_unknown" : "file_info.folder_unavailable"));
+            }
+        }
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -8690,6 +9047,18 @@ public final class MainActivity extends ComponentActivity {
                 sizeRow.setVisibility(View.VISIBLE);
             });
         });
+    }
+
+    private void openVideoContainingFolder(VideoContainingFolder folder) {
+        Intent browse = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*")
+                .putExtra(DocumentsContract.EXTRA_INITIAL_URI, folder.location);
+        try {
+            folderBrowser.launch(browse);
+        } catch (android.content.ActivityNotFoundException | SecurityException ignored) {
+            Toast.makeText(this, ui("file_info.folder_unavailable"), Toast.LENGTH_SHORT).show();
+        }
     }
 
     private long videoFileSize(Uri video, File localFile) {
@@ -8742,8 +9111,17 @@ public final class MainActivity extends ComponentActivity {
             if (clipboard == null) return;
             clipboard.setPrimaryClip(android.content.ClipData.newPlainText(ui(labelKey), value));
             if (android.os.Build.VERSION.SDK_INT < 33) {
-                String copiedKey = "file_info.copy_address".equals(copyKey)
-                        ? "file_info.address_copied" : "file_info.name_copied";
+                String copiedKey;
+                switch (copyKey) {
+                    case "file_info.copy_address":
+                        copiedKey = "file_info.address_copied";
+                        break;
+                    case "file_info.copy_folder":
+                        copiedKey = "file_info.folder_copied";
+                        break;
+                    default:
+                        copiedKey = "file_info.name_copied";
+                }
                 Toast.makeText(this, ui(copiedKey), Toast.LENGTH_SHORT).show();
             }
         });
@@ -8978,7 +9356,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private boolean shouldWaitForCaptions() {
-        return hasVideo && settings.automaticCaptionBuffer && settings.captionPrebufferSeconds > 0
+        return hasVideo && settings.automaticCaptionBuffer && settings.captionPrebufferSeconds != 0
                 && (display != CueTimeline.Mode.OFF
                     || (read != CueTimeline.Mode.OFF && settings.dubbingVolume > 0));
     }
@@ -8989,7 +9367,8 @@ public final class MainActivity extends ComponentActivity {
             startBufferedPlayback();
             return;
         }
-        waitingForCaptionBuffer = true;
+        wholeVideoBufferCancelled = false;
+        beginCaptionPrebuffer();
         if (ended) seekForPlayback(player::seekToDefaultPosition);
         else sync();
     }
@@ -8998,6 +9377,29 @@ public final class MainActivity extends ComponentActivity {
         waitingForCaptionBuffer = false;
         player.play();
         sync();
+    }
+
+    private void beginCaptionPrebuffer() {
+        waitingForCaptionBuffer = true;
+        captionPrebufferProgress = -1;
+        captionPrebufferProgressAt = android.os.SystemClock.elapsedRealtime();
+        captionBufferIssue = null;
+        renderCaptionBufferNotice(ui("player.buffer_waiting"), "player.buffer_waiting");
+    }
+
+    private void playAfterCaptionBufferIssue(String issue) {
+        Toast.makeText(this, ui(issue), Toast.LENGTH_LONG).show();
+        wholeVideoBufferCancelled = true;
+        startBufferedPlayback();
+    }
+
+    private void cancelCaptionPrebuffer() {
+        if (settings.captionPrebufferSeconds == CaptionBufferReadiness.WHOLE_VIDEO) {
+            wholeVideoBufferCancelled = true;
+            session.captionBuffer.prioritize();
+            bufferedSpeech.stopPreparing();
+        }
+        pausePlayback();
     }
 
     private void pausePlayback() {
@@ -9011,7 +9413,7 @@ public final class MainActivity extends ComponentActivity {
         seekingPlayback = true;
         try {
             if (hold) {
-                waitingForCaptionBuffer = true;
+                beginCaptionPrebuffer();
                 player.pause();
             }
             seek.run();
@@ -9036,28 +9438,67 @@ public final class MainActivity extends ComponentActivity {
         if (waitingForCaptionBuffer && player.getDuration() > 0 && positionMs >= player.getDuration()) {
             waitingForCaptionBuffer = false;
         }
-        boolean pausedPrebuffer = started && !player.getPlayWhenReady() && shouldWaitForCaptions()
-                && positionMs < player.getDuration();
+        long duration = player.getDuration();
+        boolean wholeVideoSelected = settings.captionPrebufferSeconds == CaptionBufferReadiness.WHOLE_VIDEO;
+        boolean wholeVideo = wholeVideoSelected && duration > 0 && !player.isCurrentMediaItemLive();
+        boolean wholeVideoFallback = wholeVideoSelected && !wholeVideo;
+        if (waitingForCaptionBuffer && duration <= 0 && player.getPlaybackState() != Player.STATE_READY) {
+            if (android.os.SystemClock.elapsedRealtime() - captionPrebufferProgressAt
+                    >= CaptionBufferReadiness.STALL_TIMEOUT_MS) {
+                playAfterCaptionBufferIssue("player.buffer_asr_failed");
+            }
+            return;
+        }
+        if (wholeVideoFallback && player.getPlaybackState() == Player.STATE_READY) {
+            long fallbackEnd = positionMs + CaptionBufferReadiness.timedBufferMs(settings.captionPrebufferSeconds);
+            duration = player.isCurrentMediaItemLive() && duration > 0
+                    ? Math.min(duration, fallbackEnd) : fallbackEnd;
+        }
+        boolean pausedPrebuffer = !wholeVideoBufferCancelled && started && !player.getPlayWhenReady() && shouldWaitForCaptions()
+                && positionMs < duration && !wholeVideoFallback;
         boolean prebuffer = waitingForCaptionBuffer || pausedPrebuffer;
-        long aheadMs = settings.captionPrebufferSeconds * 1_000L;
+        long bufferStart = prebuffer && wholeVideo ? 0 : positionMs;
+        long aheadMs = prebuffer && wholeVideo ? duration
+                : CaptionBufferReadiness.timedBufferMs(settings.captionPrebufferSeconds);
         if (!prebuffer) aheadMs = Math.max(PlaybackCaptionBuffer.AHEAD_MS, aheadMs);
-        long horizon = Math.min(player.getDuration(), positionMs + aheadMs);
+        long horizon = Math.min(duration, bufferStart + aheadMs);
         boolean speechEnabled = read != CueTimeline.Mode.OFF && settings.dubbingVolume > 0;
         boolean needsSource = display == CueTimeline.Mode.SOURCE || (speechEnabled && read == CueTimeline.Mode.SOURCE);
         boolean needsTranslation = display == CueTimeline.Mode.TRANSLATION
                 || (speechEnabled && read == CueTimeline.Mode.TRANSLATION);
         CaptionBufferReadiness readiness = prebuffer
-                ? captionBufferReadiness(positionMs, horizon, needsTranslation, speechEnabled) : null;
+                ? captionBufferReadiness(bufferStart, horizon, needsTranslation, speechEnabled) : null;
         boolean ready = readiness != null && readiness.readyThrough >= horizon;
+        if (ready && wholeVideo) session.captionBuffer.rememberCompleteTranscript();
         if (ready && waitingForCaptionBuffer) {
             startBufferedPlayback();
             return;
+        }
+        if (prebuffer && speechEnabled && bufferedSpeech.limitReached()) {
+            session.captionBuffer.prioritize();
+            bufferedSpeech.stopPreparing();
+            captionBufferIssue = "player.buffer_speech_cache_limit";
+            renderCaptionBufferNotice(ui(captionBufferIssue), captionBufferIssue);
+            return;
+        }
+        if (waitingForCaptionBuffer) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (readiness != null && readiness.readyThrough > captionPrebufferProgress) {
+                captionPrebufferProgress = readiness.readyThrough;
+                captionPrebufferProgressAt = now;
+            }
+            String issue = captionPrebufferFailure(readiness, needsTranslation, speechEnabled,
+                    now - captionPrebufferProgressAt >= CaptionBufferReadiness.STALL_TIMEOUT_MS);
+            if (issue != null) {
+                playAfterCaptionBufferIssue(issue);
+                return;
+            }
         }
         boolean preparing = buffering || (prebuffer && !ready);
         if (preparing && currentVideo != null && !currentVideo.equals(work.transcriptMutation())
                 && (activeImprovement == null || !activeImprovement.running())) {
             VideoSession.AudioTrack track = bufferedAudioTrack();
-            session.captionBuffer.update(positionMs, player.getDuration(), aheadMs, track == null ? -1 : track.index,
+            session.captionBuffer.update(bufferStart, duration, aheadMs, track == null ? -1 : track.index,
                     captionSourceLanguage(track),
                     settings.targetLanguage, needsSource, needsTranslation);
         } else if (preparing || ready) {
@@ -9084,23 +9525,25 @@ public final class MainActivity extends ComponentActivity {
 
         boolean translatedSpeech = read == CueTimeline.Mode.TRANSLATION;
         if (settings.automaticCaptionBuffer) {
-            speech.stop();
             if (speechEnabled && !session.hasTranscriptPreview()) {
                 if (buffering) {
-                    bufferedSpeech.update(bufferedLine(cue), positionMs, settings.dubbingVolume / 100f);
+                    if (!bufferedSpeech.playWithFallback(bufferedLine(cue), positionMs,
+                            settings.dubbingVolume / 100f, speech)) showStatus(ui("voice.unavailable"));
                 } else {
+                    speech.stop();
                     bufferedSpeech.stopPlayback();
                 }
-                if (preparing && bufferedSpeech.canPrepare(positionMs, horizon)) {
-                    for (int i = session.timeline.firstEndingAfter(positionMs); i < session.cues.size(); i++) {
+                if (preparing && bufferedSpeech.canPrepare(bufferStart, horizon, wholeVideoSelected)) {
+                    for (int i = session.timeline.firstEndingAfter(bufferStart); i < session.cues.size(); i++) {
                         TranscriptCue next = session.cues.get(i);
                         if (next.startMs >= horizon) break;
-                        if (next.startMs < positionMs - BufferedCueSpeech.START_TOLERANCE_MS) continue;
+                        if (next.startMs < bufferStart - BufferedCueSpeech.START_TOLERANCE_MS) continue;
                         BufferedCueSpeech.Line line = bufferedLine(next);
                         if (line != null && bufferedSpeech.prepare(line)) break;
                     }
                 }
             } else {
+                speech.stop();
                 bufferedSpeech.stopPlayback();
             }
         } else if (session.hasTranscriptPreview() || read == CueTimeline.Mode.OFF || !player.isPlaying() || settings.dubbingVolume == 0
@@ -9111,7 +9554,8 @@ public final class MainActivity extends ComponentActivity {
                     session.targetLanguage);
             speech.update(cue, read.text(cue), language, settings.dubbingVolume / 100f, effectiveVoice(language, translatedSpeech));
         }
-        if (prebuffer) updateCaptionPrebufferNotice(positionMs, horizon, readiness, needsTranslation, speechEnabled);
+        if (prebuffer) updateCaptionPrebufferNotice(bufferStart, horizon, readiness, needsTranslation,
+                speechEnabled, wholeVideo, wholeVideoFallback);
     }
 
     private void updateCaptionBufferNotice(long position, TranscriptCue cue,
@@ -9157,8 +9601,28 @@ public final class MainActivity extends ComponentActivity {
                         || bufferedSpeech.hasPrepared(bufferedLine(cue)));
     }
 
+    private String captionPrebufferFailure(CaptionBufferReadiness readiness, boolean needsTranslation,
+                                           boolean speechEnabled, boolean stalled) {
+        TranscriptCue cue = readiness == null ? null : readiness.blockingCue;
+        if (cue != null && needsTranslation && !cue.hasTranslation()) {
+            String issue = session.captionBuffer.translationIssueFor(cue);
+            if ("player.buffer_translation_missing".equals(issue)) return issue;
+            return stalled ? "player.buffer_translation_failed" : null;
+        }
+        if (cue != null && speechEnabled) {
+            String issue = bufferedSpeech.issueFor(bufferedLine(cue));
+            if ("player.buffer_voice_missing".equals(issue)) return issue;
+            return stalled ? "player.buffer_speech_failed" : null;
+        }
+        String issue = readiness == null ? null : session.captionBuffer.recognitionIssueAt(readiness.readyThrough);
+        if ("player.buffer_asr_missing".equals(issue) || "player.buffer_source_required".equals(issue)) return issue;
+        if (session.audioTrackScanFailed) return "player.buffer_audio_unavailable";
+        return stalled ? "player.buffer_asr_failed" : null;
+    }
+
     private void updateCaptionPrebufferNotice(long position, long horizon, CaptionBufferReadiness readiness,
-                                              boolean needsTranslation, boolean speechEnabled) {
+                                              boolean needsTranslation, boolean speechEnabled, boolean wholeVideo,
+                                              boolean wholeVideoFallback) {
         captionBufferIssue = null;
         captionBufferTranslationIssue = false;
         captionBufferVoiceIssue = false;
@@ -9174,8 +9638,12 @@ public final class MainActivity extends ComponentActivity {
             }
             PlaybackCaptionBuffer buffer = session.captionBuffer;
             long readySeconds = (readiness.readyThrough - position) / 1_000;
-            progress = ui("player.buffer_progress", "ready", String.valueOf(readySeconds),
-                    "total", String.valueOf(totalSeconds));
+            progress = wholeVideo
+                    ? ui("player.buffer_whole_video_progress", "ready",
+                            SavedVideosDialog.formatPosition(readiness.readyThrough), "total",
+                            SavedVideosDialog.formatPosition(horizon))
+                    : ui("player.buffer_progress", "ready", String.valueOf(readySeconds),
+                            "total", String.valueOf(totalSeconds));
             TranscriptCue blocked = readiness.blockingCue;
             if (blocked == null) {
                 captionBufferIssue = buffer.recognitionIssueAt(readiness.readyThrough);
@@ -9196,6 +9664,7 @@ public final class MainActivity extends ComponentActivity {
             progress += "\n" + ui(captionBufferIssue);
             milestone = captionBufferIssue;
         }
+        if (wholeVideoFallback) progress += "\n" + ui("player.buffer_whole_video_fallback");
         renderCaptionBufferNotice(progress, milestone);
     }
 
@@ -9212,7 +9681,9 @@ public final class MainActivity extends ComponentActivity {
         if (!text.contentEquals(captionBufferNotice.getText())) captionBufferNotice.setText(text);
         playWithoutCaptionBuffer.setVisibility(waitingForCaptionBuffer ? View.VISIBLE : View.GONE);
         cancelCaptionBufferWait.setVisibility(waitingForCaptionBuffer ? View.VISIBLE : View.GONE);
-        boolean actionable = captionBufferIssue != null && !"player.buffer_audio_unavailable".equals(captionBufferIssue);
+        boolean actionable = captionBufferIssue != null
+                && !"player.buffer_audio_unavailable".equals(captionBufferIssue)
+                && !"player.buffer_speech_cache_limit".equals(captionBufferIssue);
         captionBufferAction.setVisibility(actionable ? View.VISIBLE : View.GONE);
         if (actionable) {
             String action = ui(isCaptionModelIssue() ? "models.manage"
@@ -9252,7 +9723,7 @@ public final class MainActivity extends ComponentActivity {
     String captionSourceLanguage(String languageTag) {
         if (!"auto".equals(settings.sourceLanguage) || languageTag == null) return settings.sourceLanguage;
         String trackLanguage = audioLanguage(languageTag);
-        for (String language : SOURCE_LANGUAGES) {
+        for (String language : recognitionLanguages()) {
             if (trackLanguage.equals(audioLanguage(language))) return language;
         }
         return settings.sourceLanguage;
@@ -9267,14 +9738,13 @@ public final class MainActivity extends ComponentActivity {
                 session.targetLanguage == null ? settings.targetLanguage : session.targetLanguage);
         if (text.isBlank() || language == null || "auto".equals(language)) return null;
         return new BufferedCueSpeech.Line(cue, text, language,
-                effectiveVoice(language, read == CueTimeline.Mode.TRANSLATION));
+                effectiveVoice(language, read == CueTimeline.Mode.TRANSLATION), AppSettings.voicePreference(this));
     }
 
     boolean canStartBufferedSpeech(TranscriptCue cue) {
         long position = player.getCurrentPosition();
         return hasVideo && settings.automaticCaptionBuffer && player.isPlaying()
                 && read != CueTimeline.Mode.OFF && settings.dubbingVolume > 0
-                && position - cue.startMs <= BufferedCueSpeech.START_TOLERANCE_MS
                 && session.timeline.at(position) == cue;
     }
 

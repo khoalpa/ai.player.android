@@ -23,9 +23,8 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** On-device translation of Telegram captions, independent of subtitle language settings. */
+/** On-device translation of Telegram captions. */
 final class TelegramPostTranslation {
-    private static final String TARGET = TranslateLanguage.VIETNAMESE;
     // Keep line breaks, visible URLs, tags, mentions and emoji sequences out of the model.
     private static final Pattern PROTECTED = Pattern.compile(
             "(?i)(?:https?://|tg://|www\\.|t\\.me/)\\S+|[#@][\\p{L}\\p{M}\\p{N}_]+"
@@ -51,18 +50,13 @@ final class TelegramPostTranslation {
         return PROTECTED.matcher(text).replaceAll(" ").codePoints().anyMatch(Character::isLetter);
     }
 
-    static boolean supports(String language) {
-        String code = supportedCode(language);
-        return code != null && !TARGET.equals(code);
-    }
-
     static String supportedCode(String language) {
         return language == null ? null : TranslateLanguage.fromLanguageTag(language);
     }
 
-    Task<Boolean> modelsReady(String source) {
+    Task<Boolean> modelsReady(String source, String target) {
         return RemoteModelManager.getInstance().getDownloadedModels(TranslateRemoteModel.class)
-                .onSuccessTask(models -> Tasks.forResult(models.contains(model(TARGET))
+                .onSuccessTask(models -> Tasks.forResult((!OfflineModels.needsTranslationModel(target) || models.contains(model(target)))
                         && (!OfflineModels.needsTranslationModel(source) || models.contains(model(source)))));
     }
 
@@ -71,8 +65,7 @@ final class TelegramPostTranslation {
     }
 
     String selectedSource(String url, String text) {
-        String source = cachedValue("source:" + url, text);
-        return supports(source) ? source : null;
+        return supportedCode(cachedValue("source:" + url, text));
     }
 
     void selectSource(String url, String text, String source) {
@@ -87,8 +80,16 @@ final class TelegramPostTranslation {
         cache.edit().putString("speech:" + url, fingerprint(text) + "\n" + language).apply();
     }
 
-    String cached(String url, String text, String source) {
-        return cachedValue(source + ":" + url, text);
+    String cached(String url, String text, String source, String target) {
+        String translation = cachedValue(translationKey(url, source, target), text);
+        if (translation == null && TranslateLanguage.VIETNAMESE.equals(target)) {
+            return cachedValue(source + ":" + url, text);
+        }
+        return translation;
+    }
+
+    private static String translationKey(String url, String source, String target) {
+        return "translation:" + target + ":" + source + ":" + url;
     }
 
     private String cachedValue(String key, String text) {
@@ -97,9 +98,9 @@ final class TelegramPostTranslation {
         return stored.startsWith(prefix) ? stored.substring(prefix.length()) : null;
     }
 
-    Task<String> translate(String url, String text, String source, boolean download) {
+    Task<String> translate(String url, String text, String source, String target, boolean download) {
         Translator translator = Translation.getClient(new TranslatorOptions.Builder()
-                .setSourceLanguage(source).setTargetLanguage(TARGET).build());
+                .setSourceLanguage(source).setTargetLanguage(target).build());
         active.add(translator);
         Task<Void> ready = download
                 ? translator.downloadModelIfNeeded(new DownloadConditions.Builder().build())
@@ -110,7 +111,8 @@ final class TelegramPostTranslation {
         }).addOnCompleteListener(result -> {
             if (active.remove(translator)) translator.close();
             if (!closed && result.isSuccessful()) {
-                cache.edit().putString(source + ":" + url, fingerprint(text) + "\n" + result.getResult())
+                cache.edit().putString(translationKey(url, source, target),
+                                fingerprint(text) + "\n" + result.getResult())
                         .remove(url).apply();
             }
         });

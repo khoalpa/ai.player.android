@@ -103,11 +103,11 @@ final class CueSpeech {
         });
     }
 
-    boolean synthesizeOffline(String text, String language, String voiceName, java.io.File file,
+    boolean synthesizeOffline(String text, String language, String voiceName,
+                              VoicePreference preference, java.io.File file,
                               Consumer<Boolean> finished) {
         if (!supports(language) || synthesisId != null) return false;
-        Voice selected = offlineVoice(language, voiceName);
-        if (selected == null || engine.setVoice(selected) != TextToSpeech.SUCCESS) return false;
+        if (!selectVoice(language, voiceName, preference, true)) return false;
         String id = "buffer-" + ++utteranceSequence;
         if (engine.synthesizeToFile(text, new Bundle(), file, id) == TextToSpeech.ERROR) return false;
         synthesisId = id;
@@ -116,22 +116,20 @@ final class CueSpeech {
     }
 
     boolean supportsOffline(String language) {
-        return supports(language) && offlineVoice(language, "") != null;
+        return supports(language) && voices(language).stream().anyMatch(voice -> !voice.isNetworkConnectionRequired());
     }
 
     boolean isInitializing() { return initializing; }
 
-    private Voice offlineVoice(String language, String voiceName) {
-        Voice selected = null;
+    private Voice preferredVoice(String language, String voiceName, VoicePreference preference, boolean offline) {
+        if (preference == VoicePreference.AUTO && (voiceName == null || voiceName.isEmpty())) return null;
+        Voice preferred = null;
         for (Voice voice : voices(language)) {
-            if (voice.isNetworkConnectionRequired()) continue;
-            if (selected == null) selected = voice;
-            if (voice.getName().equals(voiceName)) {
-                selected = voice;
-                break;
-            }
+            if (offline && voice.isNetworkConnectionRequired()) continue;
+            if (voice.getName().equals(voiceName)) return voice;
+            if (preferred == null && preference.matches(voice)) preferred = voice;
         }
-        return selected;
+        return preferred;
     }
 
     void cancelSynthesis() {
@@ -183,10 +181,7 @@ final class CueSpeech {
         lastCue = cue;
         lastText = text;
         lastLanguage = language;
-        if (offline) {
-            Voice voice = offlineVoice(language, voiceName);
-            if (voice == null || engine.setVoice(voice) != TextToSpeech.SUCCESS) return false;
-        } else if (!selectVoice(language, voiceName)) {
+        if (!selectVoice(language, voiceName, AppSettings.voicePreference(activity), offline)) {
             return false;
         }
         speak(text, volume);
@@ -198,10 +193,14 @@ final class CueSpeech {
     }
 
     void preview(String text, String language, float volume, String voiceName, Runnable completed) {
+        preview(text, language, volume, voiceName, false, completed);
+    }
+
+    void preview(String text, String language, float volume, String voiceName, boolean offline, Runnable completed) {
         stop();
         if (initializing) {
             status.accept(activity.ui("voice.initializing"));
-        } else if (!supports(language) || !selectVoice(language, voiceName)) {
+        } else if (!supports(language) || !selectVoice(language, voiceName, AppSettings.voicePreference(activity), offline)) {
             status.accept(activity.ui("voice.unavailable"));
         } else {
             utteranceCompleted = completed;
@@ -226,15 +225,11 @@ final class CueSpeech {
         return voices;
     }
 
-    Voice configuredVoice(String language, String name) {
-        if (!ready) return null;
-        if (!name.isEmpty()) {
-            for (Voice voice : voices(language)) {
-                if (name.equals(voice.getName())) return voice;
-            }
-        }
-        Voice voice = engine.getDefaultVoice();
-        return voice != null && voice.getLocale().getLanguage().equals(language) ? voice : null;
+    Voice configuredVoice(String language, String name, boolean offline) {
+        if (!selectVoice(language, name, AppSettings.voicePreference(activity), offline)) return null;
+        Voice voice = engine.getVoice();
+        return voice != null && voice.getLocale().getLanguage().equals(Locale.forLanguageTag(language).getLanguage())
+                ? voice : null;
     }
 
     String voiceDataStatus(String language) {
@@ -251,16 +246,21 @@ final class CueSpeech {
         return activity.ui("voice.unknown");
     }
 
-    private boolean selectVoice(String language, String voiceName) {
+    private boolean selectVoice(String language, String voiceName, VoicePreference preference, boolean offline) {
         Locale locale = Locale.forLanguageTag(language);
         if (!ready || engine.setLanguage(locale) < 0) return false;
-        if (voiceName == null || voiceName.isEmpty()) return true;
+        Voice preferred = preferredVoice(language, voiceName, preference, offline);
+        if (preferred != null && engine.setVoice(preferred) == TextToSpeech.SUCCESS) return true;
+        if (!offline) return true;
+        Voice languageDefault = engine.getVoice();
+        if (preference != VoicePreference.AUTO && languageDefault != null && !languageDefault.isNetworkConnectionRequired()
+                && (languageDefault.getFeatures() == null
+                || !languageDefault.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))
+                && locale.getLanguage().equals(languageDefault.getLocale().getLanguage())) return true;
         for (Voice voice : voices(language)) {
-            if (voiceName.equals(voice.getName())) {
-                return engine.setVoice(voice) == TextToSpeech.SUCCESS || engine.setLanguage(locale) >= 0;
-            }
+            if (!voice.isNetworkConnectionRequired() && engine.setVoice(voice) == TextToSpeech.SUCCESS) return true;
         }
-        return true;
+        return false;
     }
 
     private void speak(String text, float volume) {

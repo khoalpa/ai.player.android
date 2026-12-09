@@ -139,6 +139,16 @@ final class AppSettings {
                 .putString("ttsVoice." + language, voice).apply();
     }
 
+    static VoicePreference voicePreference(Context context) {
+        return VoicePreference.fromSetting(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString("ttsVoicePreference", ""));
+    }
+
+    static void saveVoicePreference(Context context, VoicePreference preference) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString("ttsVoicePreference", preference.name()).apply();
+    }
+
     int textSize(int base) {
         return base + (fontSize - 2) * 2;
     }

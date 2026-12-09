@@ -2,7 +2,7 @@
 
 AI Player phát video trên Android, tạo transcript theo câu bằng Vosk và đọc lời gốc hoặc bản dịch bằng giọng TextToSpeech của thiết bị. Sau khi cài model, ứng dụng có thể dịch ngoại tuyến theo câu bằng ML Kit hoặc M2M100.
 
-Trong ứng dụng, mở **⋮ → Hướng dẫn** để xem các bước sử dụng và xử lý sự cố.
+Trong ứng dụng, chạm biểu tượng bánh răng rồi mở **Cài đặt → Hướng dẫn** (**Settings → Help**). Mã nguồn hiện tại dùng phiên bản **0.2.0** (`versionCode = 20`).
 
 [Ủng hộ tác giả](#ủng-hộ-tác-giả)
 
@@ -89,22 +89,30 @@ Nếu gặp `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, APK đang cài và APK mới c
 ## Mở và lưu video
 
 - **Mở video → Chọn tệp trên thiết bị** để phát tệp cục bộ. Màn hình khởi động hiển thị tối đa hai video gần đây và cho phép mở lại tại vị trí đã lưu.
-- **Mở video → Tải video từ URL**. Dán liên kết HTTPS rồi chọn **Kiểm tra liên kết**. Nếu đó là trang web, AI Player dò nguồn video. Nếu chưa tìm thấy nguồn phát, chọn **Mở trang để tìm video**, phát video trên trang rồi chọn **Kiểm tra nguồn**.
+- **Mở video → Tải video từ URL**. Dán liên kết HTTPS rồi chọn **Kiểm tra liên kết**. Chọn **Phát** để xem trực tuyến hoặc **Tải video** nếu nguồn có tùy chọn lưu. Với URL trang web, chọn **Tìm video trên trang**. Nếu chưa tìm thấy nguồn phát, chọn **Mở trang để tìm video**, phát video trên trang rồi chọn **Kiểm tra nguồn**.
 - Video tải thành công xuất hiện trong **Video đã lưu**. Với luồng HLS hoặc DASH được hỗ trợ, chọn phát trong **Video trực tuyến**. Luồng dò, tải và phát qua URL yêu cầu máy chủ Internet công cộng. Nếu video nằm trong mạng nội bộ, lưu tệp vào thiết bị trước rồi mở bằng **Chọn tệp trên thiết bị**.
 - Có thể chia sẻ tệp video từ Telegram sang AI Player bằng menu chia sẻ Android. Với liên kết bài đăng Telegram, ứng dụng có thể thử tải từ bài đăng công khai hoặc dùng tài khoản Telegram qua TDLib. Khả năng tải phụ thuộc vào quyền truy cập và quyền lưu của bài đăng. Xem [luồng nhập Telegram](docs/telegram-import.md) và [tích hợp TDLib](docs/telegram-tdlib-integration.md).
 - Có thể mở liên kết `t.me`, `www.t.me` và `telegram.me` qua AI Player khi Android chuyển liên kết cho ứng dụng. Bạn cũng có thể dùng **Chia sẻ → AI Player** hoặc chọn **Mở video → Mở liên kết Telegram** rồi dán liên kết bài đăng hoặc kênh. Quản lý đăng nhập tại **Cài đặt → Tài khoản Telegram**.
 - Trong **Mở liên kết Telegram**, nhập `@username` để mở trực tiếp hoặc chọn **Tìm trên Telegram** để tìm theo từ khóa và lọc **Kênh** hoặc **Nhóm** công khai. Tìm kiếm cần kết nối tài khoản Telegram. Nếu yêu cầu hết thời gian chờ, chọn **Thử lại**.
 
-**Cài đặt → Dữ liệu và bộ nhớ → Xóa lịch sử hoạt động** cho phép xóa video gần đây cùng vị trí phát đã lưu, lịch sử liên kết Telegram hoặc cả hai. Video đã lưu, transcript, bản dịch và phiên đăng nhập Telegram vẫn được giữ.
+- Với nguồn trực tuyến tương thích có thời lượng cố định, dùng **Xuất video** để lưu cả video hoặc một đoạn dưới dạng MP4. Có thể xuất kèm tệp SRT từ các câu đã có. Khả năng cắt đoạn tùy thuộc nguồn và các mốc khung hình khóa.
+- Với tệp cục bộ, chạm tiêu đề video để mở **Thông tin tệp**. Chọn **Mở thư mục chứa tệp** nếu Android hỗ trợ hoặc sao chép đường dẫn thư mục khi có.
+- Menu **⋯** cạnh video gần đây cho phép **Xóa bản dịch** hoặc **Xóa transcript và bản dịch**. Để xóa lịch sử video và vị trí phát, lịch sử Telegram hoặc cả hai, mở **Cài đặt → Dữ liệu và bộ nhớ → Xóa lịch sử hoạt động**.
 
 ## Transcript, bản dịch và phụ đề
 
 Khi chọn **Tạo transcript** hoặc **Nhận dạng lại**, mục **Model cho lượt mới** liệt kê các model đã cài cho ngôn ngữ lời thoại. Ứng dụng chọn **Vosk Large** mặc định nếu có, hoặc **Vosk Small** nếu chỉ có Small. Thiết lập này áp dụng cho lần nhận dạng tiếp theo. Thông tin nguồn của transcript đã lưu vẫn hiển thị model từng tạo bản đó. Để cài thêm model, mở **Cài đặt → Model và giọng đọc → Nhận dạng**.
 
-1. Trong **Cài đặt → Ngôn ngữ và phụ đề**, chọn ngôn ngữ nguồn và đích. Mặc định là tiếng Nhật sang tiếng Việt. Vosk hỗ trợ nhận dạng tiếng Nhật, Anh, Việt, Hàn và Trung.
+1. Trong **Cài đặt → Ngôn ngữ và phụ đề**, chọn ngôn ngữ nguồn và đích. Mặc định là tiếng Nhật sang tiếng Anh. Vosk hỗ trợ thêm ngôn ngữ khi cài model tương ứng.
 2. Chọn **Tạo transcript** và chọn track âm thanh nếu video có nhiều track. Vosk dùng mốc thời gian của từng từ để ghép lời thoại thành câu theo dấu câu và khoảng ngắt. Với lời thoại dài, ứng dụng ưu tiên tách ở chỗ ngắt tự nhiên để phụ đề dễ đọc. Nếu đã có phụ đề theo thời gian, dùng **Nhập phụ đề (SRT/VTT)** trong menu **⋯**.
 3. Danh sách transcript trong trình phát hiển thị lời gốc theo câu. Khi có bản dịch, mỗi câu đã dịch hiển thị cả lời gốc và bản dịch. Chạm vào câu để tua đến mốc thời gian tương ứng.
-4. Cả nút **Phụ đề** và **Phát âm** đều hiển thị trạng thái **Tắt**, **Gốc** hoặc **Bản dịch**. Chạm vào từng nút để đổi chế độ. Cả hai bám theo mốc thời gian của câu. Vào **Cài đặt → Model và giọng đọc → Giọng đọc**, chọn ngôn ngữ rồi dùng **Đổi giọng** hoặc **Nghe thử**.
+4. Chạm biểu tượng CC hoặc loa để chuyển qua **Tắt → Gốc → Dịch** cho phụ đề hoặc phát âm. Trong **Cài đặt → Model và giọng đọc → Giọng đọc**, chọn **Ưu tiên giọng đọc** là **Tự động**, **Nam** hoặc **Nữ**. Chọn **Tự chọn theo ưu tiên** trong danh sách giọng của ngôn ngữ cần áp dụng, hoặc chọn một giọng cụ thể. Danh sách phụ thuộc bộ máy đọc văn bản của thiết bị.
+
+### Tự tạo phụ đề khi phát
+
+Trong **Cài đặt → Ngôn ngữ và phụ đề**, bật **Tự tạo phụ đề khi phát**. Tùy theo chế độ phụ đề và phát âm, AI Player chuẩn bị lời gốc, bản dịch hoặc giọng đọc ở vị trí đang phát. Với nguồn trực tuyến, tính năng cần đọc được âm thanh và có model phù hợp.
+
+Trong **Đệm trước khi phát**, chọn **0**, **5**, **10**, **20**, **30**, **60 giây** hoặc **Toàn bộ video**. Với mức đệm khác 0, ứng dụng có thể chuẩn bị nội dung cả khi tạm dừng. Nếu chưa biết thời lượng video, chế độ **Toàn bộ video** đệm tối đa 60 giây. Trong lúc chờ, chạm **▶** để phát ngay hoặc **×** để hủy chờ phát và tiếp tục tạm dừng.
 
 ### Dịch thủ công
 
@@ -132,7 +140,7 @@ Có thể đóng gói model nhận dạng Vosk vào APK theo [hướng dẫn mod
 
 ## Ngôn ngữ giao diện
 
-Mở **⋮ → Cài đặt → Ngôn ngữ giao diện** (**⋮ → Settings → Interface language** khi đang dùng tiếng Anh). Chạm vào **English**, **Tiếng Việt** hoặc một ngôn ngữ đã thêm để áp dụng ngay. AI Player lưu lựa chọn cho lần mở sau. Ngôn ngữ nhận dạng lời thoại, ngôn ngữ dịch và giọng đọc được thiết lập riêng.
+Mở **Cài đặt → Ngôn ngữ giao diện** (**Settings → Interface language**). Giao diện mặc định là tiếng Anh. Có thể chuyển sang tiếng Việt, tiếng Nhật, tiếng Hàn, tiếng Trung giản thể hoặc ngôn ngữ đã thêm. AI Player lưu lựa chọn cho lần mở sau. Ngôn ngữ nhận dạng lời thoại, ngôn ngữ dịch và giọng đọc được thiết lập riêng.
 
 | Thao tác | Cách thực hiện                                                                                                                                                                                                      |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -142,11 +150,13 @@ Mở **⋮ → Cài đặt → Ngôn ngữ giao diện** (**⋮ → Settings →
 | **Sửa**  | Chọn **⋮ → Sửa** với ngôn ngữ tự thêm. Với **English** hoặc **Tiếng Việt** có sẵn, chọn **Lưu thành bản sao** trước khi chỉnh sửa.                                                                                  |
 | **Xóa**  | Chọn **⋮ → Xóa** ở ngôn ngữ tự thêm và xác nhận. Nếu đang dùng ngôn ngữ đó, giao diện chuyển sang **English**.                                                                                                      |
 
-Mỗi ngôn ngữ dùng một tệp JSON UTF-8. Khi chỉnh tệp bên ngoài AI Player, giữ nguyên các khóa trong `labels` và biến chèn như `{count}`. Nhãn chưa dịch trong bộ tùy chỉnh dùng nội dung Tiếng Anh. Màn **Hướng dẫn** có nội dung Tiếng Anh và Tiếng Việt. Một số thông báo chuyên biệt vẫn hiển thị bằng tiếng Việt.
+Mỗi ngôn ngữ dùng một tệp JSON UTF-8. Khi chỉnh tệp bên ngoài AI Player, giữ nguyên các khóa trong `labels` và biến chèn như `{count}`. Nhãn chưa dịch trong bộ tùy chỉnh dùng nội dung tiếng Anh. Màn **Hướng dẫn** có nội dung ở cả năm ngôn ngữ có sẵn.
 
 ## Dữ liệu và bộ nhớ
 
 Trong **Cài đặt → Dữ liệu và bộ nhớ**, xem dung lượng còn trống, RAM khả dụng và thông tin lượt chạy Qwen gần nhất trong phiên nếu có.
+
+**Cài đặt → Khôi phục cài đặt gốc** đặt lại tùy chọn. Giao diện và ngôn ngữ đích về tiếng Anh, ngôn ngữ lời thoại về tiếng Nhật. Video, lịch sử, phụ đề đã lưu, model đã cài và phiên Telegram được giữ lại.
 
 ## Tải, cài lại và xuất model
 
@@ -158,6 +168,8 @@ Mở **Cài đặt → Model và giọng đọc**. Để tải một model, ch�
 | ---------- | --------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | **Vosk**   | Trong **Nhận dạng**, chọn **⋮ → Nhập tệp model** tại dòng ngôn ngữ tương ứng và chọn gói ZIP. | **Cài lại từ tệp** hoặc **Xuất model** (ZIP). |
 | **M2M100** | Trong **Dịch offline**, chọn **⋮ → Nhập tệp model** và chọn ZIP đã xuất hoặc các tệp rời.     | **Cài lại từ tệp** hoặc **Xuất model** (ZIP). |
+
+Để cài model Vosk ngoài danh sách ban đầu, chọn **Nhận dạng → Thêm model**. Có thể chọn từ danh mục, nhập URL HTTPS trực tiếp đến gói ZIP hoặc nhập tệp ZIP. Model bổ sung đã cài xuất hiện trong **Model đã thêm**.
 
 Sau khi chọn **Xuất model**, chọn nơi lưu tệp. Dùng tệp đã xuất để cài trên thiết bị khác hoặc cài lại trên thiết bị hiện tại. Gói ML Kit được tải qua ứng dụng.
 
@@ -191,7 +203,7 @@ Cần JDK 21, Android SDK Platform 36, Build Tools 36.0.0, NDK 28.2.13676358 và
 
 ### Kiểm tra Telegram trên thiết bị ARM64
 
-1. Mở liên kết bài công khai từ bên ngoài khi AI Player đang đóng và đang chạy. Kiểm tra màn **Nội dung Telegram**, rồi thử **Mở trong Telegram** để xác nhận trình chọn ứng dụng không đưa liên kết ngược về AI Player.
+1. Mở liên kết bài công khai từ bên ngoài khi AI Player đang đóng và khi đang chạy. Kiểm tra màn **Nội dung Telegram**, rồi mở ảnh toàn màn hình và thử chuyển sang ảnh trước hoặc sau.
 2. Đăng nhập Telegram, mở bài riêng tư có quyền truy cập và thử chuyển video của bài sang trình phát chính. Kiểm tra cả trường hợp thiếu quyền truy cập.
 3. Mở bài dài, mở rộng nội dung, bật bản dịch, cuộn xuống rồi cho Android tạo lại Activity. Kiểm tra ứng dụng mở lại bài, hiển thị bản dịch đã lưu và cuộn về vị trí cũ sau khi tải nội dung.
 
@@ -240,6 +252,8 @@ Workflow **Android build** khi chạy thủ công cũng xuất APK riêng cho th
 | `VideoWork`, `VideoWorkService`                                      | Giữ tác vụ ngoài Activity, thông báo nền, hủy và checkpoint bản dịch      |
 
 ## Tác vụ nền và khôi phục phiên
+
+Tải video, tải model, tạo transcript và dịch có thể tiếp tục khi chuyển ứng dụng. Theo dõi tiến độ hoặc hủy qua thông báo khi có.
 
 Trên màn hình chính, theo dõi tiến độ tạo transcript, dịch và cải thiện trong **Tác vụ gần đây**. Chạm biểu tượng **Xem trạng thái** để mở chi tiết hoặc biểu tượng **Hủy** để dừng khi có. Khi tác vụ hoàn tất, chạm biểu tượng **Xem kết quả** để mở lại video hoặc xem đề xuất cải thiện.
 

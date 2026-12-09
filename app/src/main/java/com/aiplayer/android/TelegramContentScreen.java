@@ -1402,7 +1402,7 @@ final class TelegramContentScreen {
         menu.setContentDescription(activity.ui("telegram.post_options"));
         menu.setOnClickListener(view -> {
             android.widget.PopupMenu popup = new android.widget.PopupMenu(activity, view);
-            if (translation != null && TelegramPostTranslation.supports(translation.source)) {
+            if (translation != null && translation.source != null) {
                 popup.getMenu().add(activity.ui("telegram.change_source")).setEnabled(!translation.busy)
                         .setOnMenuItemClickListener(item -> {
                             translation.chooseSource();
@@ -2219,6 +2219,7 @@ final class TelegramContentScreen {
 
     private final class PostTranslationControls {
         private final TelegramPublicContent.Post post;
+        private final String target;
         private final int request;
         private final View card;
         private android.widget.ImageButton voice;
@@ -2235,6 +2236,8 @@ final class TelegramContentScreen {
 
         PostTranslationControls(TelegramPublicContent.Post post, int request, View card) {
             this.post = post;
+            String configuredTarget = TelegramPostTranslation.supportedCode(settings.targetLanguage);
+            target = configuredTarget == null ? AppSettings.DEFAULT_TARGET_LANGUAGE : configuredTarget;
             this.request = request;
             this.card = card;
             card.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
@@ -2246,7 +2249,7 @@ final class TelegramContentScreen {
         }
 
         String speechLanguage() {
-            if (showingTranslation) return "vi";
+            if (showingTranslation) return target;
             if (selectedSpeechLanguage != null) return selectedSpeechLanguage;
             return source == null ? speechSource : source;
         }
@@ -2295,25 +2298,22 @@ final class TelegramContentScreen {
 
         private void setSource(String language) {
             source = language;
-            if ("vi".equals(source)) {
-                translatedPosts.remove(post.url);
-                return;
-            }
             if (source == null) {
                 translatedPosts.remove(post.url);
                 showAction(activity.ui("telegram.choose_translation"), this::chooseSource);
                 return;
             }
             menu.setVisibility(View.VISIBLE);
+            if (alreadyInTargetLanguage()) return;
             if (translatedPosts.contains(post.url)) {
-                String cached = postTranslation.cached(post.url, post.text, source);
+                String cached = postTranslation.cached(post.url, post.text, source, target);
                 if (cached != null) {
                     showTranslation(cached, true);
                     return;
                 }
                 translatedPosts.remove(post.url);
             }
-            showAction(activity.ui("telegram.translate_to_vi"), this::beginTranslation);
+            showAction(translateLabel(), this::beginTranslation);
         }
 
         void chooseSource() {
@@ -2322,15 +2322,10 @@ final class TelegramContentScreen {
 
         private void chooseSource(boolean translate) {
             if (busy || !valid(request)) return;
-            Locale vietnamese = Locale.forLanguageTag("vi");
-            java.text.Collator collator = java.text.Collator.getInstance(vietnamese);
             List<String> languages = new ArrayList<>(
                     com.google.mlkit.nl.translate.TranslateLanguage.getAllLanguages());
-            if (translate) languages.removeIf(language -> !TelegramPostTranslation.supports(language));
-            java.util.function.Function<String, String> name =
-                    language -> Locale.forLanguageTag(language).getDisplayLanguage(vietnamese);
-            languages.sort((a, b) -> collator.compare(name.apply(a), name.apply(b)));
-            String[] names = languages.stream().map(name).toArray(String[]::new);
+            languages.sort((a, b) -> activity.languageName(a).compareToIgnoreCase(activity.languageName(b)));
+            String[] names = languages.stream().map(activity::languageName).toArray(String[]::new);
             postLanguageDialog = new PlayerAppearance.DialogBuilder(activity, settings)
                     .setTitle(activity.ui("telegram.choose_source"))
                     .setSingleChoiceItems(names, languages.indexOf(translate ? source : speechLanguage()), (picker, which) -> {
@@ -2359,14 +2354,28 @@ final class TelegramContentScreen {
             PlayerAppearance.showDialog(postLanguageDialog, settings);
         }
 
+        private String translateLabel() {
+            return activity.ui("telegram.translate_to_language", "language", activity.languageName(target));
+        }
+
+        private boolean alreadyInTargetLanguage() {
+            if (!target.equals(source)) return false;
+            translatedPosts.remove(post.url);
+            busy = false;
+            postTranslationAction(action, activity.ui("telegram.already_in_language",
+                    "language", activity.languageName(target)), null);
+            return true;
+        }
+
         private void beginTranslation() {
-            String cached = postTranslation.cached(post.url, post.text, source);
+            if (alreadyInTargetLanguage()) return;
+            String cached = postTranslation.cached(post.url, post.text, source, target);
             if (cached != null) {
                 showTranslation(cached, true);
                 return;
             }
             showAction(activity.ui("task.translating"), null);
-            postTranslation.modelsReady(source).addOnCompleteListener(result -> {
+            postTranslation.modelsReady(source, target).addOnCompleteListener(result -> {
                 if (!valid(request)) return;
                 if (!result.isSuccessful()) {
                     showAction(activity.ui("telegram.translation_retry"), this::beginTranslation);
@@ -2380,7 +2389,7 @@ final class TelegramContentScreen {
 
         private void translate(boolean downloadModel) {
             showAction(downloadModel ? activity.ui("telegram.downloading_and_translating") : activity.ui("task.translating"), null);
-            postTranslation.translate(post.url, post.text, source, downloadModel).addOnCompleteListener(result -> {
+            postTranslation.translate(post.url, post.text, source, target, downloadModel).addOnCompleteListener(result -> {
                 if (!valid(request)) return;
                 if (result.isSuccessful()) {
                     showTranslation(result.getResult(), true);
@@ -2417,7 +2426,7 @@ final class TelegramContentScreen {
             } else {
                 originalLinks.setVisibility(View.GONE);
             }
-            showAction(show ? activity.ui("telegram.view_original") : activity.ui("telegram.translate_to_vi"), () -> showTranslation(translated, !show));
+            showAction(show ? activity.ui("telegram.view_original") : translateLabel(), () -> showTranslation(translated, !show));
         }
 
         private void showAction(String label, Runnable click) {

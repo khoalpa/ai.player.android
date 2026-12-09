@@ -104,7 +104,12 @@ final class InterfaceLanguages {
     Map<String, String> sourceLabels() { return english.labels; }
 
     String text(String key) {
-        return selected.labels.getOrDefault(key, english.labels.getOrDefault(key, key));
+        Pack current = selected;
+        String value = current.labels.get(key);
+        if (value != null && !value.trim().isEmpty() && !key.equals(value.trim())) return value;
+        Pack builtIn = builtIns.get(current.id);
+        if (builtIn != null && builtIn.labels.containsKey(key)) return builtIn.labels.get(key);
+        return english.labels.getOrDefault(key, key);
     }
 
     void select(Pack pack) {

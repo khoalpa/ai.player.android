@@ -87,11 +87,14 @@ final class TranscriptCache {
         }
     }
 
-    synchronized Entry readLatest(String identity, String language, List<VideoSession.AudioTrack> tracks) {
+    synchronized Entry readLatest(String identity, String language, List<VideoSession.AudioTrack> tracks,
+                                  List<String> availableModels) {
         Entry latest = null;
         long latestTime = Long.MIN_VALUE;
         String large = VoskModelStore.largeModelKey(language);
-        for (String model : java.util.Arrays.asList(language, large)) {
+        java.util.Set<String> models = new java.util.LinkedHashSet<>(java.util.Arrays.asList(language, large));
+        models.addAll(availableModels);
+        for (String model : models) {
             if (model == null) continue;
             String key = keyForIdentity(identity, model);
             if (key == null) continue;

@@ -412,7 +412,8 @@ final class VideoSession {
             extractor.release();
         }
         if (Thread.currentThread().isInterrupted()) return;
-        TranscriptCache.Entry saved = loadCache ? cache.readLatest(identity, language, result) : null;
+        TranscriptCache.Entry saved = loadCache
+                ? cache.readLatest(identity, language, result, models.vosk.availableModelKeys(language)) : null;
         String message = status;
         boolean scanFailed = failed;
         main.post(() -> {
@@ -749,6 +750,11 @@ final class VideoSession {
 
     long transcriptVersion() {
         return transcriptVersion;
+    }
+
+    void markBufferedTranscriptComplete(String modelKey) {
+        transcriptOrigin = modelKey;
+        transcriptVersion++;
     }
 
     void bufferedCuesChanged(boolean sourceChanged) {
@@ -1213,7 +1219,7 @@ final class VideoSession {
         int request = revision;
         busy = true;
         AppSettings settings = new AppSettings();
-        settings.sourceLanguage = LanguageUtils.normalizeLanguage(configuredSource, "auto");
+        settings.sourceLanguage = LanguageUtils.recognitionLanguage(configuredSource, "auto");
         if ("auto".equals(settings.sourceLanguage)) settings.sourceLanguage = sourceLanguage;
         settings.targetLanguage = target;
 

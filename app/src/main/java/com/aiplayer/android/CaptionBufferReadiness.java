@@ -4,7 +4,14 @@ import java.util.List;
 import java.util.function.Predicate;
 
 final class CaptionBufferReadiness {
-    static final List<Integer> PREBUFFER_SECONDS = List.of(0, 5, 10, 20, 30, 60);
+    static final int WHOLE_VIDEO = -1;
+    static final long STALL_TIMEOUT_MS = 30_000;
+    static final int FALLBACK_SECONDS = 60;
+    static final List<Integer> PREBUFFER_SECONDS = List.of(0, 5, 10, 20, 30, FALLBACK_SECONDS, WHOLE_VIDEO);
+
+    static long timedBufferMs(int selection) {
+        return (selection == WHOLE_VIDEO ? FALLBACK_SECONDS : selection) * 1_000L;
+    }
 
     final long readyThrough;
     final TranscriptCue blockingCue;
