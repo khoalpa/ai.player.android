@@ -10,6 +10,14 @@ import static org.junit.Assert.assertSame;
 
 public class CaptionBufferReadinessTest {
     @Test
+    public void playbackCanPrepareBeyondTheStartupThreshold() {
+        assertEquals(30_000L, CaptionBufferReadiness.timedBufferMs(30));
+        assertEquals(120_000L, CaptionBufferReadiness.playbackBufferMs(30));
+        assertEquals(180_000L, CaptionBufferReadiness.playbackBufferMs(180));
+        assertEquals(PlaybackCaptionBuffer.AHEAD_MS, CaptionBufferReadiness.playbackBufferMs(0));
+    }
+
+    @Test
     public void acceptsLongDurationsAndFallsBackForInvalidPreferences() {
         assertEquals(List.of(0, 5, 10, 20, 30, 60, CaptionBufferReadiness.WHOLE_VIDEO), CaptionBufferReadiness.PREBUFFER_SECONDS);
         assertEquals(60, CaptionBufferReadiness.prebufferSeconds(60));

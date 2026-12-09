@@ -54,6 +54,8 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     private int generation;
     private ExoPlayer player;
     private ExoPlayer preview;
+    private ExoPlayer playbackPreview;
+    private volatile boolean previewCaptures;
     private boolean secureTranscript;
     private Runnable startVideo;
     private long preloadStart;
@@ -234,6 +236,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
             main.removeCallbacks(tick);
             player.pause();
             if (preview != null) preview.pause();
+            if (playbackPreview != null) playbackPreview.pause();
         } else {
             if (preview != null) {
                 long backgroundTime = SystemClock.elapsedRealtime() - backgroundSince;
@@ -250,6 +253,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         warmSpeechFallback();
         refreshModel();
         if (started) {
+            releasePlaybackPreview();
             invalidateWork();
             clearCues();
             modelIssue = null;
@@ -283,7 +287,14 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         if (preloadControls != null) preloadControls.setVisibility(View.VISIBLE);
         var loadControl = new androidx.media3.exoplayer.DefaultLoadControl.Builder()
                 .setBufferDurationsMs(1_500, 3_500, 400, 800).build();
-        preview = new ExoPlayer.Builder(activity, new StreamingPcmRenderers(activity, this))
+        StreamingPcmRenderers.Listener previewCapture = new StreamingPcmRenderers.Listener() {
+            @Override public int captureGeneration() { return previewCaptures ? capture : 0; }
+            @Override public void pcm(int generation, byte[] mono, int rate, long startUs) {
+                StreamingCaptions.this.pcm(generation, mono, rate, startUs);
+            }
+        };
+        previewCaptures = true;
+        preview = new ExoPlayer.Builder(activity, new StreamingPcmRenderers(activity, previewCapture))
                 .setLoadControl(loadControl).build();
         preview.setTrackSelectionParameters(preview.getTrackSelectionParameters().buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
@@ -297,6 +308,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
             }
             @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
                 if (preview == preparing && !waitingAtSpeechCacheLimit) finishPreload(true);
+                if (playbackPreview == preparing) releasePlaybackPreview();
             }
         });
         preview.setMediaSource(source.get(), preloadStart > 0 ? preloadStart : C.TIME_UNSET);
@@ -309,7 +321,15 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         if (preview != null) {
             ExoPlayer preparing = preview;
             preview = null;
-            preparing.release();
+            if (play && !closed && !wholeVideoPreload && preparing.getDuration() > 0
+                    && !preparing.isCurrentMediaItemLive() && preparing.getPlayerError() == null
+                    && preparing.getCurrentTracks().isTypeSelected(C.TRACK_TYPE_AUDIO)) {
+                playbackPreview = preparing;
+                preparing.pause();
+            } else {
+                previewCaptures = false;
+                preparing.release();
+            }
             bufferedVoice.stopPreparing();
         }
         if (preloadControls != null) preloadControls.setVisibility(View.GONE);
@@ -321,17 +341,73 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         }
     }
 
+    private void releasePlaybackPreview() {
+        if (playbackPreview == null) return;
+        ExoPlayer preparing = playbackPreview;
+        playbackPreview = null;
+        previewCaptures = false;
+        preparing.release();
+    }
+
+    private void updatePlaybackPreview(long position) {
+        if (playbackPreview == null) return;
+        updatePeriodBase(playbackPreview);
+        long horizon = Math.min(playbackPreview.getDuration(), position
+                + CaptionBufferReadiness.playbackBufferMs(settings.captionPrebufferSeconds));
+        boolean prepare = player.isPlaying() && wantsRecognition() && capture != 0
+                && queuedThrough < horizon && pending.size() < MAX_PENDING_AUDIO - 2
+                && playbackPreview.getPlaybackState() != Player.STATE_ENDED;
+        playbackPreview.setPlayWhenReady(prepare);
+    }
+
+    private void seekPlaybackPreview(long position) {
+        if (playbackPreview == null) return;
+        playbackPreview.pause();
+        queuedThrough = position;
+        playbackPreview.seekTo(position);
+    }
+
     private void tick() {
         if (closed || !foreground) return;
         if (preview != null) updatePreload();
-        if (preview == null) showAt(player.getCurrentPosition());
+        if (preview == null) {
+            long position = player.getCurrentPosition();
+            updatePlaybackPreview(position);
+            showAt(position);
+        }
         if (!waitingAtSpeechCacheLimit && needsTranslation()) {
             translate(preview == null ? player.getCurrentPosition() : preloadStart);
         }
         if (preview == null) {
-            updateStatus(playbackStatus());
+            String message = playbackStatus();
+            String progress = playbackProgress();
+            updateStatus(progress == null ? message : message == null ? progress : progress + "\n" + message);
         }
         main.postDelayed(tick, 100);
+    }
+
+    private String playbackProgress() {
+        long duration = player.getDuration();
+        long position = player.getCurrentPosition();
+        if (!settings.automaticCaptionBuffer || settings.captionPrebufferSeconds == 0
+                || !player.getPlayWhenReady() || !wantsRecognition() || duration <= position) return null;
+        boolean whole = wholeVideoPreload && !player.isCurrentMediaItemLive();
+        long start = whole ? 0 : position;
+        long horizon = whole ? duration : Math.min(duration,
+                position + CaptionBufferReadiness.playbackBufferMs(settings.captionPrebufferSeconds));
+        var coverage = recognizedAudio.floorEntry(start + 2);
+        long recognizedEnd = coverage == null ? start : Math.max(start, coverage.getValue());
+        boolean voiceEnabled = voice != CueTimeline.Mode.OFF && settings.dubbingVolume > 0;
+        CaptionBufferReadiness readiness = CaptionBufferReadiness.evaluate(start, horizon, recognizedEnd,
+                cues, timeline, needsTranslation(), cue -> !voiceEnabled
+                        || cue.startMs < position - BufferedCueSpeech.START_TOLERANCE_MS
+                        || bufferedVoice.hasPrepared(bufferedLine(cue)));
+        if (!whole) return activity.ui("player.buffer_playback", "seconds",
+                Long.toString((readiness.readyThrough - start) / 1000));
+        if (readiness.readyThrough >= horizon) return activity.ui("player.buffer_whole_video_complete");
+        return activity.ui("player.buffer_whole_video_buffered", "ready",
+                SavedVideosDialog.formatPosition(readiness.readyThrough), "total",
+                SavedVideosDialog.formatPosition(horizon));
     }
 
     private String playbackStatus() {
@@ -463,7 +539,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
 
     private BufferedCueSpeech.Line bufferedLine(TranscriptCue cue) {
         String text = voice.text(cue);
-        if (text.isBlank()) return null;
+        if (TextChecks.isBlank(text)) return null;
         String language = voice.speechLanguage(cue, source, settings.targetLanguage);
         return language == null ? null : new BufferedCueSpeech.Line(
                 cue, text, language, AppSettings.voice(activity, java.util.Locale.forLanguageTag(language).getLanguage()),
@@ -471,7 +547,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     }
 
     private void showAt(long position) {
-        updatePeriodBase(player);
+        if (playbackPreview == null) updatePeriodBase(player);
         TranscriptCue current = timeline.at(position);
         TranscriptCue display = current;
         if (display == null) {
@@ -503,7 +579,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     }
 
     private void prepareUpcomingVoice(long position) {
-        long horizon = position + PlaybackCaptionBuffer.AHEAD_MS;
+        long horizon = position + CaptionBufferReadiness.playbackBufferMs(settings.captionPrebufferSeconds);
         if (!bufferedVoice.canPrepare(position, horizon, wholeVideoPreload)) return;
         for (int i = timeline.firstEndingAfter(position); i < cues.size(); i++) {
             TranscriptCue cue = cues.get(i);
@@ -538,18 +614,19 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                 && player.isPlaying() ? 0f : settings.sourceVolume / 100f);
     }
 
-    @Override public int captureGeneration() { return capture; }
+    @Override public int captureGeneration() { return previewCaptures ? 0 : capture; }
 
     @Override public void pcm(int generation, byte[] mono, int rate, long startUs) {
         main.post(() -> {
             if (closed || capture != generation || model == null) return;
             long startMs = Math.max(0, startUs / 1000 + periodBaseMs);
             Audio audio = new Audio(generation, mono, rate, startMs);
+            queuedThrough = Math.max(queuedThrough, audio.endMs());
             var covered = recognizedAudio.floorEntry(startMs);
             if (preview == null && covered != null && covered.getValue() >= audio.endMs()) return;
-            if (preview == null && pending.size() >= MAX_PENDING_AUDIO) pending.removeFirst();
-            queuedThrough = Math.max(queuedThrough, audio.endMs());
+            if (!previewCaptures && pending.size() >= MAX_PENDING_AUDIO) pending.removeFirst();
             if (preview != null && pending.size() >= MAX_PENDING_AUDIO - 2) preview.pause();
+            if (playbackPreview != null && pending.size() >= MAX_PENDING_AUDIO - 2) playbackPreview.pause();
             pending.addLast(audio);
             recognize();
         });
@@ -573,7 +650,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                     markRecognized(audio.startMs, audio.endMs());
                     int previousSize = cues.size();
                     for (TranscriptCue cue : result) {
-                        if (cue.sourceText.isBlank()) continue;
+                        if (TextChecks.isBlank(cue.sourceText)) continue;
                         int index = timeline.firstEndingAfter(cue.startMs);
                         if (index < cues.size() && cues.get(index).startMs < cue.endMs) continue;
                         cues.add(index, cue);
@@ -645,7 +722,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         translationBusy = true;
         active.translateCues(config, input, input, new TranslationClient.Callback() {
             @Override public void onTranslated(int index, String text) {
-                if (translator != active || text == null || text.isBlank()) return;
+                if (translator != active || text == null || TextChecks.isBlank(text)) return;
                 TranscriptCue cue = batch.get(index);
                 translationIssue = null;
                 if (!cue.hasTranslation()) untranslatedCount--;
@@ -694,6 +771,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         if (!detected.equals(source)) {
             invalidateWork();
             clearCues();
+            seekPlaybackPreview(player.getCurrentPosition());
             source = detected;
             refreshModel();
         }
@@ -715,6 +793,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     @Override public void onPositionDiscontinuity(Player.PositionInfo old, Player.PositionInfo position, int reason) {
         if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
             invalidateWork();
+            seekPlaybackPreview(position.positionMs);
             bufferedVoice.prioritizeAfterSeek(position.positionMs, timeline.at(position.positionMs));
             updateCapture();
         }
@@ -746,6 +825,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         outputTarget = Long.MIN_VALUE;
         recognitionFailed = false;
         if (!wantsRecognition()) invalidateWork();
+        else if (capture == 0) seekPlaybackPreview(player.getCurrentPosition());
         refreshModel();
         modeLabels();
     }
@@ -940,6 +1020,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         closed = true;
         main.removeCallbacks(tick);
         finishPreload(false);
+        releasePlaybackPreview();
         invalidateWork();
         if (player != null) player.removeListener(this);
         bufferedVoice.close();

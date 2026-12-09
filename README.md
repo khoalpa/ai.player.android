@@ -108,9 +108,9 @@ Khi chọn **Tạo transcript** hoặc **Nhận dạng lại**, mục **Model ch
 3. Danh sách transcript trong trình phát hiển thị lời gốc theo câu. Khi có bản dịch, mỗi câu đã dịch hiển thị cả lời gốc và bản dịch. Chạm vào câu để tua đến mốc thời gian tương ứng.
 4. Chạm biểu tượng CC hoặc loa để chuyển qua **Tắt → Gốc → Dịch** cho phụ đề hoặc phát âm. Trong **Cài đặt → Model và giọng đọc → Giọng đọc**, chọn **Ưu tiên giọng đọc** là **Tự động**, **Nam** hoặc **Nữ**. Chọn **Tự chọn theo ưu tiên** trong danh sách giọng của ngôn ngữ cần áp dụng, hoặc chọn một giọng cụ thể. Danh sách phụ thuộc bộ máy đọc văn bản của thiết bị.
 
-### Tự tạo phụ đề khi phát
+### Tự tạo phụ đề và dịch khi phát
 
-Trong **Cài đặt → Ngôn ngữ và phụ đề**, bật **Tự tạo phụ đề khi phát**. Tùy theo chế độ phụ đề và phát âm, AI Player chuẩn bị lời gốc, bản dịch hoặc giọng đọc ở vị trí đang phát. Với nguồn trực tuyến, tính năng cần đọc được âm thanh và có model phù hợp.
+Trong **Cài đặt → Ngôn ngữ và phụ đề**, bật **Tự tạo phụ đề và dịch khi phát**. Tùy theo chế độ phụ đề và phát âm, AI Player chuẩn bị lời gốc, bản dịch hoặc giọng đọc ở vị trí đang phát. Với nguồn trực tuyến, tính năng cần đọc được âm thanh và có model phù hợp.
 
 Trong **Đệm trước khi phát**, chọn **0**, **5**, **10**, **20**, **30**, **60 giây** hoặc **Toàn bộ video**. Với mức đệm khác 0, ứng dụng có thể chuẩn bị nội dung cả khi tạm dừng. Nếu chưa biết thời lượng video, chế độ **Toàn bộ video** đệm tối đa 60 giây. Trong lúc chờ, chạm **▶** để phát ngay hoặc **×** để hủy chờ phát và tiếp tục tạm dừng.
 

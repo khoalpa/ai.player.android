@@ -251,7 +251,7 @@ final class PlaybackCaptionBuffer {
         for (int i = session.timeline.firstEndingAfter(position); i < session.cues.size(); i++) {
             TranscriptCue cue = session.cues.get(i);
             if (cue.startMs >= horizon) break;
-            if (cue.endMs <= position || cue.hasTranslation() || cue.sourceText.isBlank()) continue;
+            if (cue.endMs <= position || cue.hasTranslation() || TextChecks.isBlank(cue.sourceText)) continue;
             original.add(cue);
             input.add(cue.copy());
         }
@@ -267,7 +267,7 @@ final class PlaybackCaptionBuffer {
         translationIssue = null;
         client.translateCues(config, input, input, new TranslationClient.Callback() {
             @Override public void onTranslated(int index, String text) {
-                if (activeTranslation != client || session.busy || text == null || text.isBlank()
+                if (activeTranslation != client || session.busy || text == null || TextChecks.isBlank(text)
                         || (session.targetLanguage != null && !language.equals(session.targetLanguage))) return;
                 TranscriptCue cue = original.get(index);
                 if (!session.cues.contains(cue) || cue.hasTranslation()

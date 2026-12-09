@@ -375,7 +375,7 @@ final class OnlineVideoExport {
         if (!saved || closed) {
             discard(active, leftover != null ? activity.ui("export.partial_file", "name", leftover)
                     : closed || active.cancelled ? null : ui("export.failed"));
-        } else if (!active.writingSubtitles && active.srt != null && !active.srt.isBlank()) {
+        } else if (!active.writingSubtitles && active.srt != null && !TextChecks.isBlank(active.srt)) {
             active.file.delete();
             active.writingSubtitles = true;
             active.choosing = true;

@@ -983,7 +983,7 @@ final class ContextTranslationClient implements AutoCloseable {
     }
 
     static String relevantGlossary(String glossary, String source, int maxEntries) {
-        if (glossary == null || glossary.isBlank() || maxEntries <= 0) return "";
+        if (glossary == null || TextChecks.isBlank(glossary) || maxEntries <= 0) return "";
         String lowerSource = source.toLowerCase(Locale.ROOT);
         List<String> sourceTerms = java.util.Arrays.asList(WORD_SEPARATOR.split(lowerSource));
         StringBuilder selected = new StringBuilder();

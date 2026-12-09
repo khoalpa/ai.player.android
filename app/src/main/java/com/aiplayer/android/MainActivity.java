@@ -9450,7 +9450,10 @@ public final class MainActivity extends ComponentActivity {
             return;
         }
         if (wholeVideoFallback && player.getPlaybackState() == Player.STATE_READY) {
-            long fallbackEnd = positionMs + CaptionBufferReadiness.timedBufferMs(settings.captionPrebufferSeconds);
+            long fallbackMs = waitingForCaptionBuffer
+                    ? CaptionBufferReadiness.timedBufferMs(settings.captionPrebufferSeconds)
+                    : CaptionBufferReadiness.playbackBufferMs(settings.captionPrebufferSeconds);
+            long fallbackEnd = positionMs + fallbackMs;
             duration = player.isCurrentMediaItemLive() && duration > 0
                     ? Math.min(duration, fallbackEnd) : fallbackEnd;
         }
@@ -9460,7 +9463,7 @@ public final class MainActivity extends ComponentActivity {
         long bufferStart = prebuffer && wholeVideo ? 0 : positionMs;
         long aheadMs = prebuffer && wholeVideo ? duration
                 : CaptionBufferReadiness.timedBufferMs(settings.captionPrebufferSeconds);
-        if (!prebuffer) aheadMs = Math.max(PlaybackCaptionBuffer.AHEAD_MS, aheadMs);
+        if (!prebuffer) aheadMs = CaptionBufferReadiness.playbackBufferMs(settings.captionPrebufferSeconds);
         long horizon = Math.min(duration, bufferStart + aheadMs);
         boolean speechEnabled = read != CueTimeline.Mode.OFF && settings.dubbingVolume > 0;
         boolean needsSource = display == CueTimeline.Mode.SOURCE || (speechEnabled && read == CueTimeline.Mode.SOURCE);
@@ -9506,7 +9509,8 @@ public final class MainActivity extends ComponentActivity {
             bufferedSpeech.stopPreparing();
         }
         TranscriptCue cue = session.timeline.at(positionMs);
-        if (!prebuffer) updateCaptionBufferNotice(positionMs, cue, needsSource, needsTranslation);
+        if (!prebuffer) updateCaptionBufferNotice(positionMs, horizon, cue, needsSource, needsTranslation,
+                speechEnabled, wholeVideo);
         if (transcriptPanel.isShown()) {
             int current = cue == null ? -1 : session.cues.indexOf(cue);
             if (current != activeRow) {
@@ -9558,8 +9562,9 @@ public final class MainActivity extends ComponentActivity {
                 speechEnabled, wholeVideo, wholeVideoFallback);
     }
 
-    private void updateCaptionBufferNotice(long position, TranscriptCue cue,
-                                           boolean needsSource, boolean needsTranslation) {
+    private void updateCaptionBufferNotice(long position, long horizon, TranscriptCue cue,
+                                           boolean needsSource, boolean needsTranslation,
+                                           boolean speechEnabled, boolean wholeVideo) {
         captionBufferIssue = null;
         captionBufferVoiceIssue = false;
         String label = null;
@@ -9582,7 +9587,29 @@ public final class MainActivity extends ComponentActivity {
             }
         }
         if (captionBufferIssue != null) label = captionBufferIssue;
-        renderCaptionBufferNotice(label == null ? null : ui(label), label);
+        String message = label == null ? null : ui(label);
+        if (settings.automaticCaptionBuffer && settings.captionPrebufferSeconds != 0
+                && player.getPlayWhenReady() && (needsSource || needsTranslation)) {
+            long start = wholeVideo ? 0 : position;
+            long end = wholeVideo ? duration : horizon;
+            // Speech for elapsed cues can be pruned as the playhead advances.
+            CaptionBufferReadiness progress = captionBufferReadiness(start, end, needsTranslation,
+                    speechEnabled, position);
+            if (progress != null) {
+                String progressLabel = wholeVideo ? "player.buffer_whole_video_buffered" : "player.buffer_playback";
+                String progressText = wholeVideo
+                        ? ui(progressLabel, "ready", SavedVideosDialog.formatPosition(progress.readyThrough),
+                                "total", SavedVideosDialog.formatPosition(end))
+                        : ui(progressLabel, "seconds", Long.toString(Math.max(0, progress.readyThrough - start) / 1000));
+                if (wholeVideo && progress.readyThrough >= end) {
+                    progressLabel = "player.buffer_whole_video_complete";
+                    progressText = ui(progressLabel);
+                }
+                message = message == null ? progressText : progressText + "\n" + message;
+                if (label == null) label = progressLabel;
+            }
+        }
+        renderCaptionBufferNotice(message, label);
     }
 
     private String captionBufferTranscriptBlocker() {
@@ -9594,10 +9621,16 @@ public final class MainActivity extends ComponentActivity {
 
     private CaptionBufferReadiness captionBufferReadiness(long position, long horizon,
                                                            boolean needsTranslation, boolean speechEnabled) {
+        return captionBufferReadiness(position, horizon, needsTranslation, speechEnabled, position);
+    }
+
+    private CaptionBufferReadiness captionBufferReadiness(long position, long horizon,
+                                                           boolean needsTranslation, boolean speechEnabled,
+                                                           long speechPosition) {
         if (horizon <= position || captionBufferTranscriptBlocker() != null) return null;
         return CaptionBufferReadiness.evaluate(position, horizon,
                 session.captionBuffer.recognizedThrough(position, horizon), session.cues, session.timeline,
-                needsTranslation, cue -> !speechEnabled || cue.startMs < position - BufferedCueSpeech.START_TOLERANCE_MS
+                needsTranslation, cue -> !speechEnabled || cue.startMs < speechPosition - BufferedCueSpeech.START_TOLERANCE_MS
                         || bufferedSpeech.hasPrepared(bufferedLine(cue)));
     }
 
@@ -9731,12 +9764,12 @@ public final class MainActivity extends ComponentActivity {
 
     private BufferedCueSpeech.Line bufferedLine(TranscriptCue cue) {
         String text = read.text(cue);
-        if (text.isBlank()) return null;
+        if (TextChecks.isBlank(text)) return null;
         String source = session.sourceLanguage == null
                 ? captionSourceLanguage(bufferedAudioTrack()) : session.sourceLanguage;
         String language = read.speechLanguage(cue, source,
                 session.targetLanguage == null ? settings.targetLanguage : session.targetLanguage);
-        if (text.isBlank() || language == null || "auto".equals(language)) return null;
+        if (TextChecks.isBlank(text) || language == null || "auto".equals(language)) return null;
         return new BufferedCueSpeech.Line(cue, text, language,
                 effectiveVoice(language, read == CueTimeline.Mode.TRANSLATION), AppSettings.voicePreference(this));
     }

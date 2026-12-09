@@ -920,7 +920,7 @@ final class VideoSession {
         List<ContextTranslationDraft.Row> applicable = new ArrayList<>();
         for (ContextTranslationDraft.Row row : draft.rows) {
             String choice = choices.get(row);
-            if (choice != null && !choice.isBlank() && row.matches(cues)) applicable.add(row);
+            if (choice != null && !TextChecks.isBlank(choice) && row.matches(cues)) applicable.add(row);
         }
         if (applicable.isEmpty()) return false;
         java.util.Set<Integer> affectedIndices = new java.util.HashSet<>();
@@ -1565,7 +1565,7 @@ final class VideoSession {
         for (int i = 0; i < rows.size(); i++) {
             ContextTranslationDraft.Row row = rows.get(i);
             String text = results.get(i);
-            if (text == null || text.isBlank()) continue;
+            if (text == null || TextChecks.isBlank(text)) continue;
             if (contextual) completed++;
             if ((!row.contextual || contextual)
                     && (!text.equals(row.text) || contextual != row.contextual)) {
