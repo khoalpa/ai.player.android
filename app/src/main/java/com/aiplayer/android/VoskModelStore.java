@@ -174,13 +174,13 @@ final class VoskModelStore {
         executor.execute(() -> downloadAndOpen(spec, modelDir, callback));
     }
 
-    void download(String language, Callback callback, Runnable finished) {
+    void download(String language, android.net.Network network, Callback callback, Runnable finished) {
         ModelSpec spec = specFor(language);
         executor.execute(() -> {
             try {
                 File directory = readableModelDir(spec.assetName);
                 if (isModelReady(directory) && loadError(language) == null) openModel(directory, spec.assetName, callback, "disk");
-                else downloadAndOpen(spec, modelDir(spec.assetName), callback);
+                else downloadAndOpen(spec, modelDir(spec.assetName), callback, network);
             } finally {
                 finished.run();
             }
@@ -194,6 +194,10 @@ final class VoskModelStore {
     }
 
     private void downloadAndOpen(ModelSpec spec, File modelDir, Callback callback) {
+        downloadAndOpen(spec, modelDir, callback, null);
+    }
+
+    private void downloadAndOpen(ModelSpec spec, File modelDir, Callback callback, android.net.Network network) {
         if (callback.isCancelled()) return;
         callback.onModelStage(null);
         File tempDir = new File(modelDir.getParentFile(), modelDir.getName() + ".tmp");
@@ -205,7 +209,7 @@ final class VoskModelStore {
             deleteRecursive(tempDir);
             java.nio.file.Files.createDirectories(tempDir.toPath());
             URL url = new URL(spec.url);
-            conn = (HttpURLConnection) url.openConnection();
+            conn = (HttpURLConnection) (network == null ? url.openConnection() : network.openConnection(url));
             activeDownload = callback;
             activeConnection = conn;
             checkCancelled(callback);

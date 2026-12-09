@@ -70,17 +70,52 @@ final class OriginalAudioCaptionGenerator {
             return;
         }
         Timing timing = new Timing();
+        withModel(sourceLanguage, stopMs == Long.MAX_VALUE, callback, (model, source) ->
+                recognize(videoUri, audioTrack, model, callback, timing, source, startMs, stopMs));
+    }
+
+    void generatePcm(byte[] mono, int sampleRate, long startMs, String sourceLanguage, Callback callback) {
+        withModel(sourceLanguage, false, callback, (model, source) -> {
+            List<TranscriptCue> cues = new ArrayList<>();
+            SpokenSentences sentences = new SpokenSentences(cues);
+            AudioTimestampMap timestamps = new AudioTimestampMap();
+            long endMs = startMs + (mono.length / 2L) * 1000 / sampleRate;
+            try (Recognizer recognizer = new Recognizer(model, sampleRate)) {
+                recognizer.setWords(true);
+                int blockBytes = Math.max(2, sampleRate / 5 * 2);
+                byte[] block = new byte[blockBytes];
+                for (int offset = 0; offset < mono.length && !callback.isCancelled(); offset += blockBytes) {
+                    int count = Math.min(block.length, mono.length - offset);
+                    System.arraycopy(mono, offset, block, 0, count);
+                    long timeUs = startMs * 1000 + (offset / 2L) * 1_000_000 / sampleRate;
+                    timestamps.append(timeUs, count / 2, sampleRate);
+                    if (recognizer.acceptWaveForm(block, count)) {
+                        addResult(sentences, recognizer.getResult(), endMs, timestamps);
+                    }
+                }
+                if (callback.isCancelled()) return;
+                addResult(sentences, recognizer.getFinalResult(), endMs, timestamps);
+                sentences.finish();
+                callback.onFinished(cues, "");
+            } catch (java.io.IOException | RuntimeException error) {
+                if (!callback.isCancelled()) callback.onFailed(UiText.label("player.buffer_asr_failed"));
+            }
+        });
+    }
+
+    private void withModel(String sourceLanguage, boolean allowDownload, Callback callback,
+                           java.util.function.BiConsumer<Model, String> recognize) {
         String key = modelStore.modelKey(sourceLanguage);
         executor.execute(() -> {
             if (callback.isCancelled()) return;
             long deletionVersion = modelStore.deletionVersion();
             if (key.equals(cachedKey) && cachedDeletionVersion == deletionVersion) {
                 callback.onModelStage("Nhận dạng");
-                recognize(videoUri, audioTrack, cachedModel, callback, timing, "memory", startMs, stopMs);
+                recognize.accept(cachedModel, "memory");
                 return;
             }
             releaseModel();
-            modelStore.prepare(sourceLanguage, stopMs == Long.MAX_VALUE, new VoskModelStore.Callback() {
+            modelStore.prepare(sourceLanguage, allowDownload, new VoskModelStore.Callback() {
                 @Override
                 public boolean isCancelled() {
                     return callback.isCancelled();
@@ -99,7 +134,7 @@ final class OriginalAudioCaptionGenerator {
                             cachedKey = key;
                             cachedDeletionVersion = deletionVersion;
                             callback.onModelStage("Nhận dạng");
-                            recognize(videoUri, audioTrack, model, callback, timing, source, startMs, stopMs);
+                            recognize.accept(model, source);
                         });
                     } catch (RejectedExecutionException ex) {
                         model.close();

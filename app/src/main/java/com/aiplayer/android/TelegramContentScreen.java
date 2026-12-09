@@ -238,13 +238,13 @@ final class TelegramContentScreen {
             field.setSelection(field.length());
         });
         input.content().addView(row, new LinearLayout.LayoutParams(-1, -2));
-        input.addAction(activity.ui("telegram.search_public"), R.drawable.ic_telegram_search, true, () -> {
+        Button open = input.addAction(activity.ui("telegram.account_open_link"), R.drawable.ic_control_telegram,
+                true, () -> openInput(draft.trim(), field));
+        open.setEnabled(!draft.trim().isEmpty());
+        input.addAction(activity.ui("telegram.search_public"), R.drawable.ic_telegram_search, false, () -> {
             String value = draft.trim();
             new PublicSearchScreen(isSearchQuery(value) ? value : "").show();
         });
-        Button open = input.addAction(activity.ui("telegram.account_open_link"), R.drawable.ic_control_telegram,
-                false, () -> openInput(draft.trim(), field));
-        open.setEnabled(!draft.trim().isEmpty());
         input.addAction(activity.ui("telegram.link_history"), R.drawable.ic_control_library, false,
                 () -> showHistory(this::input, 0));
         field.addTextChangedListener(new android.text.TextWatcher() {
@@ -613,7 +613,7 @@ final class TelegramContentScreen {
                 }
             }
         });
-        LinearLayout body = column();
+        LinearLayout body = link.isPublicPost() ? column(16) : column();
         scroll.addView(body);
         scroll.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
             if (contentScroll != scroll || scroll.getHeight() == 0) return;
@@ -671,18 +671,17 @@ final class TelegramContentScreen {
             loadPrivateChannel(link, content, request);
         } else if (link.isInvite()) {
             showInvite(link, content, request);
-        } else if (link.isPublicPost() || link.channel != null || link.isBotProfile()) {
+        } else if (link.isPublicPost()) {
+            label(content, activity.ui("telegram.loading"));
+            loadPublicPostPreview(link, content, request, back);
+        } else if (link.channel != null || link.isBotProfile()) {
             label(content, activity.ui("telegram.loading"));
             jobs.add(network.submit(() -> {
                 try {
                     TelegramPublicContent result = TelegramPublicContent.load(link);
                     activity.runOnUiThread(() -> {
                         if (!valid(request)) return;
-                        if (link.isPublicPost() && result.posts.isEmpty()) {
-                            showPublicPostUnavailable(link, content, request, back);
-                        } else {
-                            render(link, content, result, request);
-                        }
+                        render(link, content, result, request);
                     });
                 } catch (Exception failure) {
                     activity.runOnUiThread(() -> {
@@ -691,10 +690,7 @@ final class TelegramContentScreen {
                             render(link, content, new TelegramPublicContent(), request);
                             return;
                         }
-                        if (link.isPublicPost()) {
-                            showPublicPostUnavailable(link, content, request, back);
-                            return;
-                        }
+
                         content.removeAllViews();
                         label(content, activity.ui("telegram.preview_failed"));
                         addTelegramOpenActions(content, activity.ui("common.retry"), link, () -> {
@@ -723,19 +719,37 @@ final class TelegramContentScreen {
         }
     }
 
+    private void loadPublicPostPreview(TelegramLink link, LinearLayout body, int request, Runnable back) {
+        jobs.add(network.submit(() -> {
+            TelegramPublicContent preview;
+            try {
+                preview = TelegramPublicContent.load(link);
+            } catch (Exception failure) {
+                preview = null;
+            }
+            TelegramPublicContent result = preview;
+            activity.runOnUiThread(() -> {
+                if (!valid(request)) return;
+                if (result == null || result.posts.isEmpty()) showPublicPostUnavailable(link, body, request, back);
+                else render(link, body, result, request);
+            });
+        }));
+    }
+
     private void showPublicPostUnavailable(TelegramLink link, LinearLayout body, int request, Runnable back) {
         body.removeAllViews();
         label(body, activity.ui("telegram.preview_failed"));
-        addResumeFallback(body, back);
-        addTelegramOpenActions(body, activity.ui("common.retry"), link, () -> {
-            if (resumedPosition != null) resumeReading(resumedPosition, back);
-            else {
-                PublicSearchScreen search = returnSearch;
-                open(link, back);
-                returnSearch = search;
-            }
-        });
-        action(body, connected() ? activity.ui("telegram.load_with_account") : activity.ui("telegram.connect_account"), () -> {
+
+        FrameLayout retryRow = new FrameLayout(activity);
+        Button retry = previewAction("common.retry", R.drawable.ic_control_refresh, PlayerAppearance.ButtonRole.PRIMARY);
+        retryRow.addView(retry, new FrameLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams retryParams = new LinearLayout.LayoutParams(-1, -2);
+        retryParams.topMargin = dp(16);
+        body.addView(retryRow, retryParams);
+
+        Button account = previewAction(connected() ? "telegram.load_with_account" : "telegram.connect_account",
+                R.drawable.ic_control_account, PlayerAppearance.ButtonRole.SECONDARY);
+        addPreviewAction(body, account, 8, () -> {
             if (!valid(request)) return;
             if (connected()) {
                 loadAccount(link, body, request);
@@ -744,6 +758,63 @@ final class TelegramContentScreen {
                 login.run();
             }
         });
+        Button latest = previewAction("telegram.reading_latest", R.drawable.ic_telegram_history_post,
+                PlayerAppearance.ButtonRole.UTILITY);
+        addPreviewAction(body, latest, 16, () -> {
+            String channel = resumedPosition == null ? "https://t.me/" + link.channel : resumedPosition.channel;
+            open(channel, back != null ? back : readingBack != null ? readingBack : this::input);
+        });
+        Button external = previewAction("telegram.open_external", R.drawable.ic_control_open,
+                PlayerAppearance.ButtonRole.UTILITY);
+        addPreviewAction(body, external, 8, () -> activity.openTelegramPost(link.source.url));
+
+        retry.setOnClickListener(view -> {
+            if (!valid(request) || !retry.isEnabled()) return;
+            retry.setEnabled(false);
+            account.setEnabled(false);
+            latest.setEnabled(false);
+            external.setEnabled(false);
+            retry.setPadding(dp(36), dp(8), dp(36), dp(8));
+            retry.setText(activity.ui("telegram.loading"));
+            android.widget.ProgressBar progress = new android.widget.ProgressBar(activity, null,
+                    android.R.attr.progressBarStyleSmall);
+            progress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            FrameLayout.LayoutParams progressParams = new FrameLayout.LayoutParams(dp(18), dp(18),
+                    Gravity.START | Gravity.CENTER_VERTICAL);
+            progressParams.setMarginStart(dp(12));
+            retryRow.addView(progress, progressParams);
+            loadPublicPostPreview(link, body, request, back);
+        });
+    }
+
+    private Button previewAction(String key, int icon, PlayerAppearance.ButtonRole role) {
+        Button button = new Button(activity);
+        button.setAllCaps(false);
+        button.setGravity(Gravity.CENTER);
+        button.setTextSize(settings.textSize(15));
+        button.setPadding(dp(16), dp(8), dp(16), dp(8));
+        if (role == PlayerAppearance.ButtonRole.UTILITY) {
+            PlayerAppearance.styleButton(button, role, settings, AppSettings.BUTTON_OUTLINED);
+        } else {
+            PlayerAppearance.styleFilledButton(button, role, settings);
+        }
+        String title = activity.ui(key);
+        android.graphics.drawable.Drawable image = activity.getDrawable(icon).mutate();
+        image.setTint(button.getCurrentTextColor());
+        android.graphics.drawable.Drawable spacedIcon = new android.graphics.drawable.InsetDrawable(image, 0, 0, dp(8), 0);
+        spacedIcon.setBounds(0, 0, dp(18) + dp(8), dp(18));
+        SpannableString titleWithIcon = new SpannableString("\uFFFC\u2060" + title);
+        titleWithIcon.setSpan(new android.text.style.ImageSpan(spacedIcon, android.text.style.DynamicDrawableSpan.ALIGN_BASELINE),
+                0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        button.setText(titleWithIcon);
+        return button;
+    }
+
+    private void addPreviewAction(LinearLayout body, Button button, int spacing, Runnable action) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(spacing);
+        body.addView(button, params);
+        button.setOnClickListener(view -> action.run());
     }
 
     private void loadAccount(TelegramLink link, LinearLayout body, int request) {
@@ -1345,6 +1416,10 @@ final class TelegramContentScreen {
                     return true;
                 });
             }
+            if (canDownload) popup.getMenu().add(activity.ui("player.download_video")).setOnMenuItemClickListener(item -> {
+                startDownload(link);
+                return true;
+            });
             File file = canShareFile ? saved(link) : null;
             if (file != null) popup.getMenu().add(activity.ui("telegram.share_video")).setOnMenuItemClickListener(item -> {
                 shareSavedVideo(file);
@@ -1354,10 +1429,6 @@ final class TelegramContentScreen {
                 android.content.Intent send = new android.content.Intent(android.content.Intent.ACTION_SEND)
                         .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, link.url.toString());
                 launchShareSheet(send, activity.ui("telegram.share_original"));
-                return true;
-            });
-            if (canDownload) popup.getMenu().add(activity.ui("player.download_video")).setOnMenuItemClickListener(item -> {
-                startDownload(link);
                 return true;
             });
             if (canVerify && connected() && session.get() instanceof TdJsonTelegramSessionClient) {
@@ -1544,17 +1615,6 @@ final class TelegramContentScreen {
         activity.toggleVideoOrientation();
     }
 
-    private void addRotateControls(androidx.media3.ui.PlayerView view, InlinePlayback inline) {
-        for (int id : new int[]{androidx.media3.ui.R.id.exo_fullscreen,
-                androidx.media3.ui.R.id.exo_minimal_fullscreen}) {
-            View button = view.findViewById(id);
-            if (button != null && button.getParent() instanceof LinearLayout) {
-                PlayerAppearance.styleVideoControl(activity.addRotateButton(view, id, () -> rotateVideo(inline)),
-                        settings);
-            }
-        }
-    }
-
     private void openFullscreen(InlinePlayback inline, View view, Runnable onExit) {
         android.app.Dialog dialog = new android.app.Dialog(activity,
                 android.R.style.Theme_Material_NoActionBar_Fullscreen);
@@ -1590,6 +1650,19 @@ final class TelegramContentScreen {
         exit.run();
     }
 
+    private void toggleOnlineFullscreen(InlinePlayback inline, OnlinePlayerView surface) {
+        if (inline.fullscreen != null) {
+            closeFullscreen(inline);
+            return;
+        }
+        android.widget.FrameLayout host = new android.widget.FrameLayout(activity);
+        Runnable restore = surface.moveTo(host);
+        openFullscreen(inline, host, () -> {
+            restore.run();
+            inline.checkVisibility();
+        });
+    }
+
     @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
     private void showNativePlayer(android.widget.FrameLayout frame, File file, TelegramLink link, String page) {
         InlinePlayback inline = beginInlinePlayback(frame);
@@ -1600,55 +1673,125 @@ final class TelegramContentScreen {
         if (addedSecureFlag) playbackWindow.addFlags(secureFlag);
         LinearLayout status = column();
         layout.addView(status);
-        androidx.media3.ui.PlayerView surface = new androidx.media3.ui.PlayerView(activity);
-
-        androidx.media3.exoplayer.ExoPlayer player = new androidx.media3.exoplayer.ExoPlayer.Builder(activity).build();
+        StreamingCaptions captions = activity.newStreamingCaptions();
+        if (file == null) captions.secureTranscript();
+        androidx.media3.exoplayer.ExoPlayer player = new androidx.media3.exoplayer.ExoPlayer.Builder(
+                activity, new StreamingPcmRenderers(activity, captions)).build();
+        OnlinePlayerView surface = new OnlinePlayerView(activity, player, captions, settings,
+                () -> {
+                    if (inline.fullscreen != null) closeFullscreen(inline);
+                    else stopInlinePlayback();
+                }, view -> toggleOnlineFullscreen(inline, view));
+        inline.closeButton.setVisibility(View.GONE);
         addInlineMedia(layout, surface, () -> {
             androidx.media3.common.VideoSize size = player.getVideoSize();
             return size.width > 0 && size.height > 0
                     ? size.width * size.pixelWidthHeightRatio / size.height : 16f / 9f;
-        });
-        surface.setPlayer(player);
-        addRotateControls(surface, inline);
+        }, 244);
+        captions.attach(player, surface.video);
+        layout.addView(captions.controls());
+        surface.action("player.rotate", () -> rotateVideo(inline));
+        surface.sourceInfo(file == null ? activity.ui("file_info.telegram") : file.getName(),
+                activity.ui("file_info.telegram"), link.url.toString());
+        if (file != null) surface.action("telegram.share_video", () -> shareSavedVideo(file));
         inline.postUrl = link.url.toString();
         inline.position = () -> player.getCurrentMediaItem() == null ? -1 : player.getCurrentPosition();
-        surface.setFullscreenButtonClickListener(fullscreen -> {
-            if (!fullscreen || playback != inline || inline.fullscreen != null) return;
-            androidx.media3.ui.PlayerView expanded = new androidx.media3.ui.PlayerView(activity);
-            addRotateControls(expanded, inline);
-            expanded.setFullscreenButtonClickListener(ignored -> closeFullscreen(inline));
-            expanded.setFullscreenButtonState(true);
-            openFullscreen(inline, expanded, () -> {
-                surface.setFullscreenButtonState(false);
-                if (playback == inline) {
-                    androidx.media3.ui.PlayerView.switchTargetView(player, expanded, surface);
-                    inline.checkVisibility();
-                } else {
-                    expanded.setPlayer(null);
-                }
-            });
-            androidx.media3.ui.PlayerView.switchTargetView(player, surface, expanded);
-        });
         class Playback implements androidx.media3.common.Player.Listener {
             @Override public void onVideoSizeChanged(androidx.media3.common.VideoSize size) {
                 surface.requestLayout();
             }
 
             Runnable cancel;
+            TelegramSessionClient.VideoStream stream;
 
             void load() {
                 status.removeAllViews();
-                label(status, activity.ui("player.preparing_video"));
+                surface.connecting();
                 if (file != null) {
                     open(android.net.Uri.fromFile(file));
                     return;
                 }
                 TelegramSessionClient client = session.get();
                 if (client != null && connected() && client.isNativeAvailable()) {
-                    prepareTelegramFile(client);
+                    openTelegramStream(client);
                     return;
                 }
                 failure(activity.ui("telegram.connect_to_prepare"));
+            }
+
+            void openTelegramStream(TelegramSessionClient client) {
+                client.openMessageVideoStream(link.url.toString(), new TelegramSessionClient.VideoStreamResult() {
+                    @Override public boolean isCancelled() { return playback != inline; }
+
+                    @Override public void opened(TelegramSessionClient.VideoStream source) {
+                        if (isCancelled() || session.get() != client || !connected()) {
+                            source.close();
+                            return;
+                        }
+                        stream = source;
+                        var item = androidx.media3.common.MediaItem.fromUri("telegram-video://post");
+                        var factory = new androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(
+                                source.dataSourceFactory());
+                        startPlayback(() -> factory.createMediaSource(item));
+                    }
+
+                    @Override public void finished(String path, String error) {
+                        if (!isCancelled()) failure(error == null ? activity.ui("telegram.viewer_failed") : error);
+                    }
+                });
+            }
+
+            void export() {
+                activity.showOnlineVideoExport(player, captions, (cancelled, ready, failure, cleanup) -> {
+                    TelegramSessionClient client = session.get();
+                    if (client == null || !connected()) {
+                        failure.accept(activity.ui("telegram.sign_in_required"));
+                        return;
+                    }
+                    playbackPositions.put(link.url.toString(), player.getCurrentPosition());
+                    player.stop();
+                    closeStream();
+                    if (cancel != null) {
+                        cancel.run();
+                        cancel = null;
+                    }
+                    status.removeAllViews();
+                    java.util.concurrent.atomic.AtomicReference<TelegramSessionClient.VideoStream> exportStream =
+                            new java.util.concurrent.atomic.AtomicReference<>();
+                    cleanup.accept(() -> {
+                        TelegramSessionClient.VideoStream exportSource = exportStream.getAndSet(null);
+                        if (exportSource != null) exportSource.close();
+                        if (playback == inline) {
+                            surface.failed(activity.ui("player.play_video"), this::load);
+                        }
+                    });
+                    client.openMessageVideoStreamForExport(link.url.toString(), new TelegramSessionClient.VideoStreamResult() {
+                        @Override public boolean isCancelled() { return cancelled.getAsBoolean(); }
+
+                        @Override public void opened(TelegramSessionClient.VideoStream source) {
+                            if (isCancelled() || session.get() != client || !connected()) {
+                                source.close();
+                                if (!isCancelled()) failure.accept(activity.ui("telegram.session_closed"));
+                                return;
+                            }
+                            exportStream.set(source);
+                            var factory = new androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(
+                                    source.dataSourceFactory());
+                            ready.accept(factory.createMediaSource(androidx.media3.common.MediaItem
+                                    .fromUri("telegram-video://post")));
+                        }
+
+                        @Override public void finished(String path, String error) {
+                            if (!isCancelled()) failure.accept(activity.displayFailure(error));
+                        }
+                    });
+                });
+            }
+
+            void closeStream() {
+                if (stream == null) return;
+                stream.close();
+                stream = null;
             }
 
             void prepareTelegramFile(TelegramSessionClient client) {
@@ -1682,21 +1825,23 @@ final class TelegramContentScreen {
             }
 
             void open(android.net.Uri uri) {
-                player.setMediaItem(androidx.media3.common.MediaItem.fromUri(uri));
-                player.seekTo(playbackPositions.getOrDefault(link.url.toString(), 0L));
-                player.prepare();
-                layout.post(() -> {
-                    if (playback == inline && inline.visible() && !reading) player.play();
-                });
+                var item = androidx.media3.common.MediaItem.fromUri(uri);
+                var factory = new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(activity);
+                startPlayback(() -> factory.createMediaSource(item));
+            }
+
+            void startPlayback(java.util.function.Supplier<androidx.media3.exoplayer.source.MediaSource> source) {
+                captions.start(source, playbackPositions.getOrDefault(link.url.toString(), 0L), () ->
+                        layout.post(() -> {
+                            if (playback == inline && inline.visible() && !reading) player.play();
+                        }));
             }
 
             void failure(String reason) {
                 status.removeAllViews();
-                label(status, activity.displayFailure(reason));
+                surface.failed(activity.displayFailure(reason),
+                        TelegramSessionClient.isSavePermissionError(reason) ? null : this::load);
                 addTelegramFallback(status, link);
-                if (!TelegramSessionClient.isSavePermissionError(reason)) {
-                    action(status, activity.ui("common.retry"), this::load);
-                }
                 if (page != null && !unavailableEmbeds.containsKey(link.url.toString())) action(status, activity.ui("telegram.try_viewer"), () -> {
                     showEmbeddedPlayer(frame, link, page, true);
                 });
@@ -1713,18 +1858,33 @@ final class TelegramContentScreen {
             }
 
             @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
-                if (playback == inline) failure(activity.ui("telegram.viewer_failed"));
+                if (playback != inline) return;
+                boolean streaming = stream != null;
+                closeStream();
+                failure(activity.ui("telegram.viewer_failed"));
+                TelegramSessionClient client = session.get();
+                if (streaming && client != null && connected()) {
+                    action(status, activity.ui("telegram.buffer_full_video"), () -> {
+                        playbackPositions.put(link.url.toString(), player.getCurrentPosition());
+                        status.removeAllViews();
+                        surface.connecting();
+                        prepareTelegramFile(client);
+                    });
+                }
             }
         }
         Playback media = new Playback();
         player.addListener(media);
+        surface.action("export.title", media::export);
         inline.pause = player::pause;
         inline.release = () -> {
             if (player.getCurrentMediaItem() != null) {
                 playbackPositions.put(link.url.toString(), player.getCurrentPosition());
             }
+            media.closeStream();
+            captions.close();
             if (media.cancel != null) media.cancel.run();
-            surface.setPlayer(null);
+            surface.release();
             player.release();
             if (addedSecureFlag) playbackWindow.clearFlags(secureFlag);
         };
@@ -1926,7 +2086,7 @@ final class TelegramContentScreen {
             if (activity.getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true)) {
                 voice.setBackgroundResource(ripple.resourceId);
             }
-            voice.setColorFilter(PlayerAppearance.color(activity, android.R.attr.textColorLink));
+            voice.setImageTintList(PlayerAppearance.IconRole.ACCENT.tint(activity));
             voice.setScaleType(ImageView.ScaleType.CENTER);
             voice.setEnabled(false);
             voice.setOnClickListener(view -> togglePostSpeech(translation));
@@ -2369,16 +2529,12 @@ final class TelegramContentScreen {
             image.setOnClickListener(view -> mediaAction.accept(preview));
             android.widget.ImageButton button = new android.widget.ImageButton(activity);
             button.setImageResource(android.R.drawable.ic_media_play);
-            button.setColorFilter(android.graphics.Color.WHITE);
+            button.setImageTintList(PlayerAppearance.mediaIconTint());
             button.setContentDescription(activity.ui("player.play_video"));
-            if (settings.buttonStyle == AppSettings.BUTTON_FLAT) {
-                PlayerAppearance.styleVideoControl(button, settings);
-            } else {
-                android.graphics.drawable.GradientDrawable background = new android.graphics.drawable.GradientDrawable();
-                background.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-                background.setColor(0xB0000000);
-                button.setBackground(background);
-            }
+            android.graphics.drawable.GradientDrawable background = new android.graphics.drawable.GradientDrawable();
+            background.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            background.setColor(0xB0000000);
+            button.setBackground(background);
             button.setPadding(dp(12), dp(12), dp(12), dp(12));
             button.setOnClickListener(view -> mediaAction.accept(preview));
             cover.addView(button, new android.widget.FrameLayout.LayoutParams(dp(48), dp(48),
@@ -2466,7 +2622,7 @@ final class TelegramContentScreen {
 
         ImageButton close = new ImageButton(activity);
         close.setImageResource(R.drawable.ic_file_info_close);
-        close.setImageTintList(ColorStateList.valueOf(Color.WHITE));
+        close.setImageTintList(PlayerAppearance.mediaIconTint());
         close.setScaleType(ImageView.ScaleType.CENTER);
         close.setPadding(0, 0, 0, 0);
         close.setContentDescription(activity.ui("telegram.close_image"));
@@ -2755,18 +2911,24 @@ final class TelegramContentScreen {
         }
         options.setOnClickListener(anchor -> {
             PlayerPopupMenu menu = new PlayerPopupMenu(anchor, settings);
+            menu.add(activity.ui("telegram.reading_continue")).setOnMenuItemClickListener(item -> {
+                openLink.run();
+                return true;
+            });
             if (openLatest != null) {
-                menu.add(activity.ui("telegram.reading_continue")).setOnMenuItemClickListener(item -> {
-                    openLink.run();
-                    return true;
-                });
                 menu.add(activity.ui("telegram.reading_latest")).setOnMenuItemClickListener(item -> {
                     openLatest.run();
                     return true;
                 });
             }
-            menu.add(activity.ui("home.remove_history")).setOnMenuItemClickListener(item -> {
-                remove.run();
+            String removeLabel = activity.ui("home.remove_history");
+            menu.add(1, PlayerAppearance.dangerLabel(activity, removeLabel)).setOnMenuItemClickListener(item -> {
+                new PlayerAppearance.DialogBuilder(activity, settings)
+                        .setTitle(removeLabel)
+                        .setMessage(url)
+                        .setNegativeButton(activity.ui("common.cancel"), null)
+                        .setPositiveButton(removeLabel, (window, which) -> remove.run())
+                        .show();
                 return true;
             });
             menu.show();
@@ -2833,6 +2995,11 @@ final class TelegramContentScreen {
     }
 
     private void addInlineMedia(LinearLayout parent, View media, java.util.function.Supplier<Float> aspect) {
+        addInlineMedia(parent, media, aspect, 120);
+    }
+
+    private void addInlineMedia(LinearLayout parent, View media, java.util.function.Supplier<Float> aspect,
+                                int minimumHeight) {
         android.widget.FrameLayout frame = new android.widget.FrameLayout(activity) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
                 if (media.getVisibility() == View.GONE) {
@@ -2841,10 +3008,10 @@ final class TelegramContentScreen {
                 }
                 int width = View.MeasureSpec.getSize(widthSpec);
                 float ratio = aspect.get();
-                int maxHeight = Math.max(dp(120), Math.round(
+                int maxHeight = Math.max(dp(minimumHeight), Math.round(
                         getResources().getConfiguration().screenHeightDp * 0.60f
                                 * getResources().getDisplayMetrics().density));
-                int height = Math.max(dp(120), Math.min(maxHeight, Math.round(width / ratio)));
+                int height = Math.max(dp(minimumHeight), Math.min(maxHeight, Math.round(width / ratio)));
                 super.onMeasure(widthSpec, View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
             }
         };

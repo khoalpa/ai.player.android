@@ -183,6 +183,12 @@ final class PlayerHomeView extends ScrollView {
         taskCard.setClickable(onClick != null);
         taskCard.setFocusable(onClick != null);
         taskCard.setVisibility(title == null ? GONE : VISIBLE);
+        LinearLayout content = (LinearLayout) taskSection.getParent();
+        int position = title != null && !showResultIcon ? 1 : 2;
+        if (content.indexOfChild(taskSection) != position) {
+            content.removeView(taskSection);
+            content.addView(taskSection, position);
+        }
         taskTitle.setText(title);
         taskDetail.setText(detail);
         taskDetail.setVisibility(TextUtils.isEmpty(detail) ? GONE : VISIBLE);
@@ -459,19 +465,24 @@ final class PlayerHomeView extends ScrollView {
     private void addOpenButton(LinearLayout parent, Runnable open) {
         Button button = new Button(getContext());
         button.setAllCaps(false);
-        button.setText(ui("home.open"));
+        String text = ui("home.open");
         PlayerAppearance.styleHomeOpenButton(button, settings);
         button.setTextSize(settings.textSize(16));
-        button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        button.setGravity(Gravity.CENTER);
         button.setMinimumHeight(dp(52));
         button.setMinHeight(dp(52));
         button.setPaddingRelative(dp(16), dp(8), dp(16), dp(8));
         Context context = button.getContext();
         int icon = R.drawable.ic_control_open;
         PlayerAppearance.IconRole iconRole = PlayerAppearance.iconRole(icon);
-        PlayerAppearance.setLeadingIcon(button, icon,
-                PlayerAppearance.primaryIconTint(context, iconRole, settings), 0);
-        button.setCompoundDrawablePadding(dp(14));
+        android.graphics.drawable.Drawable drawable = context.getDrawable(icon).mutate();
+        drawable.setTintList(PlayerAppearance.primaryIconTint(context, iconRole, settings));
+        drawable.setBounds(0, 0, drawable.getIntrinsicWidth(), drawable.getIntrinsicHeight());
+        android.text.SpannableString content = new android.text.SpannableString("\uFFFC\u00a0\u00a0" + text);
+        content.setSpan(new android.text.style.ImageSpan(drawable, android.text.style.ImageSpan.ALIGN_CENTER),
+                0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        button.setText(content);
+        button.setContentDescription(text);
         button.setOnClickListener(view -> open.run());
         parent.addView(button, new LinearLayout.LayoutParams(-1, -2));
     }

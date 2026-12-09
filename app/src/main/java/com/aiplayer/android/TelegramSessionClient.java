@@ -20,6 +20,19 @@ interface TelegramSessionClient {
         default boolean isCancelled() { return false; }
         default void progress(long bytes, long total) {}
     }
+    interface VideoStream extends AutoCloseable {
+        androidx.media3.datasource.DataSource.Factory dataSourceFactory();
+        @Override void close();
+    }
+    interface VideoStreamResult extends MessageVideoResult {
+        void opened(VideoStream stream);
+    }
+    default void openMessageVideoStreamForExport(String postUrl, VideoStreamResult callback) {
+        callback.finished(null, SAVE_PERMISSION_UNVERIFIED);
+    }
+    default void openMessageVideoStream(String postUrl, VideoStreamResult callback) {
+        callback.finished(null, UiText.label("telegram.viewer_failed"));
+    }
     interface Listener { void authorizationChanged(TelegramAuthorizationFlow.State state); }
 
     boolean isNativeAvailable();

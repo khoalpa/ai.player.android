@@ -23,6 +23,7 @@ final class OfflineModels {
     enum Operation { DOWNLOADING, DELETING, DOWNLOAD_FAILED, DELETE_FAILED }
 
     final VoskModelStore vosk;
+    final ModelDownloadBackground downloads;
     private final ContextModelStore standardModel;
     private final ContextModelStore lightModel;
     private final android.content.SharedPreferences contextPreferences;
@@ -35,6 +36,7 @@ final class OfflineModels {
     static final class M2mInstall {
         boolean active;
         long bytes;
+        long total = -1;
         String error;
         volatile boolean cancelled;
         boolean importing;
@@ -73,14 +75,18 @@ final class OfflineModels {
         m2m = new M2mModelStore(context);
         m2mLarge = new M2mModelStore(context, true);
         connectivity = context.getSystemService(ConnectivityManager.class);
-        this.changed = changed;
+        downloads = new ModelDownloadBackground(context, this);
+        this.changed = () -> {
+            downloads.stateChanged();
+            changed.run();
+        };
     }
 
     static boolean pending(Map<String, Operation> operations) {
         return operations.containsValue(Operation.DOWNLOADING) || operations.containsValue(Operation.DELETING);
     }
 
-    boolean pending() { return pending(recognition) || pending(translation) || contextPending() || standardInstall.active || largeInstall.active; }
+    boolean pending() { return downloads.active() || pending(recognition) || pending(translation) || contextPending() || standardInstall.active || largeInstall.active; }
 
     M2mInstall m2mInstall(M2mModelStore model) {
         return model.large ? largeInstall : standardInstall;
@@ -101,36 +107,42 @@ final class OfflineModels {
     void toggleM2mDownload(M2mModelStore model) {
         M2mInstall install = m2mInstall(model);
         if (install.active) {
+            if (!install.importing && model.id.equals(downloads.model())) {
+                downloads.cancel();
+                return;
+            }
             install.cancelled = true;
             changed.run();
             return;
         }
         if (model.installed() || !ContextModelStore.supported()) return;
-        startM2mInstall(model, install, null, null);
+        downloads.enqueue(model.id);
     }
 
     void importM2mFiles(M2mModelStore model, android.content.ContentResolver resolver, List<android.net.Uri> files) {
         M2mInstall install = m2mInstall(model);
         if (install.active || !ContextModelStore.supported() || files.isEmpty()) return;
-        startM2mInstall(model, install, resolver, files);
+        startM2mInstall(model, install, resolver, files, null);
     }
 
     private void startM2mInstall(M2mModelStore model, M2mInstall install,
-                                 android.content.ContentResolver resolver, List<android.net.Uri> files) {
+                                 android.content.ContentResolver resolver, List<android.net.Uri> files, Network network) {
         install.importing = files != null;
         install.active = true;
         install.cancelled = false;
         install.error = null;
         install.bytes = 0;
+        install.total = -1;
         changed.run();
         new Thread(() -> {
             String failure = null;
             try {
                 ContextModelStore.Progress progress = (bytes, total) -> main.post(() -> {
                     install.bytes = bytes;
+                    install.total = total;
                     changed.run();
                 });
-                if (files == null) model.install(() -> install.cancelled, progress);
+                if (files == null) model.install(network, () -> install.cancelled, progress);
                 else model.importFiles(resolver, files, () -> install.cancelled, progress);
             } catch (java.net.UnknownHostException error) {
                 failure = UiText.label("models.download_host_unreachable");
@@ -171,27 +183,37 @@ final class OfflineModels {
         contextPreferences.edit().putBoolean("light", light).apply();
     }
 
+    void restoreDefaultSelection() {
+        downloads.setWifiOnly(false);
+        contextual = standardModel;
+        contextPreferences.edit().remove("light").apply();
+    }
+
     boolean contextPending() { return contextOperation == Operation.DOWNLOADING; }
 
     boolean contextCancelling() { return contextCancelRequested; }
 
     void cancelContextDownload() {
         if (!contextPending() || contextCancelling()) return;
+        if (!contextImporting && downloads.model() != null && downloads.model().startsWith("context:")) {
+            downloads.cancel();
+            return;
+        }
         contextCancelRequested = true;
         changed.run();
     }
 
     void downloadContextModel(ContextModelStore model) {
         if (contextPending() || model.installed() || !ContextModelStore.supported()) return;
-        startContextInstall(model, null, null);
+        downloads.enqueue(model == lightModel ? "context:light" : "context:standard");
     }
 
     void importContextModel(ContextModelStore model, android.content.ContentResolver resolver, android.net.Uri uri) {
         if (contextPending() || !ContextModelStore.supported()) return;
-        startContextInstall(model, resolver, uri);
+        startContextInstall(model, resolver, uri, null);
     }
 
-    private void startContextInstall(ContextModelStore installing, android.content.ContentResolver resolver, android.net.Uri uri) {
+    private void startContextInstall(ContextModelStore installing, android.content.ContentResolver resolver, android.net.Uri uri, Network network) {
         contextOperationModel = installing;
         contextImporting = uri != null;
         contextOperation = Operation.DOWNLOADING;
@@ -209,7 +231,7 @@ final class OfflineModels {
                     contextTotal = total;
                     changed.run();
                 });
-                if (uri == null) installing.download(() -> contextCancelRequested, progress);
+                if (uri == null) installing.download(network, () -> contextCancelRequested, progress);
                 else installing.importModel(resolver, uri, () -> contextCancelRequested, progress);
             } catch (Exception error) {
                 failure = error.getMessage();
@@ -227,6 +249,10 @@ final class OfflineModels {
 
     void cancelRecognitionInstall() {
         if (voskDownloadLanguage == null && voskImportLanguage == null) return;
+        if (voskDownloadLanguage != null && ("vosk:" + voskDownloadLanguage).equals(downloads.model())) {
+            downloads.cancel();
+            return;
+        }
         recognitionCancelled = true;
         vosk.cancel();
         changed.run();
@@ -317,20 +343,21 @@ final class OfflineModels {
     }
 
     void downloadRecognition(String language) {
+        if (!pending(recognition)) downloads.enqueue("vosk:" + language);
+    }
+
+    private void startRecognitionDownload(String language, Network network) {
         if (pending(recognition)) return;
         voskImportErrors.remove(language);
         recognitionErrors.remove(language);
-        if (!hasInternetConnection()) {
-            finish(recognition, language, Operation.DOWNLOAD_FAILED);
-            return;
-        }
+
         voskDownloadLanguage = language;
         voskImportStage = null;
         recognitionCancelled = false;
         recognitionPercent = -1;
         recognition.put(language, Operation.DOWNLOADING);
         changed.run();
-        vosk.download(language, new VoskModelStore.Callback() {
+        vosk.download(language, network, new VoskModelStore.Callback() {
             @Override public boolean isCancelled() { return recognitionCancelled; }
             @Override public void onModelStage(String stage) {
                 main.post(() -> {
@@ -371,7 +398,7 @@ final class OfflineModels {
 
     void downloadTranslations(List<String> languages) {
         if (languages.isEmpty() || pending(translation)) return;
-        if (!hasInternetConnection()) {
+        if (!downloads.wifiOnly() && !hasInternetConnection()) {
             for (String language : languages) translation.put(language, Operation.DOWNLOAD_FAILED);
             changed.run();
             return;
@@ -379,10 +406,11 @@ final class OfflineModels {
         translationQuery++;
         for (String language : languages) translation.put(language, Operation.DOWNLOADING);
         changed.run();
-        DownloadConditions conditions = new DownloadConditions.Builder().build();
+        DownloadConditions.Builder conditions = new DownloadConditions.Builder();
+        if (downloads.wifiOnly()) conditions.requireWifi();
         RemoteModelManager manager = RemoteModelManager.getInstance();
         for (String language : languages) {
-            manager.download(new TranslateRemoteModel.Builder(language).build(), conditions)
+            manager.download(new TranslateRemoteModel.Builder(language).build(), conditions.build())
                     .addOnSuccessListener(result -> {
                         downloadedTranslations.add(language);
                         finish(translation, language, null);
@@ -409,11 +437,83 @@ final class OfflineModels {
         return TranslateLanguage.fromLanguageTag(language) != null && !TranslateLanguage.ENGLISH.equals(language);
     }
 
-    private boolean hasInternetConnection() {
+    boolean hasInternetConnection() {
         Network network = connectivity.getActiveNetwork();
         if (network == null) return false;
         NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(network);
         return capabilities != null && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+    }
+
+    void downloadChanged() { changed.run(); }
+
+    private M2mModelStore m2mDownload(String key) {
+        return m2mLarge.id.equals(key) ? m2mLarge : m2m;
+    }
+
+    private ContextModelStore contextDownload(String key) {
+        return contextModel("context:light".equals(key));
+    }
+
+    boolean transferring(String key) {
+        if (key.startsWith("vosk:")) return pending(recognition);
+        if (key.startsWith("context:")) return contextPending();
+        return m2mInstall(m2mDownload(key)).active;
+    }
+
+    boolean downloaded(String key) {
+        if (key.startsWith("vosk:")) {
+            String language = key.substring(5);
+            return vosk.isDownloaded(language) && vosk.loadError(language) == null;
+        }
+        if (key.startsWith("context:")) return contextDownload(key).installed();
+        return m2mDownload(key).installed();
+    }
+
+    String downloadName(String key) {
+        if (key.startsWith("vosk:")) return VoskModelStore.modelName(key.substring(5));
+        if (key.startsWith("context:")) return contextDownload(key).name;
+        return m2mDownload(key).name;
+    }
+
+    int downloadPercent(String key) {
+        if (key.startsWith("vosk:")) return voskImportStage == null ? recognitionPercent : -1;
+        if (key.startsWith("context:") && contextTotal > 0 && contextBytes < contextTotal) {
+            return (int) (100 * contextBytes / contextTotal);
+        }
+        if (!key.startsWith("context:")) {
+            M2mInstall install = m2mInstall(m2mDownload(key));
+            if (install.total > 0) return (int) Math.min(99, 100 * install.bytes / install.total);
+        }
+        return -1;
+    }
+
+    String downloadStatus(String key) {
+        if (key.startsWith("vosk:") && voskImportStage != null) return UiText.label(voskImportStage);
+        if (key.startsWith("context:") && contextTotal > 0 && contextBytes >= contextTotal) {
+            return UiText.label("models.vosk_validating");
+        }
+        return UiText.label("models.downloading");
+    }
+
+    void startBackgroundDownload(String key, Network network) {
+        if (key.startsWith("vosk:")) startRecognitionDownload(key.substring(5), network);
+        else if (key.startsWith("context:")) startContextInstall(contextDownload(key), null, null, network);
+        else {
+            M2mModelStore model = m2mDownload(key);
+            startM2mInstall(model, m2mInstall(model), null, null, network);
+        }
+    }
+
+    void cancelBackgroundDownload(String key) {
+        if (key.startsWith("vosk:")) {
+            recognitionCancelled = true;
+            vosk.cancel();
+        } else if (key.startsWith("context:")) {
+            contextCancelRequested = true;
+        } else {
+            m2mInstall(m2mDownload(key)).cancelled = true;
+        }
+        changed.run();
     }
 
     private void finish(Map<String, Operation> operations, String language, Operation failure) {

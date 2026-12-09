@@ -208,7 +208,7 @@ final class WebVideoSearchDialog {
     private void showRotateButton() {
         var button = new android.widget.ImageButton(activity);
         button.setImageResource(R.drawable.ic_control_rotate);
-        button.setColorFilter(android.graphics.Color.WHITE);
+        button.setImageTintList(PlayerAppearance.mediaIconTint());
         button.setScaleType(android.widget.ImageView.ScaleType.CENTER);
         button.setContentDescription(activity.ui("player.rotate"));
         PlayerAppearance.styleSurface(button, 0xcc222222, false);

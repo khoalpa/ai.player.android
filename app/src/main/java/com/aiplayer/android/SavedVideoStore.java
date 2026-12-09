@@ -34,9 +34,29 @@ final class SavedVideoStore {
     interface Callback { void done(File file, Exception error); }
     interface Progress { void update(long bytes, long total); }
 
+    static final class PartialDownload {
+        File file;
+        URL url;
+        String etag;
+        long length;
+    }
+
+    void discard(PartialDownload partial) {
+        executor.execute(() -> {
+            if (partial.file != null) partial.file.delete();
+            partial.file = null;
+        });
+    }
+
     static final class Download {
         private final AtomicBoolean cancelled = new AtomicBoolean(false);
         private volatile Call activeCall;
+        private volatile boolean keepPartial;
+
+        void pause() {
+            keepPartial = true;
+            cancel();
+        }
         void cancel() {
             cancelled.set(true);
             Call call = activeCall;
@@ -144,7 +164,8 @@ final class SavedVideoStore {
         return dir;
     }
 
-    Download download(String address, boolean offerPlayback, Progress progress, Callback callback) {
+    Download download(String address, boolean offerPlayback, PartialDownload partial, Progress progress,
+                      Callback callback) {
         Download task = new Download();
         executor.execute(() -> {
             File temp = null;
@@ -194,40 +215,53 @@ final class SavedVideoStore {
                             java.util.UUID.randomUUID().toString().substring(0, 8) + extension;
                     File dir = directory();
                     File destination = new File(dir, name);
-                    temp = new File(dir, name + ".part");
+                    temp = partial.file;
+                    if (temp == null) temp = new File(dir, name + ".part");
                     long length = response.body().contentLength();
                     if (length > VideoUrlPolicy.MAX_BYTES) throw new IOException(UiText.label("player.video_limit"));
-                    if (length > 0) StorageSpace.require(dir, length + StorageSpace.VIDEO_RESERVE);
-                    main.post(() -> progress.update(0, length));
-                    long bytes = 0;
-                    long lastUpdate = 0;
-                    try (FileOutputStream output = new FileOutputStream(temp)) {
-                        byte[] buffer = new byte[65536];
-                        int n;
-                        while ((n = input.read(buffer)) != -1) {
-                            if (task.isCancelled()) throw new IOException(UiText.label("player.download_cancelled"));
-                            bytes += n;
-                            if (bytes > VideoUrlPolicy.MAX_BYTES) throw new IOException(UiText.label("player.video_limit"));
-                            StorageSpace.require(dir, n + StorageSpace.WRITE_RESERVE);
-                            output.write(buffer, 0, n);
-                            long now = SystemClock.elapsedRealtime();
-                            if (now - lastUpdate > 300) {
-                                lastUpdate = now;
-                                long current = bytes;
-                                main.post(() -> progress.update(current, length));
-                            }
+                    String etag = response.header("ETag", "");
+                    boolean resumable = canResume(response, length);
+                    long offset = 0;
+                    Response remainder = null;
+                    if (resumable && temp.equals(partial.file) && length == partial.length
+                            && url.toExternalForm().equals(partial.url.toExternalForm()) && etag.equals(partial.etag)
+                            && temp.length() > 0 && temp.length() < length) {
+                        try {
+                            offset = temp.length();
+                            remainder = requestRemainder(task, url, etag, offset, length);
+                        } catch (IOException unavailable) {
+                            if (task.isCancelled()) throw unavailable;
+                            offset = 0;
                         }
-                        output.getFD().sync();
+                    }
+                    try (Response remaining = remainder) {
+                        if (length > 0) StorageSpace.require(dir, length - offset + StorageSpace.VIDEO_RESERVE);
+                        long initialBytes = offset;
+                        main.post(() -> progress.update(initialBytes, length));
+                        try (FileOutputStream output = new FileOutputStream(temp, offset > 0)) {
+                            partial.file = resumable ? temp : null;
+                            partial.url = url;
+                            partial.etag = etag;
+                            partial.length = length;
+                            if (remaining != null) response.close();
+                            copyDownload(task, remaining == null ? input : remaining.body().byteStream(),
+                                    remaining == null ? response : remaining, output, url, length, offset, dir, progress);
+                            output.getFD().sync();
+                        }
                     }
                     if (task.isCancelled()) throw new IOException(UiText.label("player.download_cancelled"));
-                    if (length >= 0 && bytes != length) throw new IOException(UiText.label("player.download_incomplete"));
                     validateVideo(temp);
                     if (task.isCancelled()) throw new IOException(UiText.label("player.download_cancelled"));
                     if (!temp.renameTo(destination)) throw new IOException(UiText.label("player.save_video_failed"));
+                    partial.file = null;
                     main.post(() -> callback.done(destination, null));
                 }
             } catch (Exception error) {
-                if (temp != null) temp.delete();
+                if (!task.keepPartial) {
+                    if (partial.file != null) partial.file.delete();
+                    partial.file = null;
+                }
+                if (temp != null && !temp.equals(partial.file)) temp.delete();
                 main.post(() -> callback.done(null, error));
             } finally {
                 task.activeCall = null;
@@ -235,6 +269,86 @@ final class SavedVideoStore {
             }
         });
         return task;
+    }
+
+    private static boolean canResume(Response response, long length) {
+        String etag = response.header("ETag", "");
+        return length > 0 && etag.length() >= 2 && etag.startsWith("\"") && etag.endsWith("\"")
+                && "identity".equalsIgnoreCase(response.header("Content-Encoding", "identity"));
+    }
+
+    private void copyDownload(Download task, InputStream initial, Response original, FileOutputStream output,
+                              URL url, long length, long offset, File directory, Progress progress)
+            throws IOException {
+        String etag = original.header("ETag", "");
+        boolean resumable = canResume(original, length);
+        byte[] buffer = new byte[65536];
+        long bytes = offset;
+        long lastUpdate = 0;
+        int retries = 0;
+        Response resumed = null;
+        InputStream input = initial;
+        try {
+            while (true) {
+                int count;
+                try {
+                    count = input.read(buffer);
+                    if (count < 0 && length >= 0 && bytes != length) {
+                        throw new IOException(UiText.label("player.download_incomplete"));
+                    }
+                } catch (IOException interrupted) {
+                    if (task.isCancelled() || !resumable || bytes <= 0 || bytes >= length) throw interrupted;
+                    if (resumed != null) resumed.close();
+                    original.close();
+                    resumed = null;
+                    while (resumed == null && retries < 3 && !task.isCancelled()) {
+                        SystemClock.sleep(1000L << retries++);
+                        try {
+                            resumed = requestRemainder(task, url, etag, bytes, length);
+                        } catch (IOException retryFailure) {
+                            interrupted.addSuppressed(retryFailure);
+                        }
+                    }
+                    if (resumed == null) throw interrupted;
+                    input = resumed.body().byteStream();
+                    continue;
+                }
+                if (count < 0) return;
+                if (task.isCancelled()) throw new IOException(UiText.label("player.download_cancelled"));
+                bytes += count;
+                if (bytes > VideoUrlPolicy.MAX_BYTES) throw new IOException(UiText.label("player.video_limit"));
+                StorageSpace.require(directory, count + StorageSpace.WRITE_RESERVE);
+                output.write(buffer, 0, count);
+                long now = SystemClock.elapsedRealtime();
+                if (now - lastUpdate > 300) {
+                    lastUpdate = now;
+                    long current = bytes;
+                    main.post(() -> progress.update(current, length));
+                }
+            }
+        } finally {
+            if (resumed != null) resumed.close();
+        }
+    }
+
+    private static Response requestRemainder(Download task, URL url, String etag, long offset, long length)
+            throws IOException {
+        Call call = DOWNLOAD_CLIENT.newCall(new Request.Builder().url(url)
+                .header("Accept-Encoding", "identity")
+                .header("Range", "bytes=" + offset + "-")
+                .header("If-Range", etag)
+                .build());
+        task.activeCall = call;
+        if (task.isCancelled()) throw new IOException(UiText.label("player.download_cancelled"));
+        Response response = call.execute();
+        String expectedRange = "bytes " + offset + "-" + (length - 1) + "/" + length;
+        if (response.code() == 206 && expectedRange.equals(response.header("Content-Range"))
+                && etag.equals(response.header("ETag"))
+                && "identity".equalsIgnoreCase(response.header("Content-Encoding", "identity"))) {
+            return response;
+        }
+        response.close();
+        throw new IOException(UiText.label("player.download_incomplete"));
     }
 
     static void validateVideo(File file) throws IOException {

@@ -37,7 +37,7 @@ final class VideoSession {
 
     private final Context context;
     private final Consumer<String> changed;
-    private final OriginalAudioCaptionGenerator generator;
+    final OriginalAudioCaptionGenerator generator;
     private final OfflineModels models;
     private final TranscriptCache cache;
     final PlaybackCaptionBuffer captionBuffer;
@@ -54,6 +54,7 @@ final class VideoSession {
     private int videoRevision;
     private long transcriptVersion;
     private boolean transcriptPreview;
+    VideoTaskCheckpoint taskCheckpoint;
     TranscriptReview transcriptReview;
 
     static final class TranscriptReview {
@@ -429,6 +430,30 @@ final class VideoSession {
     }
 
     void generate(AudioTrack track, String language, String model) {
+        generate(track.index, language, model, null);
+    }
+
+    void resumeTask(VideoTaskCheckpoint saved) {
+        if (saved.target == null) {
+            generate(saved.audioTrack, saved.source, saved.model, saved);
+            return;
+        }
+        M2mModelStore model = models.m2mLarge.id.equals(saved.model) ? models.m2mLarge
+                : models.m2m.id.equals(saved.model) ? models.m2m : null;
+        boolean checkpointed = saved.target.equals(failedTarget) && failedTask == Task.TRANSLATION;
+        translate(saved.target, saved.source, null, null, saved.replace && !checkpointed,
+                null, null, null, 0, model, saved.retry, checkpointed);
+    }
+
+    int backgroundProgress() {
+        if (runningTask == Task.TRANSCRIPT) {
+            return recognitionDurationMs > 0
+                    ? (int) Math.min(100, 100.0 * recognizedAudioMs / recognitionDurationMs) : -1;
+        }
+        return progressTotal > 0 ? (int) (100L * progressCompleted / progressTotal) : -1;
+    }
+
+    private void generate(int track, String language, String model, VideoTaskCheckpoint saved) {
         if (OfflineModels.pending(models.recognition)) {
             changed.accept(UiText.label("task.asr_model_busy"));
             return;
@@ -439,7 +464,9 @@ final class VideoSession {
         runningTask = Task.TRANSCRIPT;
         taskTiming.start("Nạp model Vosk");
         startModel(VoskModelStore.modelName(model));
-        recognizedAudioMs = 0;
+        taskCheckpoint = saved != null ? saved : new VideoTaskCheckpoint(video, videoIdentity,
+                videoName, language, null, model, track, false, false);
+        recognizedAudioMs = taskCheckpoint.audioPosition();
         recognitionDurationMs = 0;
         finishedTranslationDiagnostics = "";
         analysisOutcome = "";
@@ -454,11 +481,14 @@ final class VideoSession {
         if (request != revision) return;
         Uri input = video;
         String key = TranscriptCache.keyForIdentity(videoIdentity, model);
-        recognize(input, track, language, model, request, key);
+        recognize(input, track, language, model, request, key, taskCheckpoint);
     }
 
-    private void recognize(Uri input, AudioTrack track, String language, String model, int request, String key) {
-        generator.generate(input, track.index, model, new OriginalAudioCaptionGenerator.Callback() {
+    private void recognize(Uri input, int track, String language, String model, int request, String key,
+                           VideoTaskCheckpoint recovery) {
+        long start = recovery.audioPosition();
+        List<TranscriptCue> prefix = new ArrayList<>(recovery.recognized);
+        generator.generate(input, track, model, start, Long.MAX_VALUE, new OriginalAudioCaptionGenerator.Callback() {
             @Override
             public boolean isCancelled() {
                 return request != revision;
@@ -492,9 +522,12 @@ final class VideoSession {
             @Override
             public void onCues(List<TranscriptCue> batch) {
                 main.post(() -> {
-                    if (isCancelled() || (!transcriptPreview && !cues.isEmpty())) return;
+                    if (isCancelled()) return;
+                    recovery.recognized.addAll(batch);
+                    if (!transcriptPreview && !cues.isEmpty()) return;
                     transcriptPreview = true;
                     int first = cues.size();
+                    if (first == 0) cues.addAll(prefix);
                     cues.addAll(batch);
                     timeline.extendFrom(first);
                     changed.accept(null);
@@ -503,9 +536,21 @@ final class VideoSession {
 
             @Override
             public void onFinished(List<TranscriptCue> result, String status) {
+                finish(result, status, true);
+            }
+
+            @Override
+            public void onFailed(String status) {
+                finish(java.util.Collections.emptyList(), status, false);
+            }
+
+            private void finish(List<TranscriptCue> tail, String status, boolean success) {
                 main.post(() -> {
                     if (isCancelled()) return;
                     activeModel = null;
+                    List<TranscriptCue> result = new ArrayList<>();
+                    if (success) result.addAll(prefix);
+                    result.addAll(tail);
                     if (!result.isEmpty()) finishedTask = Task.TRANSCRIPT;
                     String origin = VoskModelStore.modelName(model);
                     List<TranscriptCue> recognized = new ArrayList<>(result.size());
@@ -513,7 +558,7 @@ final class VideoSession {
                         for (TranscriptCue cue : result) recognized.add(cue.copy());
                     }
                     if (finishTranscript(request, result, language, status, origin) && !recognized.isEmpty()) {
-                        files.execute(() -> cache.write(key, track.index, recognized, origin));
+                        files.execute(() -> cache.write(key, track, recognized, origin));
                     }
                 });
             }
@@ -1147,6 +1192,14 @@ final class VideoSession {
                            Runnable onFinished, boolean retranslate, ContextModelStore contextModel,
                            String glossary,
                            String editedSource, long playbackPositionMs, M2mModelStore sentenceModel, boolean retrySentences) {
+        translate(target, configuredSource, selected, onFinished, retranslate, contextModel,
+                glossary, editedSource, playbackPositionMs, sentenceModel, retrySentences, false);
+    }
+
+    private void translate(String target, String configuredSource, TranscriptCue selected,
+                           Runnable onFinished, boolean retranslate, ContextModelStore contextModel,
+                           String glossary, String editedSource, long playbackPositionMs,
+                           M2mModelStore sentenceModel, boolean retrySentences, boolean resumePending) {
         boolean useM2m = sentenceModel != null;
         if (useM2m && models.m2mInstall(sentenceModel).active) {
             changed.accept(UiText.label("task.named_translation_model_busy", "model", sentenceModel.name));
@@ -1173,6 +1226,7 @@ final class VideoSession {
                                 && ((useM2m && !retrySentences) || inContext))
                                 || (inContext && !VietnameseTranslationQuality.accepts(cue.sourceText, cue.targetText, glossary))));
         List<TranscriptCue> input = batch.input;
+        if (resumePending) input.removeIf(cue -> !cue.translationPending);
         ContextTranslationDraft draft = !inContext ? null : contextToResume != null ? contextToResume
                 : new ContextTranslationDraft(targetLanguage, glossary, contextModel.sha256, retranslate, useM2m);
         List<ContextTranslationDraft.Row> runRows = new ArrayList<>();
@@ -1231,6 +1285,10 @@ final class VideoSession {
         else if (retrySentences) translator.useInstalledMlKit();
         long startedAt = SystemClock.elapsedRealtime();
         runningTask = Task.TRANSLATION;
+        if (!inContext && selected == null) {
+            taskCheckpoint = new VideoTaskCheckpoint(video, videoIdentity, videoName, settings.sourceLanguage,
+                    target, useM2m ? sentenceModel.id : null, -1, retranslate, retrySentences);
+        }
         translationInterruption = UiText.label("task.translation_interrupted");
         if (!inContext && retrySentences && target.equals(timedTranslationTarget)) {
             taskTiming.stage("Chuẩn bị model dịch");
@@ -1624,6 +1682,7 @@ final class VideoSession {
     }
 
     void cancel() {
+        taskCheckpoint = null;
         captionBuffer.clear();
         if (translator != null) {
             finishedTranslationDiagnostics = translationDiagnostics(false);

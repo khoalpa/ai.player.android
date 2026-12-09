@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
 
     <queries>
         <intent>
@@ -34,6 +35,16 @@
         </provider>
         <service android:name=".VideoWorkService" android:exported="false"
             android:foregroundServiceType="dataSync|mediaProcessing" />
+        <service android:name=".VideoDownloadBackground$TransferJob" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name=".VideoDownloadBackground$LegacyService" android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <receiver android:name=".VideoDownloadBackground$CancelReceiver" android:exported="false" />
+        <service android:name=".ModelDownloadBackground$TransferJob" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name=".ModelDownloadBackground$LegacyService" android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <receiver android:name=".ModelDownloadBackground$CancelReceiver" android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:launchMode="singleTop"

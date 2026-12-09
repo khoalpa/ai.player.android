@@ -127,13 +127,17 @@ final class ContextModelStore {
     }
 
     void download(BooleanSupplier cancelled, Progress progress) throws Exception {
+        download(null, cancelled, progress);
+    }
+
+    void download(android.net.Network network, BooleanSupplier cancelled, Progress progress) throws Exception {
         synchronized (DOWNLOAD_LOCK) {
             checkCancelled(cancelled);
-            if (!installed()) downloadModel(cancelled, progress);
+            if (!installed()) downloadModel(network, cancelled, progress);
         }
     }
 
-    private void downloadModel(BooleanSupplier cancelled, Progress progress) throws Exception {
+    private void downloadModel(android.net.Network network, BooleanSupplier cancelled, Progress progress) throws Exception {
         File directory = file.getParentFile();
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException(UiText.label("models.directory_failed"));
         File partial = partial();
@@ -142,13 +146,15 @@ final class ContextModelStore {
             Files.delete(partial.toPath());
             offset = 0;
         }
-        if (offset > 0 && transfer(partial, offset, cancelled, progress)) return;
-        transfer(partial, 0, cancelled, progress);
+        if (offset > 0 && transfer(network, partial, offset, cancelled, progress)) return;
+        transfer(network, partial, 0, cancelled, progress);
     }
 
-    private boolean transfer(File partial, long offset, BooleanSupplier cancelled, Progress progress) throws Exception {
+    private boolean transfer(android.net.Network network, File partial, long offset, BooleanSupplier cancelled, Progress progress) throws Exception {
         checkCancelled(cancelled);
-        HttpsURLConnection connection = (HttpsURLConnection) new URL(url).openConnection();
+        URL source = new URL(url);
+        HttpsURLConnection connection = (HttpsURLConnection)
+                (network == null ? source.openConnection() : network.openConnection(source));
         try {
             connection.setConnectTimeout(20000);
             connection.setReadTimeout(15000);
@@ -206,6 +212,7 @@ final class ContextModelStore {
             }
             checkCancelled(cancelled);
             if (size > 0 && written != size) throw new IOException(UiText.label("models.download_interrupted"));
+            progress.update(written, written);
             if (!sha256.equals(hex(digest.digest()))) {
                 Files.deleteIfExists(partial.toPath());
                 throw new IOException(UiText.label("models.download_checksum"));
@@ -222,7 +229,7 @@ final class ContextModelStore {
         if (!partial.renameTo(file)) throw new IOException(UiText.label("models.install_download_failed"));
     }
 
-    private static void hashPartial(File partial, MessageDigest digest, byte[] buffer,
+    static void hashPartial(File partial, MessageDigest digest, byte[] buffer,
                                     BooleanSupplier cancelled) throws IOException {
         try (InputStream existing = new FileInputStream(partial)) {
             int count;
@@ -237,7 +244,7 @@ final class ContextModelStore {
         return resumedSize(header, offset, MAX_BYTES);
     }
 
-    private static long resumedSize(String header, long offset, long maxBytes) {
+    static long resumedSize(String header, long offset, long maxBytes) {
         if (header == null) return -1;
         Matcher range = CONTENT_RANGE.matcher(header);
         if (!range.matches()) return -1;

@@ -51,7 +51,9 @@ final class WebVideoFinder {
         }
 
         String mime() {
-            return kind == Kind.HLS ? "application/x-mpegURL" : "application/dash+xml";
+            if (kind == Kind.HLS) return "application/x-mpegURL";
+            if (kind == Kind.DASH) return "application/dash+xml";
+            return null;
         }
     }
 

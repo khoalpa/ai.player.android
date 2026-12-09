@@ -45,6 +45,7 @@ final class PlayerAppearance {
     }
 
     enum IconRole {
+        ACCENT(R.attr.playerButtonAccentInk),
         VIDEO(R.attr.playerIconVideo),
         TRANSCRIPT(R.attr.playerIconTranscript),
         MODEL(R.attr.playerIconModel),
@@ -63,7 +64,7 @@ final class PlayerAppearance {
         }
 
         ColorStateList tint(Context context) {
-            return iconTint(context, color(context));
+            return this == NEUTRAL ? controlIconTint(context) : iconTint(context, color(context));
         }
     }
 
@@ -79,7 +80,8 @@ final class PlayerAppearance {
             return IconRole.TRANSCRIPT;
         }
         if (icon == R.drawable.ic_control_download) return IconRole.MODEL;
-        if (icon == R.drawable.ic_review_numbers || icon == R.drawable.ic_review_hearing) {
+        if (icon == R.drawable.ic_review_numbers || icon == R.drawable.ic_review_hearing
+                || icon == R.drawable.ic_control_follow_translation) {
             return IconRole.WARNING;
         }
         if (icon == R.drawable.ic_control_delete) return IconRole.DELETE;
@@ -354,11 +356,22 @@ final class PlayerAppearance {
         styleButtonBackground(view, ButtonRole.VIDEO, settings.hasRaisedControls(),
                 settings.buttonStyle == AppSettings.BUTTON_FLAT, null);
         if (view instanceof android.widget.ImageButton) {
-            Context context = view.getContext();
-            ((android.widget.ImageButton) view).setImageTintList(
-                    new ColorStateList(new int[][]{DISABLED, DEFAULT},
-                            new int[]{color(context, R.attr.playerButtonDisabledInk), Color.WHITE}));
+            ((ImageButton) view).setImageTintList(mediaIconTint());
         }
+    }
+
+    static ColorStateList mediaIconTint() {
+        // Media overlays use a dark scrim in both themes, independent of the surrounding UI.
+        return new ColorStateList(new int[][]{DISABLED, DEFAULT},
+                new int[]{0xFFBDBDBD, Color.WHITE});
+    }
+
+    static void stylePlaybackOption(ImageButton button, AppSettings settings) {
+        styleVideoControl(button, settings);
+        button.setForeground(null);
+        button.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        int inset = Math.round(12 * button.getResources().getDisplayMetrics().density);
+        button.setPadding(inset, inset, inset, inset);
     }
 
     private static void styleButtonBackground(View view, ButtonRole role, boolean raised,

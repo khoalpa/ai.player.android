@@ -33,6 +33,9 @@ final class VideoWork {
     private String lastStatus;
     private boolean checkpointPending;
     private int pendingTranslationCheckpoints;
+    private int pendingTranscriptResults;
+    private VideoTaskCheckpoint recovery;
+    private int savedRecognitionCount;
     private Uri transcriptMutation;
     long position;
     boolean playbackHistoryCleared;
@@ -125,6 +128,7 @@ final class VideoWork {
         this.context = context;
         store = new PlaybackSessionStore(context);
         homeTasks = context.getSharedPreferences("home_tasks", Context.MODE_PRIVATE);
+        recovery = VideoTaskCheckpoint.read(homeTasks.getString("active_task", null));
         try {
             JSONArray saved = new JSONArray(homeTasks.getString("unread", "[]"));
             for (int i = 0; i < saved.length() && taskHistory.size() < TASK_HISTORY_LIMIT; i++) {
@@ -170,12 +174,38 @@ final class VideoWork {
 
     String status() { return lastStatus; }
 
+    VideoTaskCheckpoint interruptedTask() {
+        return session.busy || session.transcriptReview != null || savingResult() ? null : recovery;
+    }
+
+    boolean savingResult() {
+        return pendingTranscriptResults > 0 || pendingTranslationCheckpoints > 0;
+    }
+
+    void dismissInterruptedTask(VideoTaskCheckpoint task) {
+        if (interruptedTask() == task) clearRecovery(task);
+    }
+
+    private void saveRecovery() {
+        homeTasks.edit().putString("active_task", recovery == null ? null : recovery.encode()).apply();
+    }
+
+    private void clearRecovery(VideoTaskCheckpoint expected) {
+        if (expected == null || recovery != expected) return;
+        recovery = null;
+        savedRecognitionCount = 0;
+        saveRecovery();
+    }
+
     List<Result> taskHistory() { return new ArrayList<>(taskHistory); }
 
     List<Result> unreadResults() {
         List<Result> results = new ArrayList<>();
         for (Result result : taskHistory) {
-            if (!result.viewed) results.add(result);
+            if (!result.viewed && !result.savingTranslation
+                    && (result.stopped || result.failed || !Boolean.FALSE.equals(result.translationSaved))) {
+                results.add(result);
+            }
         }
         return results;
     }
@@ -189,6 +219,9 @@ final class VideoWork {
     }
 
     void discardResults(Uri video, boolean translationOnly) {
+        if (recovery != null && video.equals(recovery.video) && (!translationOnly || recovery.target != null)) {
+            clearRecovery(recovery);
+        }
         if (taskHistory.removeIf(result -> result.video.equals(video)
                 && (!translationOnly || result.task == VideoSession.Task.TRANSLATION))) {
             saveResults();
@@ -271,25 +304,31 @@ final class VideoWork {
     }
 
     private void changed(String message) {
+        VideoTaskCheckpoint task = session.taskCheckpoint;
+        boolean startingCheckpoint = session.busy && task != null && task.identity != null && recovery != task;
+        if (startingCheckpoint) {
+            recovery = task;
+            savedRecognitionCount = task.recognized.size();
+            saveRecovery();
+        }
         if (session.busy && !serviceRequested) {
             serviceRequested = true;
             try {
                 context.startForegroundService(new Intent(context, VideoWorkService.class));
             } catch (RuntimeException ex) {
                 serviceRequested = false;
-                session.cancel();
-                lastStatus = UiText.label("task.background_failed");
-                saveCheckpoint();
-                if (observer != null) observer.accept(lastStatus);
+                stopBackgroundWork("task.background_failed");
                 return;
             }
         }
         if (session.busy) {
-            if (!checkpointPending) {
+            if (startingCheckpoint) {
+                saveCheckpoint();
+            } else if (!checkpointPending) {
                 checkpointPending = true;
                 main.postDelayed(checkpoint, 2_000);
             }
-        } else if (session.finishedTask != VideoSession.Task.TRANSLATION) {
+        } else if (session.finishedTask == null) {
             saveCheckpoint();
         }
         if (session.finishedTask != null) {
@@ -299,10 +338,12 @@ final class VideoWork {
                     session.taskTiming.snapshot(), session.taskDiagnostics(false));
             session.finishedTask = null;
             if (result.task == VideoSession.Task.TRANSLATION) {
-                saveTranslationResult(result, session.completedTarget());
+                saveTranslationResult(result, session.completedTarget(), task);
+                addResult(result);
+            } else {
+                saveTranscriptResult(result, task);
             }
-            addResult(result);
-            if (result.task == VideoSession.Task.TRANSLATION) message = result.translationStatus();
+            message = UiText.label("task.saving");
         }
         if (session.unsuccessfulTask != null) {
             boolean incompleteAnalysis = !session.analysisOutcome.isEmpty()
@@ -316,6 +357,10 @@ final class VideoWork {
             addResult(result);
             session.unsuccessfulTask = null;
         }
+        if (!session.busy && session.transcriptReview == null) {
+            if (UiText.label("task.transcript_kept").equals(message)) clearRecovery(task);
+            session.taskCheckpoint = null;
+        }
         if (message != null) lastStatus = message;
         VideoWorkService.refresh();
         if (observer != null) observer.accept(message);
@@ -324,7 +369,12 @@ final class VideoWork {
     private void saveCheckpoint() {
         main.removeCallbacks(checkpoint);
         checkpointPending = false;
-        if (session.videoUri() != null && !session.videoUri().equals(transcriptMutation)
+        if (recovery != null && recovery == session.taskCheckpoint
+                && savedRecognitionCount != recovery.recognized.size()) {
+            savedRecognitionCount = recovery.recognized.size();
+            saveRecovery();
+        }
+        if (!session.hasTranscriptPreview() && session.videoUri() != null && !session.videoUri().equals(transcriptMutation)
                 && savedVersion != session.transcriptVersion()) {
             savedVersion = session.transcriptVersion();
             store.checkpoint(session);
@@ -357,18 +407,54 @@ final class VideoWork {
         VideoSession.Task task = session.runningTask;
         Uri video = session.videoUri();
         String target = session.runningTranslationTarget();
+        VideoTaskCheckpoint current = session.taskCheckpoint;
+        if (showTranslationSummary) clearRecovery(current);
+        else saveCheckpoint();
         session.cancel();
         if (task != null && video != null) {
             Result result = new Result(video, session.videoName, task, session.identity(),
                     System.currentTimeMillis(), true, false, 0, 0, session.taskTiming.snapshot(), session.taskDiagnostics(false));
-            if (task == VideoSession.Task.TRANSLATION && target != null) saveTranslationResult(result, target);
+            if (task == VideoSession.Task.TRANSLATION && target != null) saveTranslationResult(result, target, null);
             addResult(result);
             if (showTranslationSummary && task == VideoSession.Task.TRANSLATION) message = result.translationStatus();
         }
         changed(message);
     }
 
-    private void saveTranslationResult(Result result, String target) {
+    private void saveTranscriptResult(Result result, VideoTaskCheckpoint task) {
+        if (result.identity == null) {
+            addResult(result);
+            return;
+        }
+        savedVersion = session.transcriptVersion();
+        pendingTranscriptResults++;
+        store.save(result.video, result.identity, 0, session, false, snapshot -> {
+            pendingTranscriptResults--;
+            if (snapshot != null) addResult(result);
+            else if (result.video.equals(session.videoUri())) savedVersion = -1;
+            finishSavingResult(result, task, snapshot);
+        });
+    }
+
+    private void finishSavingResult(Result result, VideoTaskCheckpoint task, PlaybackSessionStore.Snapshot snapshot) {
+        if (snapshot != null) clearRecovery(task);
+        if (!result.stopped) {
+            String message = UiText.label(snapshot == null ? "task.save_failed"
+                    : result.task == VideoSession.Task.TRANSCRIPT ? "task.asr_ready" : "task.translation_done");
+            if (!session.busy && result.video.equals(session.videoUri())
+                    && (snapshot == null || (!taskHistory.isEmpty() && taskHistory.get(0) == result))) {
+                lastStatus = message;
+                if (observer != null) observer.accept(message);
+            } else if (observer != null) {
+                observer.accept(null);
+            }
+            if (snapshot != null && taskHistory.contains(result)) VideoWorkService.showResult(context, result);
+        }
+        VideoWorkService.refresh();
+        releaseIfIdle();
+    }
+
+    private void saveTranslationResult(Result result, String target, VideoTaskCheckpoint task) {
         main.removeCallbacks(checkpoint);
         checkpointPending = false;
         if (result.identity == null) {
@@ -398,13 +484,13 @@ final class VideoWork {
                 if (latestStop) lastStatus = result.translationStatus();
                 if (observer != null) observer.accept(latestStop ? lastStatus : null);
             }
-            releaseIfIdle();
+            finishSavingResult(result, task, snapshot);
         });
     }
 
     private void releaseIfIdle() {
         if (instance != this || observer != null || session.busy || serviceRequested
-                || models.pending() || transcriptMutation != null || pendingTranslationCheckpoints > 0) return;
+                || models.pending() || transcriptMutation != null || savingResult()) return;
         main.removeCallbacksAndMessages(null);
         session.close();
         store.close();

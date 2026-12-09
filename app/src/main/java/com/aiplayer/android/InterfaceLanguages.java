@@ -36,23 +36,31 @@ final class InterfaceLanguages {
     private static final Pattern KEY = Pattern.compile("[a-z][a-z0-9_]*(?:\\.[a-z0-9_]+)*");
     private static final Pattern VARIABLE = Pattern.compile("\\{[a-z][a-z0-9_]*\\}");
     private static final String SELECTED = "selected";
+    private static final String[] BUILT_IN_IDS = {"ja", "en", "vi", "ko", "zh-hans"};
 
     static final class Pack {
         final String id;
         final String name;
         final Map<String, String> labels;
+        private final boolean builtIn;
 
         Pack(String id, String name, Map<String, String> labels) {
+            this(id, name, labels, false);
+        }
+
+        Pack(String id, String name, Map<String, String> labels, boolean builtIn) {
             this.id = id;
             this.name = name;
             this.labels = Collections.unmodifiableMap(new LinkedHashMap<>(labels));
+            this.builtIn = builtIn;
         }
 
-        boolean builtIn() { return "en".equals(id) || "vi".equals(id); }
+        boolean builtIn() { return builtIn; }
     }
 
     private final SharedPreferences preferences;
     private final File directory;
+    private final Map<String, Pack> builtIns = new LinkedHashMap<>();
     private final Map<String, Pack> packs = new LinkedHashMap<>();
     private final Pack english;
     private volatile Pack selected;
@@ -60,23 +68,23 @@ final class InterfaceLanguages {
     InterfaceLanguages(Context context) {
         preferences = context.getSharedPreferences("interface_language", Context.MODE_PRIVATE);
         directory = new File(context.getFilesDir(), "interface-languages");
-        english = builtIn(context, "en");
-        packs.put(english.id, english);
-        Pack vietnamese = builtIn(context, "vi");
-        packs.put(vietnamese.id, vietnamese);
+        for (String id : BUILT_IN_IDS) builtIns.put(id, builtIn(context, id));
+        english = builtIns.get("en");
+        packs.putAll(builtIns);
         File[] files = directory.listFiles((dir, name) -> name.endsWith(".json"));
         if (files != null) {
             java.util.Arrays.sort(files);
             for (File file : files) {
                 try (FileInputStream input = new AtomicFile(file).openRead()) {
                     Pack pack = read(input);
-                    if (!pack.builtIn() && file.getName().equals(pack.id + ".json")) packs.put(pack.id, pack);
+                    if (!"en".equals(pack.id) && !"vi".equals(pack.id)
+                            && file.getName().equals(pack.id + ".json")) packs.put(pack.id, pack);
                 } catch (IOException ignored) {
                     // A damaged custom pack must not prevent the app from starting.
                 }
             }
         }
-        String id = preferences.getString(SELECTED, "vi");
+        String id = preferences.getString(SELECTED, english.id);
         selected = packs.getOrDefault(id, english);
     }
 
@@ -84,7 +92,7 @@ final class InterfaceLanguages {
         try (InputStream input = context.getAssets().open("interface-languages/" + id + ".json")) {
             Pack pack = decode(input);
             if (!id.equals(pack.id)) throw new IOException("Invalid built-in language id");
-            return pack;
+            return new Pack(pack.id, pack.name, pack.labels, true);
         } catch (IOException e) {
             throw new IllegalStateException("Cannot load built-in interface language " + id, e);
         }
@@ -102,6 +110,11 @@ final class InterfaceLanguages {
     void select(Pack pack) {
         selected = pack;
         preferences.edit().putString(SELECTED, pack.id).apply();
+    }
+
+    void restoreDefault() {
+        selected = english;
+        preferences.edit().remove(SELECTED).apply();
     }
 
     Pack read(InputStream input) throws IOException {
@@ -132,13 +145,18 @@ final class InterfaceLanguages {
         File file = customPackFile(pack);
         new AtomicFile(file).delete();
         if (file.exists()) throw new IOException("Cannot delete language");
-        packs.remove(pack.id);
+        Pack builtIn = builtIns.get(pack.id);
+        if (builtIn == null) packs.remove(pack.id);
+        else packs.put(pack.id, builtIn);
         if (pack.id.equals(selected.id)) select(english);
     }
 
     private File customPackFile(Pack pack) throws IOException {
         if (!validId(pack.id)) throw new IOException("Invalid language code");
-        if (pack.builtIn()) throw new IOException("Built-in language");
+        Pack existing = packs.get(pack.id);
+        if (pack.builtIn() || (existing != null && existing.builtIn())) {
+            throw new IOException("Built-in language");
+        }
         File root = directory.getCanonicalFile();
         File file = new File(root, pack.id + ".json");
         if (!file.equals(file.getCanonicalFile())) {

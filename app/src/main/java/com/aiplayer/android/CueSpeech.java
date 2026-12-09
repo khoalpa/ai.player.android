@@ -161,20 +161,36 @@ final class CueSpeech {
     }
 
     void update(TranscriptCue cue, String text, String language, float volume, String voiceName) {
+        update(cue, text, language, volume, voiceName, false);
+    }
+
+    boolean updateOffline(TranscriptCue cue, String text, String language, float volume, String voiceName) {
+        return update(cue, text, language, volume, voiceName, true);
+    }
+
+    private boolean update(TranscriptCue cue, String text, String language, float volume,
+                           String voiceName, boolean offline) {
         if (activeUtterance != null && (cue != lastCue || !lastText.equals(text)
                 || !lastLanguage.equals(language))) {
             stop();
         }
         if (cue == null || text == null || text.isEmpty() || language == null || "auto".equals(language)) {
-            return;
+            return true;
         }
-        if (!ready || activeUtterance != null
-                || (cue == lastCue && text.equals(lastText) && language.equals(lastLanguage))) return;
+        if (!ready) return false;
+        if (activeUtterance != null || (cue == lastCue && text.equals(lastText)
+                && language.equals(lastLanguage))) return true;
         lastCue = cue;
         lastText = text;
         lastLanguage = language;
-        if (!selectVoice(language, voiceName)) return;
+        if (offline) {
+            Voice voice = offlineVoice(language, voiceName);
+            if (voice == null || engine.setVoice(voice) != TextToSpeech.SUCCESS) return false;
+        } else if (!selectVoice(language, voiceName)) {
+            return false;
+        }
         speak(text, volume);
+        return true;
     }
 
     void preview(String text, String language, float volume, String voiceName) {

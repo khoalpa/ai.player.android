@@ -10,6 +10,7 @@ final class AppSettings {
     private static final String JAPANESE_DEFAULT_MIGRATED = "japaneseDefaultMigrated";
     static final int DEFAULT_SOURCE_VOLUME = 70;
     static final int DEFAULT_DUBBING_VOLUME = 100;
+    static final String DEFAULT_TARGET_LANGUAGE = "en";
     static final int SUBTITLE_OPACITY_STEP = 5;
     static final int DEFAULT_SUBTITLE_OPACITY = 75;
 
@@ -80,27 +81,53 @@ final class AppSettings {
         }
     }
 
-    QwenProcessor qwenProcessor = QwenProcessor.AUTO;
-    String sourceLanguage = "ja";
-    String targetLanguage = "vi";
-    int sourceVolume = DEFAULT_SOURCE_VOLUME;
-    int dubbingVolume = DEFAULT_DUBBING_VOLUME;
+    QwenProcessor qwenProcessor;
+    String sourceLanguage;
+    String targetLanguage;
+    int sourceVolume;
+    int dubbingVolume;
     boolean automaticCaptionBuffer;
     int captionPrebufferSeconds;
-    int subtitleSize = 16;
-    SubtitleColor subtitleColor = SubtitleColor.WHITE;
-    SubtitleBackground subtitleBackground = SubtitleBackground.BLACK;
-    int subtitleOpacity = DEFAULT_SUBTITLE_OPACITY;
+    int subtitleSize;
+    SubtitleColor subtitleColor;
+    SubtitleBackground subtitleBackground;
+    int subtitleOpacity;
     int colorMode;
     static final int BUTTON_FLAT = 0;
     static final int BUTTON_OUTLINED = 1;
     static final int BUTTON_RAISED = 2;
-    int buttonStyle = BUTTON_RAISED;
+    int buttonStyle;
+    int fontSize;
+
+    AppSettings() {
+        applyDefaults();
+    }
+
+    private void applyDefaults() {
+        qwenProcessor = QwenProcessor.AUTO;
+        sourceLanguage = "ja";
+        targetLanguage = DEFAULT_TARGET_LANGUAGE;
+        sourceVolume = DEFAULT_SOURCE_VOLUME;
+        dubbingVolume = DEFAULT_DUBBING_VOLUME;
+        automaticCaptionBuffer = false;
+        captionPrebufferSeconds = 0;
+        subtitleSize = 16;
+        subtitleColor = SubtitleColor.WHITE;
+        subtitleBackground = SubtitleBackground.BLACK;
+        subtitleOpacity = DEFAULT_SUBTITLE_OPACITY;
+        colorMode = 0;
+        buttonStyle = BUTTON_RAISED;
+        fontSize = 1;
+    }
+
+    void restoreDefaults(Context context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply();
+        applyDefaults();
+    }
 
     boolean hasRaisedControls() {
         return buttonStyle == BUTTON_RAISED;
     }
-    int fontSize = 1;
 
     static String voice(Context context, String language) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -146,7 +173,7 @@ final class AppSettings {
         settings.fontSize = Math.max(0, Math.min(2, prefs.getInt("fontSize", 1)));
         if (!prefs.getBoolean(JAPANESE_DEFAULT_MIGRATED, false)
                 && "auto".equals(settings.sourceLanguage)
-                && "vi".equals(settings.targetLanguage)) {
+                && "vi".equals(prefs.getString(TARGET_LANGUAGE, "vi"))) {
             settings.sourceLanguage = "ja";
             prefs.edit()
                     .putString(SOURCE_LANGUAGE, settings.sourceLanguage)

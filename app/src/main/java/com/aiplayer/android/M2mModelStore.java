@@ -183,30 +183,58 @@ final class M2mModelStore {
     }
 
     synchronized void install(BooleanSupplier cancelled, ContextModelStore.Progress progress) throws Exception {
+        install(null, cancelled, progress);
+    }
+
+    synchronized void install(android.net.Network network, BooleanSupplier cancelled, ContextModelStore.Progress progress) throws Exception {
         restoreBackup();
         Files.createDirectories(directory.toPath());
         long total = 0;
         for (int i = 0; i < paths.length; i++) {
             checkCancelled(cancelled);
             File destination = file(paths[i]);
-            if (!validFileSize(i, destination)) transfer(i, destination, total, cancelled, progress);
+            if (!validFileSize(i, destination)) transfer(network, i, destination, total, cancelled, progress);
             total += destination.length();
         }
         progress.update(total, total);
         loadError = null;
     }
 
-    private void transfer(int index, File destination, long completed, BooleanSupplier cancelled,
+    private void transfer(android.net.Network network, int index, File destination, long completed, BooleanSupplier cancelled,
                           ContextModelStore.Progress progress) throws Exception {
-        HttpsURLConnection connection = (HttpsURLConnection) new URL((large ? LARGE_BASE : BASE) + paths[index]).openConnection();
+        File partial = new File(directory, destination.getName() + ".part");
+        long offset = hashes[index].isEmpty() ? 0 : partial.length();
+        if (offset > 0 && offset < limits[index]
+                && transfer(network, index, destination, completed, offset, cancelled, progress)) return;
+        transfer(network, index, destination, completed, 0, cancelled, progress);
+    }
+
+    private boolean transfer(android.net.Network network, int index, File destination, long completed, long offset,
+                             BooleanSupplier cancelled, ContextModelStore.Progress progress) throws Exception {
+        URL url = new URL((large ? LARGE_BASE : BASE) + paths[index]);
+        HttpsURLConnection connection = (HttpsURLConnection) (network == null ? url.openConnection() : network.openConnection(url));
         try {
             connection.setConnectTimeout(20_000);
             connection.setReadTimeout(15_000);
             connection.setRequestProperty("Accept-Encoding", "identity");
-            if (connection.getResponseCode() != 200) throw new IOException(UiText.label("models.server_no_model"));
-            try (InputStream input = connection.getInputStream()) {
-                copy(index, destination, input, connection.getContentLengthLong(), completed, cancelled, progress);
+            if (offset > 0) connection.setRequestProperty("Range", "bytes=" + offset + "-");
+            int status = connection.getResponseCode();
+            long size;
+            if (status == 206 && offset > 0) {
+                size = ContextModelStore.resumedSize(connection.getHeaderField("Content-Range"), offset, limits[index]);
+                if (size < 0) return false;
+            } else if (status == 200) {
+                offset = 0;
+                size = connection.getContentLengthLong();
+            } else if (status == 416 && offset > 0) {
+                return false;
+            } else {
+                throw new IOException(UiText.label("models.server_no_model"));
             }
+            try (InputStream input = connection.getInputStream()) {
+                copy(index, destination, input, size, completed, offset, !hashes[index].isEmpty(), cancelled, progress);
+            }
+            return true;
         } finally {
             connection.disconnect();
         }
@@ -317,38 +345,53 @@ final class M2mModelStore {
 
     private void copy(int index, File destination, InputStream input, long size, long completed,
                       BooleanSupplier cancelled, ContextModelStore.Progress progress) throws Exception {
+        copy(index, destination, input, size, completed, 0, false, cancelled, progress);
+    }
+
+    private void copy(int index, File destination, InputStream input, long size, long completed,
+                      long offset, boolean keepPartial, BooleanSupplier cancelled,
+                      ContextModelStore.Progress progress) throws Exception {
         File partial = new File(directory, destination.getName() + ".part");
         try {
             long limit = limits[index];
             if (size > limit || size == 0) throw new IOException(UiText.label("models.file_size_invalid"));
-            StorageSpace.require(size < 0 ? limit : size, directory.getUsableSpace() + partial.length());
+            StorageSpace.require((size < 0 ? limit : size) - offset,
+                    directory.getUsableSpace() + (offset == 0 ? partial.length() : 0));
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            long written = 0;
-            long reported = 0;
-            try (FileOutputStream output = new FileOutputStream(partial)) {
-                byte[] bytes = new byte[128 * 1024];
+            byte[] bytes = new byte[128 * 1024];
+            if (offset > 0) ContextModelStore.hashPartial(partial, digest, bytes, cancelled);
+            long written = offset;
+            long reported = written;
+            long total = large && keepPartial ? limits[0] + limits[1] + limits[2] : -1;
+            try (FileOutputStream output = new FileOutputStream(partial, offset > 0)) {
                 int count;
                 while ((count = input.read(bytes)) != -1) {
                     checkCancelled(cancelled);
                     written += count;
-                    if (written > limit) throw new IOException(UiText.label("models.file_too_large"));
+                    if (written > (size < 0 ? limit : size)) {
+                        keepPartial = false;
+                        throw new IOException(UiText.label("models.file_too_large"));
+                    }
                     output.write(bytes, 0, count);
                     digest.update(bytes, 0, count);
                     if (written - reported >= 4_000_000) {
-                        progress.update(completed + written, -1);
+                        progress.update(completed + written, total);
                         reported = written;
                     }
                 }
             }
-            if (written == 0 || (size >= 0 && written != size)
-                    || (!hashes[index].isEmpty() && !hashes[index].equals(ContextModelStore.hex(digest.digest())))) {
+            if (written == 0 || (size >= 0 && written != size)) {
+                throw new IOException(UiText.label("models.download_interrupted"));
+            }
+            if (!hashes[index].isEmpty() && !hashes[index].equals(ContextModelStore.hex(digest.digest()))) {
+                keepPartial = false;
                 throw new IOException(UiText.label("models.m2m_integrity_failed", "name", destination.getName()));
             }
             checkCancelled(cancelled);
             Files.move(partial.toPath(), destination.toPath(),
                     java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         } finally {
-            Files.deleteIfExists(partial.toPath());
+            if (!keepPartial) Files.deleteIfExists(partial.toPath());
         }
     }
 

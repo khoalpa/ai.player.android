@@ -147,7 +147,8 @@ final class TranslationClient {
                     if (closed) {
                         return;
                     }
-                    String targetLanguage = LanguageUtils.normalizeLanguage(settings.targetLanguage, "vi");
+                    String targetLanguage = LanguageUtils.normalizeLanguage(
+                            settings.targetLanguage, AppSettings.DEFAULT_TARGET_LANGUAGE);
                     if (sourceLanguage == null || TranslateLanguage.fromLanguageTag(sourceLanguage) == null) {
                         callback.onFinished(0, UiText.label("task.translation_source_unknown"));
                         return;

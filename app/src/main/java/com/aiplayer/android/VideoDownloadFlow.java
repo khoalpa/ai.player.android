@@ -24,7 +24,16 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 final class VideoDownloadFlow {
+    private static VideoDownloadFlow instance;
+
+    static synchronized VideoDownloadFlow get(Context context) {
+        if (instance == null) instance = new VideoDownloadFlow(context, new SavedVideoStore(context));
+        return instance;
+    }
+
     private final Context context;
+    private final android.content.SharedPreferences backgroundState;
+    private TdJsonTelegramSessionClient detachedTelegram;
     private MainActivity activity;
     private InterfaceLanguages languages;
     private AppSettings settings;
@@ -47,10 +56,24 @@ final class VideoDownloadFlow {
     private VideoSourceResolver.Source pageSource;
     private WebVideoFinder.SearchResult pageResults;
     private WebVideoSearchDialog webSearch;
+    private String streamRetryAddress;
+    private long streamRetryPosition;
 
-    VideoDownloadFlow(Context context, SavedVideoStore store) {
+    private VideoDownloadFlow(Context context, SavedVideoStore store) {
         this.context = context.getApplicationContext();
         this.store = store;
+        languages = new InterfaceLanguages(this.context);
+        backgroundState = this.context.getSharedPreferences("video_download_background", Context.MODE_PRIVATE);
+        address = backgroundState.getString("source", "");
+        if (!address.isEmpty()) {
+            try {
+                failedSource = VideoSourceResolver.classify(address);
+                failedViaAccount = backgroundState.getBoolean("account", false);
+                error = ui("player.download_retry");
+            } catch (Exception invalid) {
+                backgroundState.edit().clear().apply();
+            }
+        }
     }
 
     void attach(MainActivity activity, AppSettings settings, Supplier<TelegramSessionClient> telegram,
@@ -65,7 +88,7 @@ final class VideoDownloadFlow {
         this.onTransferChanged = onTransferChanged;
     }
 
-    private String ui(String key) { return languages.text(key); }
+    String ui(String key) { return languages.text(key); }
 
     boolean isDownloading() { return active != null; }
 
@@ -193,6 +216,9 @@ final class VideoDownloadFlow {
             if (error == null) setInputMessage(problem, ui("player.find_on_page_help"));
             addAction(actions, activity.ui("player.open_page"), this::openWebSearch);
             addAction(actions, activity.ui("player.open_browser"), this::openOriginalPage);
+        }
+        if (failedSource != null && !allowPublicFallback) {
+            addAction(actions, ui("common.retry"), () -> begin(failedSource, failedViaAccount && connected()));
         }
         if (failedSource != null && isTelegram(failedSource)) {
             if (failedViaAccount && allowPublicFallback) {
@@ -428,12 +454,91 @@ final class VideoDownloadFlow {
         transfer.status = telegramSource
                 ? (transfer.viaAccount ? ui("player.download_telegram_account") : ui("player.finding_public"))
                 : ui("player.connecting");
+        android.net.ConnectivityManager connectivity =
+                context.getSystemService(android.net.ConnectivityManager.class);
+        android.net.Network network = connectivity.getActiveNetwork();
+        android.net.NetworkCapabilities capabilities = network == null ? null : connectivity.getNetworkCapabilities(network);
+        if (capabilities == null || !capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+            transfer.status = ui("models.waiting_network");
+        }
         showProgress();
-        onTransferChanged.run();
-        if (!telegramSource) {
+        notifyTransferChanged();
+        transfer.client = transfer.viaAccount ? telegram.get() : null;
+        transfer.token = java.util.UUID.randomUUID().toString();
+        backgroundState.edit().putString("source", source.url.toExternalForm())
+                .putBoolean("account", transfer.viaAccount).apply();
+        if (!VideoDownloadBackground.schedule(context, transfer.token)) {
+            fail(transfer, ui("player.download_retry"), false);
+        } else {
+            activity.requestWorkNotifications();
+        }
+    }
+
+    android.app.Notification backgroundNotification(String token) {
+        if (token == null || active == null || !token.equals(active.token)) return null;
+        return VideoDownloadBackground.progress(context, this, token, active.status, active.percent);
+    }
+
+    void startBackground(String token, Runnable release) {
+        if (active == null || !token.equals(active.token)) {
+            release.run();
+            return;
+        }
+        active.releaseBackground = release;
+        Transfer transfer = active;
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+            if (active != transfer) return;
+            updateProgress(transfer, !isTelegram(transfer.source) ? ui("player.connecting")
+                    : ui(transfer.viaAccount ? "player.download_telegram_account" : "player.finding_public"));
+            runTransfer(transfer);
+        });
+    }
+
+    boolean waitForNetwork(String token) {
+        if (token == null || active == null || !token.equals(active.token)) return false;
+        Transfer previous = active;
+        // Replace the attempt so callbacks from the interrupted transfer cannot finish the new one.
+        Transfer waiting = new Transfer(previous.source, previous.viaAccount);
+        waiting.token = token;
+        waiting.client = previous.client;
+        waiting.completion = previous.completion;
+        waiting.partial = previous.partial;
+        waiting.percent = previous.percent;
+        active = waiting;
+        previous.releaseBackground = null;
+        if (previous.httpDownload != null) {
+            previous.httpDownload.pause();
+            previous.cancelRequest = null;
+        }
+        stopTransfer(previous);
+        updateProgress(waiting, ui("models.waiting_network"));
+        return true;
+    }
+
+    void interruptBackground(String token) {
+        if (token == null || active == null || !token.equals(active.token)) return;
+        Transfer transfer = active;
+        transfer.releaseBackground = null;
+        stopTransfer(transfer);
+        fail(transfer, ui("player.download_retry"), false);
+    }
+
+    void cancelBackground(String token) {
+        if (token != null && active != null && token.equals(active.token)) {
+            dismiss();
+            cancel();
+        }
+    }
+
+    private void runTransfer(Transfer transfer) {
+        VideoSourceResolver.Source source = transfer.source;
+        if (!isTelegram(source)) {
             download(transfer, source.url.toExternalForm());
         } else if (transfer.viaAccount) {
-            transfer.client = telegram.get();
+            if (transfer.client == null) {
+                fail(transfer, ui("player.telegram_private_login"), false);
+                return;
+            }
             transfer.telegramResult = new TelegramSessionClient.MessageVideoResult() {
                 @Override public void finished(String path, String failure) {
                     if (active != transfer) return;
@@ -472,10 +577,10 @@ final class VideoDownloadFlow {
     }
 
     private void download(Transfer transfer, String url) {
-        SavedVideoStore.Download download = store.download(url, !isTelegram(transfer.source),
+        transfer.httpDownload = store.download(url, !isTelegram(transfer.source), transfer.partial,
                 (bytes, total) -> updateBytes(transfer, bytes, total),
                 (file, failure) -> finish(transfer, file, failure, url));
-        transfer.cancelRequest = download::cancel;
+        transfer.cancelRequest = transfer.httpDownload::cancel;
     }
 
     private void findPageVideo() {
@@ -571,9 +676,14 @@ final class VideoDownloadFlow {
             labelParams.setMarginEnd(WebVideoDialogLayout.dp(activity, 8));
             row.addView(labels, labelParams);
             var select = WebVideoDialogLayout.button(activity, settings,
-                    source.kind == WebVideoFinder.Kind.FILE ? ui("player.download_video") : ui("player.play_action"),
+                    ui("player.play_action"),
                     source == sources.get(0), () -> selectPageSource(source));
             row.addView(select, new LinearLayout.LayoutParams(-2, -2));
+            if (source.kind == WebVideoFinder.Kind.FILE) {
+                var download = WebVideoDialogLayout.button(activity, settings, ui("player.download_video"),
+                        false, () -> downloadPageSource(source));
+                row.addView(download, new LinearLayout.LayoutParams(-2, -2));
+            }
             WebVideoDialogLayout.add(actions, row, 8);
         }
         if (pageSource != null) {
@@ -587,15 +697,26 @@ final class VideoDownloadFlow {
     }
 
     private void selectPageSource(WebVideoFinder.Candidate candidate) {
+        String sourceAddress = address.trim();
+        long initialPosition = sourceAddress.equals(streamRetryAddress) ? streamRetryPosition : 0;
+        streamRetryAddress = null;
+        streamRetryPosition = 0;
         pageResults = null;
         dismiss();
-        if (candidate.kind == WebVideoFinder.Kind.FILE) {
-            begin(new VideoSourceResolver.Source(VideoSourceResolver.Kind.DIRECT_FILE,
-                    candidate.url, null, null), false);
-        } else {
-            activity.playWebVideo(candidate, pageSource == null ? this::showInput : this::findPageVideo,
-                    pageSource == null ? null : this::openWebSearch);
-        }
+        activity.playWebVideo(candidate, initialPosition, position -> {
+            streamRetryAddress = sourceAddress;
+            streamRetryPosition = position;
+            if (pageSource == null) showInput();
+            else findPageVideo();
+        }, pageSource == null ? null : this::openWebSearch,
+                candidate.kind == WebVideoFinder.Kind.FILE ? () -> downloadPageSource(candidate) : null);
+    }
+
+    private void downloadPageSource(WebVideoFinder.Candidate source) {
+        pageResults = null;
+        dismiss();
+        begin(new VideoSourceResolver.Source(VideoSourceResolver.Kind.DIRECT_FILE,
+                source.url, null, null), false);
     }
 
     private void openOriginalPage() {
@@ -637,6 +758,9 @@ final class VideoDownloadFlow {
     private void updateProgress(Transfer transfer, String status) {
         if (active != transfer) return;
         transfer.status = status;
+        if (transfer.releaseBackground != null) {
+            VideoDownloadBackground.update(context, backgroundNotification(transfer.token));
+        }
         if (dialog != null && dialog.isShowing()) dialog.setMessage(progressMessage(status));
         notifyTransferChanged();
     }
@@ -649,6 +773,7 @@ final class VideoDownloadFlow {
         if (failure != null) {
             if (failure instanceof WebVideoFinder.StreamResponse) {
                 active = null;
+                endBackground(transfer, true);
                 var stream = ((WebVideoFinder.StreamResponse) failure).source;
                 pageResults = new WebVideoFinder.SearchResult(java.util.Collections.singletonList(stream), true);
                 notifyTransferChanged();
@@ -661,6 +786,7 @@ final class VideoDownloadFlow {
                 pageSource = transfer.source;
                 address = pageSource.url.toExternalForm();
                 active = null;
+                endBackground(transfer, true);
                 findPageVideo(null, visible());
                 return;
             }
@@ -675,8 +801,10 @@ final class VideoDownloadFlow {
         store.remember(file, telegramSource ? "Telegram" : "URL", key, title);
         if (telegramSource) TelegramContentScreen.recordTransfer(context, transfer.source, null);
         completed = file;
+        endBackground(transfer, true);
+        if (transfer.token != null) VideoDownloadBackground.result(context, this, file, store.displayName(file));
         notifyTransferChanged();
-        if (transfer.completion != null) {
+        if (canHandOff(transfer)) {
             dismiss();
             transfer.completion.accept(file, null);
             return;
@@ -696,21 +824,27 @@ final class VideoDownloadFlow {
     private void fail(Transfer transfer, String message, boolean fallback) {
         active = null;
         if (isTelegram(transfer.source)) TelegramContentScreen.recordTransfer(context, transfer.source, "Tải lỗi");
-        if (transfer.completion != null) {
-            dismiss();
-            notifyTransferChanged();
-            transfer.completion.accept(null, message);
-            return;
-        }
+        endBackground(transfer, false);
+        if (transfer.token != null) VideoDownloadBackground.result(context, this, null, message);
         failedSource = transfer.source;
         failedViaAccount = transfer.viaAccount;
         allowPublicFallback = fallback;
         error = message;
         notifyTransferChanged();
+        if (canHandOff(transfer)) {
+            dismiss();
+            transfer.completion.accept(null, message);
+            return;
+        }
         if (visible()) {
             dismiss();
             showInput();
         }
+    }
+
+    private boolean canHandOff(Transfer transfer) {
+        return transfer.completion != null && activity != null
+                && activity.getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED);
     }
 
     private void clearError() {
@@ -757,17 +891,47 @@ final class VideoDownloadFlow {
         active = null;
         if (transfer == null) return;
         if (isTelegram(transfer.source)) TelegramContentScreen.recordTransfer(context, transfer.source, "Chờ tải");
+        stopTransfer(transfer);
+        if (transfer.token != null && transfer.releaseBackground == null) {
+            VideoDownloadBackground.cancelPending(context);
+        }
+        endBackground(transfer, true);
+        notifyTransferChanged();
+    }
+
+    private void stopTransfer(Transfer transfer) {
         transfer.cancelled = true;
         if (transfer.cancelRequest != null) transfer.cancelRequest.run();
-        if (transfer.client != null) transfer.client.cancelMessageVideo(transfer.telegramResult);
-        notifyTransferChanged();
+        if (transfer.client != null && transfer.telegramResult != null) {
+            transfer.client.cancelMessageVideo(transfer.telegramResult);
+        }
+    }
+
+    private void endBackground(Transfer transfer, boolean clearState) {
+        store.discard(transfer.partial);
+        if (transfer.token != null && clearState) backgroundState.edit().clear().apply();
+        if (transfer.releaseBackground != null) transfer.releaseBackground.run();
+        if (detachedTelegram != null && detachedTelegram == transfer.client) {
+            detachedTelegram.closeTransport();
+            detachedTelegram = null;
+        }
     }
 
     private void notifyTransferChanged() {
         if (onTransferChanged != null) onTransferChanged.run();
     }
 
-    void detach() {
+    boolean detach(TelegramSessionClient client) {
+        boolean retain = active != null && active.token != null && usesTelegramSession(client)
+                && client instanceof TdJsonTelegramSessionClient;
+        if (retain) {
+            detachedTelegram = (TdJsonTelegramSessionClient) client;
+            detachedTelegram.detachListener();
+        }
+        if (active != null) {
+            active.completion = null;
+            if (active.token == null) cancel();
+        }
         closeWebSearch();
         dismiss();
         activity = null;
@@ -777,11 +941,13 @@ final class VideoDownloadFlow {
         openTelegram = null;
         openVideo = null;
         onTransferChanged = null;
+        return retain;
     }
 
-    void close() {
-        detach();
-        cancel();
+    TdJsonTelegramSessionClient takeDetachedTelegram() {
+        TdJsonTelegramSessionClient client = detachedTelegram;
+        detachedTelegram = null;
+        return client;
     }
 
     private static final class Transfer {
@@ -789,6 +955,10 @@ final class VideoDownloadFlow {
         final boolean viaAccount;
         String status;
         String title;
+        String token;
+        SavedVideoStore.PartialDownload partial = new SavedVideoStore.PartialDownload();
+        SavedVideoStore.Download httpDownload;
+        Runnable releaseBackground;
         int percent = -1;
         volatile boolean cancelled;
         Runnable cancelRequest;

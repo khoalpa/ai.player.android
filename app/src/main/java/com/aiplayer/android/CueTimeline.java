@@ -7,6 +7,14 @@ final class CueTimeline {
     enum Mode {
         OFF, SOURCE, TRANSLATION;
 
+        Mode next() {
+            switch (this) {
+                case OFF: return SOURCE;
+                case SOURCE: return TRANSLATION;
+                default: return OFF;
+            }
+        }
+
         String text(TranscriptCue cue) {
             if (cue == null || this == OFF) return "";
             if (this == SOURCE) return cue.sourceText;

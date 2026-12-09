@@ -11,8 +11,6 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
-import androidx.lifecycle.ViewModel;
-import androidx.lifecycle.ViewModelProvider;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
@@ -88,12 +86,14 @@ public final class MainActivity extends ComponentActivity {
     private enum DocumentRequest {
         OPEN_VIDEO, OPEN_SUBTITLES, EXPORT_TRANSCRIPT, EXPORT_MODEL, IMPORT_M2M_MODEL, IMPORT_VOSK_MODEL,
         IMPORT_M2M_LARGE_MODEL, IMPORT_QWEN_LIGHT, IMPORT_QWEN, IMPORT_MANUAL_TRANSLATION,
-        IMPORT_INTERFACE_LANGUAGE, EXPORT_INTERFACE_LANGUAGE
+        IMPORT_INTERFACE_LANGUAGE, EXPORT_INTERFACE_LANGUAGE, EXPORT_ONLINE_VIDEO
     }
 
     private final ActivityResultLauncher<Intent> videoPicker = documentLauncher(DocumentRequest.OPEN_VIDEO);
     private final ActivityResultLauncher<Intent> subtitlePicker = documentLauncher(DocumentRequest.OPEN_SUBTITLES);
     private final ActivityResultLauncher<Intent> transcriptExporter = documentLauncher(DocumentRequest.EXPORT_TRANSCRIPT);
+    private final ActivityResultLauncher<Intent> onlineVideoExporter = documentLauncher(DocumentRequest.EXPORT_ONLINE_VIDEO);
+    private OnlineVideoExport onlineVideoExport;
     private final ActivityResultLauncher<Intent> modelExporter = documentLauncher(DocumentRequest.EXPORT_MODEL);
     private final ActivityResultLauncher<Intent> m2mPicker = documentLauncher(DocumentRequest.IMPORT_M2M_MODEL);
     private final ActivityResultLauncher<Intent> voskPicker = documentLauncher(DocumentRequest.IMPORT_VOSK_MODEL);
@@ -142,19 +142,6 @@ public final class MainActivity extends ComponentActivity {
         }
         return telegramContent;
     }
-    private DownloadViewModel downloadState;
-
-    public static final class DownloadViewModel extends ViewModel {
-        private VideoDownloadFlow detachedFlow;
-        private TdJsonTelegramSessionClient detachedTelegram;
-
-        @Override
-        protected void onCleared() {
-            if (detachedFlow != null) detachedFlow.close();
-            if (detachedTelegram != null) detachedTelegram.closeTransport();
-        }
-    }
-
     private TelegramSessionClient telegramSession;
     private TelegramAuthorizationFlow.State lastTelegramState;
     private Uri currentVideo;
@@ -176,7 +163,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void showTranscriptReview() {
         VideoSession.TranscriptReview review = session.transcriptReview;
-        if (!hasVideo || !java.util.Objects.equals(currentVideo, session.videoUri())
+        if (!started || !hasVideo || !java.util.Objects.equals(currentVideo, session.videoUri())
                 || review == null || transcriptReviewDialog != null) return;
         String[] rows = new String[review.conflicts.size()];
         boolean[] keep = new boolean[rows.length];
@@ -232,6 +219,7 @@ public final class MainActivity extends ComponentActivity {
 
     private final TranslationOptionsDialog translationOptionsDialog = new TranslationOptionsDialog(this);
     private final Runnable modelObserver = () -> {
+        if (hasWindowFocus() && work.models.downloads.active()) requestWorkNotifications();
         renderModels();
         translationOptionsDialog.refreshModelStatus();
         if (!work.models.pending()) refreshVisibleStorage();
@@ -245,6 +233,7 @@ public final class MainActivity extends ComponentActivity {
     private boolean seekingPlayback;
     private AlertDialog sentenceSplitDialog;
     private AlertDialog webVideoPlayer;
+    private StreamingCaptions webVideoCaptions;
     private boolean decoderRetryUsed;
     private Runnable decoderRetry;
     private PlayerView playerView;
@@ -256,11 +245,10 @@ public final class MainActivity extends ComponentActivity {
     private TextView status;
     private LinearLayout feedback, playbackFooter;
     private Button statusDetails;
-    private ImageButton rotateButton, minimalRotateButton;
     private Button dismissStatus;
     private Button manageStorageStatus;
     private TextView title;
-    private Button openSource;
+    private Button playerBack, optionsMenu;
     private PlayerHomeView home;
     private android.graphics.drawable.Drawable homeLogo;
     private boolean restoringTelegram;
@@ -298,6 +286,8 @@ public final class MainActivity extends ComponentActivity {
     private int activeRow = -1;
     private CueTimeline.Mode display = CueTimeline.Mode.SOURCE;
     private CueTimeline.Mode read = CueTimeline.Mode.OFF;
+    private boolean skippedSubtitleMode;
+    private boolean skippedSpeechMode;
     private boolean hasVideo;
     private FrameLayout screenHost;
     private View settingsScreen;
@@ -310,7 +300,7 @@ public final class MainActivity extends ComponentActivity {
     private boolean otherTranslationLanguagesExpanded;
 
     private enum ModelTab {
-        RECOGNITION, TRANSLATION, VOICE
+        RECOGNITION, TRANSLATION, IMPROVEMENT, VOICE
     }
     private boolean modelSessionBusy;
     private boolean settingsDetail;
@@ -388,10 +378,7 @@ public final class MainActivity extends ComponentActivity {
             }
         };
         videoStore = new SavedVideoStore(this);
-        downloadState = new ViewModelProvider(this).get(DownloadViewModel.class);
-        videoDownloads = downloadState.detachedFlow == null
-                ? new VideoDownloadFlow(this, videoStore) : downloadState.detachedFlow;
-        downloadState.detachedFlow = null;
+        videoDownloads = VideoDownloadFlow.get(this);
         videoDownloads.attach(this, settings, () -> telegramSession,
                 this::showTelegramAccount, this::openTelegramPost, this::openSavedVideo, this::onVideoDownloadChanged);
         savedVideosDialog = new SavedVideosDialog(this, videoStore, sessionStore, settings);
@@ -465,12 +452,14 @@ public final class MainActivity extends ComponentActivity {
             openVideo(retained.uri, retained, false, 0);
             updateControls(work.status());
         } else updateResumeVideo();
-        TdJsonTelegramSessionClient retainedTelegram = downloadState.detachedTelegram;
-        downloadState.detachedTelegram = null;
+        TdJsonTelegramSessionClient retainedTelegram = videoDownloads.takeDetachedTelegram();
         if (retainedTelegram != null) startTelegramSession(retainedTelegram, true);
         else restoreTelegramSession();
         Bundle telegramState = state == null ? null : state.getBundle("telegramContent");
-        if (telegramState != null) {
+        if (VideoDownloadBackground.OPEN.equals(getIntent().getAction())
+                || ModelDownloadBackground.OPEN.equals(getIntent().getAction())) {
+            handleIncomingIntent(getIntent());
+        } else if (telegramState != null) {
             telegramContent().restoreState(telegramState);
         } else if (state == null) {
             handleIncomingIntent(getIntent());
@@ -487,6 +476,40 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void handleIncomingIntent(Intent intent) {
+        if (intent != null && ModelDownloadBackground.OPEN.equals(intent.getAction())) {
+            intent.setAction(null);
+            showModels(ModelDownloadBackground.recognition(intent) ? ModelTab.RECOGNITION : ModelTab.TRANSLATION, null);
+            return;
+        }
+        if (intent != null && VideoDownloadBackground.OPEN.equals(intent.getAction())) {
+            intent.setAction(null);
+            String name = intent.getStringExtra(VideoDownloadBackground.FILE);
+            if (name != null) {
+                for (File file : videoStore.list()) {
+                    if (file.getName().equals(name)) {
+                        openSavedVideo(file);
+                        return;
+                    }
+                }
+            }
+            videoDownloads.show();
+            return;
+        }
+        if (intent != null && VideoWorkService.OPEN_WORK.equals(intent.getAction())) {
+            long finishedAt = intent.getLongExtra(VideoWorkService.FINISHED_AT, 0L);
+            intent.setAction(null);
+            if (finishedAt == 0L) {
+                if (session.runningTask != null) showTaskVideo();
+            } else {
+                for (VideoWork.Result result : work.taskHistory()) {
+                    if (result.finishedAt == finishedAt) {
+                        openTaskResult(result);
+                        break;
+                    }
+                }
+            }
+            return;
+        }
         if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) {
             handleSharedVideoIntent(intent);
             return;
@@ -545,6 +568,8 @@ public final class MainActivity extends ComponentActivity {
         int controlInset = dp(PlayerAppearance.HORIZONTAL_INSET_DP);
         chrome.setPaddingRelative(controlInset, 0, controlInset, 0);
         chrome.setGravity(Gravity.CENTER_VERTICAL);
+        playerBack = iconButton(chrome, androidx.media3.ui.R.drawable.exo_ic_chevron_left,
+                ui("common.back"), false, this::handlePlayerBack);
         title = new TextView(this);
         title.setText(R.string.app_name);
         title.setTextColor(PlayerAppearance.color(this, android.R.attr.textColorPrimary));
@@ -563,14 +588,15 @@ public final class MainActivity extends ComponentActivity {
             else showBuildSettings(new AppBuildInfo(this), true);
         });
         chrome.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        openSource = iconButton(chrome, R.drawable.ic_control_open, ui("home.open"), false,
-                this::showVideoSources);
         homeLogo = sizedDrawable(this, R.drawable.ic_home_logo, dp(28));
         title.setCompoundDrawablePadding(dp(10));
-        Button optionsMenu = iconButton(chrome, R.drawable.ic_control_more, ui("common.options"), false, null);
+        optionsMenu = iconButton(chrome, R.drawable.ic_control_more, ui("common.options"), false, null);
         optionsMenu.setOnClickListener(anchor -> {
+            if (!hasVideo) {
+                showSettings();
+                return;
+            }
             PlayerPopupMenu popup = new PlayerPopupMenu(anchor, settings);
-            int applicationGroup = hasVideo ? 1 : 0;
             if (hasVideo) {
                 popup.add(ui("player.processing")).setOnMenuItemClickListener(item -> {
                     showVideoProcessing();
@@ -580,21 +606,9 @@ public final class MainActivity extends ComponentActivity {
                     showPlaybackOrientation();
                     return true;
                 });
-                popup.add(ui("player.import_subtitles")).setEnabled(!session.busy)
-                        .setOnMenuItemClickListener(item -> { pick(subtitlePicker, "*/*"); return true; });
-                popup.add(ui("player.change_translation"))
-                        .setEnabled(session.targetLanguage != null && !session.busy)
-                        .setOnMenuItemClickListener(item -> { chooseTranslationLanguage(); return true; });
-                popup.add(ui("player.regenerate"))
-                        .setEnabled(!session.tracks.isEmpty() && !session.cues.isEmpty() && !session.busy)
-                        .setOnMenuItemClickListener(item -> { chooseTrack(); return true; });
             }
-            popup.add(applicationGroup, ui("settings.title")).setOnMenuItemClickListener(item -> {
-                showSettings();
-                return true;
-            });
-            popup.add(applicationGroup, ui("settings.guide")).setOnMenuItemClickListener(item -> {
-                showGuide(false);
+            popup.add(1, ui("home.open")).setOnMenuItemClickListener(item -> {
+                showVideoSources();
                 return true;
             });
             popup.show();
@@ -610,7 +624,6 @@ public final class MainActivity extends ComponentActivity {
         playerView = view;
         view.setControllerShowTimeoutMs(0);
         view.setControllerHideOnTouch(false);
-        view.setFullscreenButtonClickListener(this::setFullscreen);
         surface.addView(view, new FrameLayout.LayoutParams(-1, -1));
 
         if (home != null) home.close();
@@ -624,10 +637,50 @@ public final class MainActivity extends ComponentActivity {
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         surface.addView(subtitle, overlay);
         subtitle.setVisibility(View.GONE);
-        rotateButton = addRotateButton(view, androidx.media3.ui.R.id.exo_fullscreen);
-        minimalRotateButton = addRotateButton(view, androidx.media3.ui.R.id.exo_minimal_fullscreen);
         View controller = view.findViewById(androidx.media3.ui.R.id.exo_controller);
+        View fullscreenControl = view.findViewById(androidx.media3.ui.R.id.exo_fullscreen);
+        View playbackSettings = view.findViewById(androidx.media3.ui.R.id.exo_settings);
+        if (fullscreenControl != null && playbackSettings != null
+                && fullscreenControl.getParent() instanceof LinearLayout
+                && fullscreenControl.getParent() == playbackSettings.getParent()) {
+            LinearLayout controls = (LinearLayout) fullscreenControl.getParent();
+            controls.removeView(fullscreenControl);
+            controls.addView(fullscreenControl, controls.indexOfChild(playbackSettings));
+        }
+        view.setFullscreenButtonClickListener(this::setFullscreen);
+        view.setFullscreenButtonState(fullscreen);
         if (controller != null) styleMediaControls(controller);
+        if (fullscreenControl instanceof ImageButton && playbackSettings instanceof ImageButton) {
+            ImageButton settingsButton = (ImageButton) playbackSettings;
+            settingsButton.setImageResource(R.drawable.ic_control_settings);
+            PlayerAppearance.stylePlaybackOption((ImageButton) fullscreenControl, settings);
+            PlayerAppearance.stylePlaybackOption(settingsButton, settings);
+            ViewGroup.MarginLayoutParams fullscreenSpacing =
+                    (ViewGroup.MarginLayoutParams) fullscreenControl.getLayoutParams();
+            fullscreenSpacing.setMarginEnd(dp(8));
+            fullscreenControl.setLayoutParams(fullscreenSpacing);
+            ViewGroup.MarginLayoutParams settingsSpacing =
+                    (ViewGroup.MarginLayoutParams) settingsButton.getLayoutParams();
+            settingsSpacing.setMarginStart(0);
+            settingsSpacing.setMarginEnd(dp(8));
+            settingsButton.setLayoutParams(settingsSpacing);
+        }
+        View minimalFullscreen = view.findViewById(androidx.media3.ui.R.id.exo_minimal_fullscreen);
+        if (controller != null && fullscreenControl != null && minimalFullscreen instanceof ImageButton) {
+            PlayerAppearance.stylePlaybackOption((ImageButton) minimalFullscreen, settings);
+            controller.getViewTreeObserver().addOnPreDrawListener(() -> {
+                boolean showMinimal = !fullscreenControl.isShown();
+                int visibility = showMinimal ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                        : View.IMPORTANT_FOR_ACCESSIBILITY_NO;
+                if (minimalFullscreen.getImportantForAccessibility() != visibility) {
+                    minimalFullscreen.setImportantForAccessibility(visibility);
+                    minimalFullscreen.setAlpha(showMinimal ? 1f : 0f);
+                    minimalFullscreen.setClickable(showMinimal);
+                    minimalFullscreen.setFocusable(showMinimal);
+                }
+                return true;
+            });
+        }
         centerPlaybackControls = view.findViewById(androidx.media3.ui.R.id.exo_center_controls);
         playbackControlsScrim = view.findViewById(androidx.media3.ui.R.id.exo_controls_background);
         playbackBottomScrim = null;
@@ -726,8 +779,6 @@ public final class MainActivity extends ComponentActivity {
                 false, () -> showStatus(""));
         jumpToTranslation = iconButton(feedback, R.drawable.ic_control_follow_translation,
                 ui("player.jump_to_translation"), false, this::jumpToActiveTranslation);
-        jumpToTranslation.getForeground().setTint(
-                PlayerAppearance.color(this, R.attr.playerIconWarning));
         jumpToTranslation.setVisibility(View.GONE);
         cancel = PlayerAppearance.taskCancelButton(this);
         cancel.setOnClickListener(button -> cancelVideoTask());
@@ -767,8 +818,8 @@ public final class MainActivity extends ComponentActivity {
             updateControls(null);
         });
         shortcuts = row(playbackFooter);
-        subtitlesButton = iconButton(shortcuts, R.drawable.ic_control_captions, ui("player.subtitles"), true, () -> showMode(false));
-        speechButton = iconButton(shortcuts, R.drawable.ic_control_mute, ui("transcript.speak"), true, () -> showMode(true));
+        subtitlesButton = iconButton(shortcuts, R.drawable.ic_control_captions, ui("player.subtitles"), true, () -> cycleMode(false));
+        speechButton = iconButton(shortcuts, R.drawable.ic_control_mute, ui("transcript.speak"), true, () -> cycleMode(true));
         transcript = iconButton(shortcuts, R.drawable.ic_control_transcript, ui("transcript.open"), true,
                 this::toggleTranscript);
         transcript.setText(ui("transcript.label"));
@@ -871,15 +922,6 @@ public final class MainActivity extends ComponentActivity {
         status.setSingleLine(landscape);
         status.setEllipsize(landscape ? TextUtils.TruncateAt.END : null);
         playerView.setControllerHideOnTouch((landscape || fullscreen) && !transcriptPanel.isShown());
-        String description = landscape ? ui("player.rotate_portrait") : ui("player.rotate_landscape");
-        rotateButton.setContentDescription(description);
-        rotateButton.setTooltipText(description);
-        minimalRotateButton.setContentDescription(description);
-        minimalRotateButton.setTooltipText(description);
-    }
-
-    private ImageButton addRotateButton(PlayerView view, int fullscreenButtonId) {
-        return addRotateButton(view, fullscreenButtonId, this::toggleVideoOrientation);
     }
 
     ImageButton addRotateButton(PlayerView view, int fullscreenButtonId, Runnable onRotate) {
@@ -977,13 +1019,7 @@ public final class MainActivity extends ComponentActivity {
             setControlIcon(button, icon, settings.textSize(20));
         } else {
             // Center the icon without reserving space for an empty line of text.
-            android.graphics.drawable.Drawable drawable = AppCompatResources.getDrawable(this, icon);
-            if (drawable != null) {
-                drawable = drawable.mutate();
-                drawable.setTintList(PlayerAppearance.iconRole(icon).tint(this));
-            }
-            button.setForeground(drawable);
-            button.setForegroundGravity(Gravity.CENTER);
+            setUtilityIcon(button, icon);
         }
         describeControl(button, description);
         if (action != null) button.setOnClickListener(view -> action.run());
@@ -992,6 +1028,16 @@ public final class MainActivity extends ComponentActivity {
         PlayerAppearance.spaceControls(row);
         row.addView(button, params);
         return button;
+    }
+
+    private void setUtilityIcon(Button button, int icon) {
+        android.graphics.drawable.Drawable drawable = AppCompatResources.getDrawable(this, icon);
+        if (drawable != null) {
+            drawable = drawable.mutate();
+            drawable.setTintList(PlayerAppearance.iconRole(icon).tint(this));
+        }
+        button.setForeground(drawable);
+        button.setForegroundGravity(Gravity.CENTER);
     }
 
     private void stylePrimaryButton(Button button) {
@@ -1046,7 +1092,7 @@ public final class MainActivity extends ComponentActivity {
     private void showVideoSources() {
         OpenSourceSheet sheet = new OpenSourceSheet(this, settings, ui("home.open"), ui("common.close"));
         addVideoSource(sheet, ui("player.device_file"), R.drawable.ic_control_open, this::openPicker);
-        addVideoSource(sheet, ui("player.download_url"), R.drawable.ic_control_download, this::showDownloadDialog);
+        addVideoSource(sheet, ui("player.open_url"), R.drawable.ic_control_open, this::showDownloadDialog);
         addVideoSource(sheet, ui("player.open_telegram_link"), R.drawable.ic_control_telegram,
                 () -> telegramContent().input());
         addVideoSource(sheet, ui("player.saved"), R.drawable.ic_control_library, this::showSavedVideos);
@@ -1395,8 +1441,22 @@ public final class MainActivity extends ComponentActivity {
             anchor.setEnabled(true);
             if (destroyed || !anchor.isAttachedToWindow() || !anchor.isShown()) return;
             PlayerPopupMenu menu = new PlayerPopupMenu(anchor, settings);
-            menu.add(ui("home.remove_history")).setOnMenuItemClickListener(item -> {
-                removeRecentHistory(video.uri);
+            menu.add(ui("home.continue_video")).setEnabled(canResumeVideo(video.uri))
+                    .setOnMenuItemClickListener(item -> {
+                        resumeRecentVideo(video.uri);
+                        return true;
+                    });
+            menu.add(ui("file_info.title")).setOnMenuItemClickListener(item -> {
+                showVideoFileInfo(video.uri, homeTaskName(video.uri, video.name));
+                return true;
+            });
+            menu.add(1, PlayerAppearance.dangerLabel(this, ui("home.remove_history"))).setOnMenuItemClickListener(item -> {
+                new PlayerAppearance.DialogBuilder(this, settings)
+                        .setTitle(ui("home.remove_history"))
+                        .setMessage(homeTaskName(video.uri, video.name))
+                        .setNegativeButton(ui("common.cancel"), null)
+                        .setPositiveButton(ui("home.remove_history"), (dialog, which) -> removeRecentHistory(video.uri))
+                        .show();
                 return true;
             });
             if (entry != null) {
@@ -1584,6 +1644,16 @@ public final class MainActivity extends ComponentActivity {
                     true, false, improvementSummary(review), null, () -> finishImprovement(review, true));
             return;
         }
+        VideoTaskCheckpoint interrupted = work.interruptedTask();
+        if (interrupted != null) {
+            home.bindTask(ui("task.background_interrupted"), homeTaskName(interrupted.video, interrupted.name),
+                    ui("task.resume_background"), () -> resumeBackgroundTask(interrupted), false, false, null,
+                    null, () -> {
+                        work.dismissInterruptedTask(interrupted);
+                        updateHomeTask();
+                    });
+            return;
+        }
         for (VideoWork.Result result : work.unreadResults()) {
             if (canResumeVideo(result.video)) {
                 boolean incomplete = result.stopped || result.failed;
@@ -1728,6 +1798,28 @@ public final class MainActivity extends ComponentActivity {
         });
     }
 
+    private void resumeBackgroundTask(VideoTaskCheckpoint task) {
+        if (work.interruptedTask() != task || videoDownloads.isDownloading()) return;
+        if (!canResumeVideo(task.video)) {
+            showStatus(ui("player.video_unavailable"));
+            return;
+        }
+        int request = ++openRequest;
+        savePlaybackSession();
+        sessionStore.load(task.video, restored -> {
+            if (destroyed || !started || request != openRequest || work.interruptedTask() != task
+                    || videoDownloads.isDownloading() || task.video.equals(work.transcriptMutation())) return;
+            if (restored == null || !task.identity.equals(restored.identity)
+                    || (task.target != null && restored.cues.isEmpty())) {
+                showStatus(ui("task.saved_result_unavailable"));
+                return;
+            }
+            openVideo(task.video, restored);
+            session.resumeTask(task);
+            updateControls(work.status());
+        });
+    }
+
     private void showTaskVideo() {
         hasVideo = true;
         title.setText(TextUtils.isEmpty(session.videoName) ? "Video" : session.videoName);
@@ -1830,25 +1922,34 @@ public final class MainActivity extends ComponentActivity {
         openSavedVideo(file, -1);
     }
 
-    void playWebVideo(WebVideoFinder.Candidate source, Runnable findAgain, Runnable openPage) {
+    void playWebVideo(WebVideoFinder.Candidate source, long initialPosition,
+                      java.util.function.LongConsumer findAgain, Runnable openPage, Runnable download) {
         if (webVideoPlayer != null) webVideoPlayer.dismiss();
         pausePlayback();
         var dataSources = new androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(PublicVideoHttp.streamClient());
-        ExoPlayer stream = new ExoPlayer.Builder(this)
-                .setMediaSourceFactory(new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSources))
-                .build();
-        PlayerView view = new PlayerView(this);
-        int playerHeight = Math.max(120, Math.min(320, getResources().getConfiguration().screenHeightDp - 240));
-        view.setPlayer(stream);
-        styleMediaControls(view);
-        view.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
+        StreamingCaptions captions = newStreamingCaptions();
+        var sources = new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSources);
+        MediaItem item = new MediaItem.Builder().setUri(source.url.toExternalForm())
+                .setMimeType(source.mime()).build();
+        ExoPlayer stream = new ExoPlayer.Builder(this, new StreamingPcmRenderers(this, captions)).build();
         TextView error = new TextView(this);
         LinearLayout content = WebVideoDialogLayout.body(this);
-        WebVideoDialogLayout.header(content, settings, ui("player.stream_title"), false, () -> {
-            if (webVideoPlayer != null) webVideoPlayer.dismiss();
-        });
         AlertDialog dialog = new PlayerAppearance.DialogBuilder(this, settings)
                 .setView(WebVideoDialogLayout.scroll(content)).create();
+        android.app.Dialog expanded = new android.app.Dialog(this,
+                android.R.style.Theme_Material_NoActionBar_Fullscreen);
+        FrameLayout fullscreenHost = new FrameLayout(this);
+        expanded.setContentView(fullscreenHost);
+        OnlinePlayerView view = new OnlinePlayerView(this, stream, captions, settings,
+                () -> {
+                    if (expanded.isShowing()) expanded.dismiss();
+                    else dialog.dismiss();
+                }, playerView -> {
+                    if (expanded.isShowing()) expanded.dismiss();
+                    else expandOnlinePlayer(expanded, fullscreenHost, playerView);
+                });
+        captions.attach(stream, view.video);
+        int playerHeight = Math.max(244, Math.min(400, getResources().getConfiguration().screenHeightDp - 120));
         LinearLayout recovery = WebVideoDialogLayout.column(this);
         recovery.setVisibility(View.GONE);
         var openOnPage = WebVideoDialogLayout.button(this, settings, ui("player.play_on_page"), true, () -> {
@@ -1856,27 +1957,34 @@ public final class MainActivity extends ComponentActivity {
             if (openPage != null) openPage.run();
         });
         openOnPage.setVisibility(openPage == null ? View.GONE : View.VISIBLE);
-        var retrySource = WebVideoDialogLayout.button(this, settings,
-                ui(openPage == null ? "player.check_link" : "player.find_source_again"), false, () -> {
+        Runnable retrySource = () -> {
+            long position = stream.getCurrentPosition();
+            expanded.dismiss();
             dialog.dismiss();
-            findAgain.run();
-        });
-        Button quality = WebVideoDialogLayout.button(this, settings, ui("player.quality"), false, () -> {});
-        quality.setVisibility(View.GONE);
+            findAgain.accept(position);
+        };
         android.app.Dialog[] qualityDialog = new android.app.Dialog[1];
-        quality.setOnClickListener(ignored -> {
-            qualityDialog[0] = new androidx.media3.ui.TrackSelectionDialogBuilder(
-                    this, ui("player.quality"), stream, C.TRACK_TYPE_VIDEO).build();
-            qualityDialog[0].show();
-        });
-        var frame = new LinearLayout.LayoutParams(-1, WebVideoDialogLayout.dp(this, playerHeight));
-        frame.topMargin = WebVideoDialogLayout.dp(this, 8);
-        content.addView(view, frame);
+        content.addView(view, new LinearLayout.LayoutParams(-1, WebVideoDialogLayout.dp(this, playerHeight)));
+        WebVideoDialogLayout.add(content, captions.controls(), 8);
         WebVideoDialogLayout.add(recovery, error, 0);
-        WebVideoDialogLayout.add(recovery, openOnPage, 16);
-        WebVideoDialogLayout.add(recovery, retrySource, 8);
-        WebVideoDialogLayout.add(content, recovery, 16);
-        WebVideoDialogLayout.add(content, quality, 8);
+        WebVideoDialogLayout.add(recovery, openOnPage, 8);
+        if (download != null) {
+            var save = WebVideoDialogLayout.button(this, settings, ui("player.download_video"), false, () -> {
+                dialog.dismiss();
+                download.run();
+            });
+            WebVideoDialogLayout.add(recovery, save, 8);
+        }
+        WebVideoDialogLayout.add(content, recovery, 8);
+        if (download != null) {
+            view.action("player.download_video", () -> {
+                dialog.dismiss();
+                download.run();
+            });
+        }
+        view.action("export.title", () -> showOnlineVideoExport(stream, captions,
+                (cancelled, ready, failure, cleanup) -> ready.accept(sources.createMediaSource(item))));
+        view.sourceInfo(source.url.getHost(), ui("file_info.online"), source.url.getHost() + " · " + source.format);
         stream.addListener(new Player.Listener() {
             @Override public void onTracksChanged(@NonNull Tracks tracks) {
                 int available = 0;
@@ -1886,32 +1994,69 @@ public final class MainActivity extends ComponentActivity {
                         if (group.isTrackSupported(index)) available++;
                     }
                 }
-                quality.setVisibility(available > 1 ? View.VISIBLE : View.GONE);
+                view.action("player.quality", available > 1 ? () -> {
+                    qualityDialog[0] = new androidx.media3.ui.TrackSelectionDialogBuilder(
+                            MainActivity.this, ui("player.quality"), stream, C.TRACK_TYPE_VIDEO).build();
+                    qualityDialog[0].show();
+                } : null);
             }
 
             @Override public void onPlayerError(@NonNull PlaybackException failure) {
                 String message = webPlaybackError(failure);
                 if (openPage != null) message += "\n\n" + ui("player.stream_page_session");
-                error.setText(message);
+                view.failed(webPlaybackError(failure), retrySource);
+                error.setText(openPage == null ? "" : ui("player.stream_page_session"));
+                error.setVisibility(openPage == null ? View.GONE : View.VISIBLE);
                 recovery.setVisibility(View.VISIBLE);
             }
         });
         dialog.setOnDismissListener(ignored -> {
+            expanded.dismiss();
             if (qualityDialog[0] != null) qualityDialog[0].dismiss();
-            view.setPlayer(null);
+            captions.close();
+            view.release();
             stream.release();
-            if (webVideoPlayer == dialog) webVideoPlayer = null;
+            if (webVideoPlayer == dialog) {
+                webVideoPlayer = null;
+                webVideoCaptions = null;
+            }
         });
         webVideoPlayer = dialog;
+        webVideoCaptions = captions;
         PlayerAppearance.showDialog(dialog, settings);
-        stream.setMediaItem(new MediaItem.Builder().setUri(source.url.toExternalForm())
-                .setMimeType(source.mime()).build());
-        stream.prepare();
-        stream.play();
+        captions.start(() -> sources.createMediaSource(item), initialPosition, stream::play);
+    }
+
+    private void expandOnlinePlayer(android.app.Dialog dialog, FrameLayout host, OnlinePlayerView view) {
+        Runnable restore = view.moveTo(host);
+        dialog.setOnDismissListener(ignored -> restore.run());
+        dialog.show();
+        android.view.Window window = dialog.getWindow();
+        if (window == null) return;
+        window.setLayout(-1, -1);
+        WindowInsetsControllerCompat controls = WindowCompat.getInsetsController(window, host);
+        controls.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        controls.hide(WindowInsetsCompat.Type.systemBars());
+    }
+
+    void showOnlineVideoExport(ExoPlayer player, StreamingCaptions captions, OnlineVideoExport.AcquireSource source) {
+        if (onlineVideoExport == null) onlineVideoExport = new OnlineVideoExport(this, settings);
+        onlineVideoExport.show(player, captions, source);
+    }
+
+    void chooseOnlineExportDocument(Intent intent) {
+        onlineVideoExporter.launch(intent);
+    }
+
+    StreamingCaptions newStreamingCaptions() {
+        return new StreamingCaptions(this, settings, session.generator, work.models);
     }
 
     private String webPlaybackError(PlaybackException failure) {
         for (Throwable cause = failure.getCause(); cause != null; cause = cause.getCause()) {
+            if (cause instanceof PublicVideoHttp.RangeUnsupportedException) {
+                return ui("player.stream_range_unsupported");
+            }
             if (cause instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
                 int status = ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) cause).responseCode;
                 return ui("player.stream_http", "status", Integer.toString(status)) + "\n"
@@ -2136,6 +2281,11 @@ public final class MainActivity extends ComponentActivity {
     private void onDocumentResult(DocumentRequest request, ActivityResult activityResult) {
         int result = activityResult.getResultCode();
         Intent data = activityResult.getData();
+        if (request == DocumentRequest.EXPORT_ONLINE_VIDEO) {
+            if (onlineVideoExport != null) onlineVideoExport.documentResult(
+                    result == RESULT_OK && data != null ? data.getData() : null);
+            return;
+        }
         if (request == DocumentRequest.IMPORT_INTERFACE_LANGUAGE) {
             if (result == RESULT_OK && data != null && data.getData() != null) importInterfaceLanguage(data.getData());
             return;
@@ -2249,6 +2399,8 @@ public final class MainActivity extends ComponentActivity {
     private void openVideo(Uri uri, PlaybackSessionStore.Snapshot restored, boolean resetSession,
                            int grantFlags, long position) {
         if (uri.equals(work.transcriptMutation())) return;
+        skippedSubtitleMode = false;
+        skippedSpeechMode = false;
         cancelDecoderRetry();
         decoderRetryUsed = false;
         if (ui(DECODER_RECLAIMED_KEY).contentEquals(status.getText())) showStatus("");
@@ -2323,7 +2475,7 @@ public final class MainActivity extends ComponentActivity {
         }
     }
 
-    private static final List<String> SOURCE_LANGUAGES = Arrays.asList("ja", "en", "vi", "ko", "zh");
+    static final List<String> SOURCE_LANGUAGES = List.of("ja", "en", "vi", "ko", "zh");
 
     String languageName(String code) {
         if (VoskModelStore.largeModelKeys().contains(code)) {
@@ -3194,7 +3346,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void showGuide(boolean modelsExpanded) {
         LinearLayout form = form();
-        settingsPage(ui("settings.guide"), form, false);
+        settingsPage(ui("settings.guide"), form, true);
         compactButton(form, ui("settings.privacy"), () -> {
             Uri policy = Uri.parse("https://github.com/khoalpa/ai.player.android/blob/main/docs/privacy-policy.md");
             try {
@@ -3247,14 +3399,21 @@ public final class MainActivity extends ComponentActivity {
         settingsPage(ui("settings.title"), form, false);
         String color = appearanceThemes()[settings.colorMode];
         String font = appearanceSizes()[settings.fontSize];
+        settingsHeading(form, ui("settings.group_display"));
         settingsEntry(form, R.drawable.ic_control_appearance, ui("settings.appearance"),
                 color + " · " + appearanceButtons()[settings.buttonStyle] + " · " + font,
                 this::showAppearance);
         settingsEntry(form, R.drawable.ic_control_appearance, ui("interface.title"),
                 interfaceLanguages.selected().name, this::showInterfaceLanguages);
+        settingsHeading(form, ui("settings.group_playback"));
         settingsEntry(form, R.drawable.ic_control_captions, ui("settings.subtitles"),
                 ui("settings.subtitle_summary", "source", languageName(settings.sourceLanguage),
                         "target", languageName(settings.targetLanguage), "size", String.valueOf(settings.subtitleSize)), this::showLanguageSettings);
+        settingsEntry(form, R.drawable.ic_control_voice, ui("settings.audio"),
+                ui("settings.audio_summary", "video", String.valueOf(settings.sourceVolume),
+                        "voice", String.valueOf(settings.dubbingVolume)),
+                this::showAudioSettings);
+        settingsHeading(form, ui("settings.group_data"));
         settingsEntry(form, R.drawable.ic_control_download, ui("settings.models"),
                 ui("models.recognition") + " · " + ui("models.offline") + " · " + ui("models.voices"), this::showModels);
         Button storage = settingsEntry(form, R.drawable.ic_control_info, ui("settings.storage"),
@@ -3263,15 +3422,36 @@ public final class MainActivity extends ComponentActivity {
             if (storage.isAttachedToWindow()) storage.setText(settingsEntryText(ui("settings.storage"),
                     ui("storage.measured_size", "size", storageSize(usage.total()))));
         });
-        settingsEntry(form, R.drawable.ic_control_voice, ui("settings.audio"),
-                ui("settings.audio_summary", "video", String.valueOf(settings.sourceVolume),
-                        "voice", String.valueOf(settings.dubbingVolume)),
-                this::showAudioSettings);
         settingsEntry(form, R.drawable.ic_control_telegram, ui("settings.telegram"),
                 ui("settings.telegram_summary"), this::showTelegramSettings);
         AppBuildInfo build = new AppBuildInfo(this);
+        settingsHeading(form, ui("settings.group_app"));
         settingsEntry(form, R.drawable.ic_control_info, ui("settings.about"), build.summary,
                 () -> showBuildSettings(build, false));
+        settingsEntry(form, R.drawable.ic_control_info, ui("settings.guide"), "", () -> showGuide(false));
+        settingsEntry(form, R.drawable.ic_control_refresh, ui("settings.restore_defaults"),
+                ui("settings.restore_defaults_summary"), this::confirmRestoreDefaults);
+    }
+
+    private void confirmRestoreDefaults() {
+        new PlayerAppearance.DialogBuilder(this, settings)
+                .setTitle(ui("settings.restore_defaults"))
+                .setMessage(ui("settings.restore_defaults_message"))
+                .setNegativeButton(ui("common.cancel"), null)
+                .setPositiveButton(ui("settings.restore_defaults_confirm"), (dialog, which) -> restoreDefaults())
+                .show();
+    }
+
+    private void restoreDefaults() {
+        String message = ui("settings.defaults_restored");
+        settings.restoreDefaults(this);
+        interfaceLanguages.restoreDefault();
+        work.models.restoreDefaultSelection();
+        session.captionBuffer.clear();
+        speech.stop();
+        bufferedSpeech.reset();
+        refreshAppearance();
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show();
     }
 
     private View storagePage;
@@ -3449,9 +3629,10 @@ public final class MainActivity extends ComponentActivity {
         PlayerAppearance.DialogBuilder dialog = new PlayerAppearance.DialogBuilder(this, settings);
         dialog.setTitle(ui("interface.import")).setMessage(summary)
                 .setNegativeButton(ui("common.cancel"), null);
-        if (pack.builtIn()) {
+        InterfaceLanguages.Pack existing = interfaceLanguages.get(pack.id);
+        if (existing != null && existing.builtIn()) {
             dialog.setPositiveButton(ui("interface.copy"), (window, which) -> editInterfaceLanguage(pack, true));
-        } else if (interfaceLanguages.get(pack.id) != null) {
+        } else if (existing != null) {
             dialog.setNeutralButton(ui("interface.copy"), (window, which) -> editInterfaceLanguage(pack, true));
             dialog.setPositiveButton(ui("interface.replace"), (window, which) -> saveInterfaceLanguage(pack));
         } else {
@@ -3726,10 +3907,10 @@ public final class MainActivity extends ComponentActivity {
         settingsEntry(form, R.drawable.ic_control_delete, ui("storage.clear_history"),
                 ui("home.recent") + " · " + ui("storage.history_telegram"), this::showClearActivityHistory);
         LinearLayout content = column();
-        form.addView(content, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout measurementRow = new LinearLayout(this);
         measurementRow.setGravity(Gravity.CENTER_VERTICAL);
-        form.addView(measurementRow, new LinearLayout.LayoutParams(-1, -2));
+        form.addView(measurementRow, 0, new LinearLayout.LayoutParams(-1, -2));
+        form.addView(content, 1, new LinearLayout.LayoutParams(-1, -2));
         TextView measurement = new TextView(this);
         measurement.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         measurementRow.addView(measurement, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -3739,8 +3920,7 @@ public final class MainActivity extends ComponentActivity {
         ImageButton refresh = new ImageButton(this);
         refresh.setImageResource(R.drawable.ic_control_refresh);
         refresh.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-        refresh.setImageTintList(android.content.res.ColorStateList.valueOf(
-                PlayerAppearance.color(this, android.R.attr.textColorPrimary)));
+        refresh.setImageTintList(PlayerAppearance.controlIconTint(this));
         android.util.TypedValue selectable = new android.util.TypedValue();
         if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, selectable, true)) {
             refresh.setBackgroundResource(selectable.resourceId);
@@ -4492,6 +4672,38 @@ public final class MainActivity extends ComponentActivity {
                 dialog.dismiss();
                 chooseTranslationLanguage();
             }).setEnabled(!session.busy);
+            if (session.hasTranslationToRetry()) {
+                compactButton(controls, ui("transcript.continue_translation"), () -> {
+                    dialog.dismiss();
+                    retryMissingTranslations();
+                }).setEnabled(!session.busy);
+            }
+            compactButton(controls, ui("transcript.improve_original"), () -> {
+                dialog.dismiss();
+                openImprovement(false);
+            }).setEnabled(!session.busy);
+            if (session.cues.stream().anyMatch(TranscriptCue::hasTranslation)) {
+                compactButton(controls, ui("transcript.improve_translation"), () -> {
+                    dialog.dismiss();
+                    openImprovement(true);
+                }).setEnabled(!session.busy);
+            }
+        }
+        if (session.targetLanguage != null) {
+            compactButton(controls, ui("player.change_translation"), () -> {
+                dialog.dismiss();
+                chooseTranslationLanguage();
+            }).setEnabled(!session.busy);
+        }
+        compactButton(controls, ui("player.import_subtitles"), () -> {
+            dialog.dismiss();
+            pick(subtitlePicker, "*/*");
+        }).setEnabled(!session.busy);
+        if (!session.tracks.isEmpty() && !session.cues.isEmpty()) {
+            compactButton(controls, ui("player.regenerate"), () -> {
+                dialog.dismiss();
+                chooseTrack();
+            }).setEnabled(!session.busy);
         }
         if (source != null && !"auto".equals(source)) {
             processingLabel(controls, voiceDescription(source, false));
@@ -4644,11 +4856,31 @@ public final class MainActivity extends ComponentActivity {
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         PlayerAppearance.spaceControls(tabs);
         controls.addView(tabs, new LinearLayout.LayoutParams(-1, -2));
+        android.widget.CheckBox wifiOnly = new android.widget.CheckBox(this);
+        wifiOnly.setText(ui("models.wifi_only"));
+        wifiOnly.setChecked(work.models.downloads.wifiOnly());
+        wifiOnly.setOnCheckedChangeListener((button, checked) -> work.models.downloads.setWifiOnly(checked));
+        controls.addView(wifiOnly, new LinearLayout.LayoutParams(-1, -2));
         int recognitionId = addModelTab(tabs, ui("models.recognition"));
         int translationId = addModelTab(tabs, ui("models.offline"));
+        int improvementId = addModelTab(tabs, ui("models.improvement"));
         int voiceId = addModelTab(tabs, ui("models.voices"));
-        tabs.check(initialTab == ModelTab.RECOGNITION ? recognitionId
-                : initialTab == ModelTab.TRANSLATION ? translationId : voiceId);
+        int initialTabId;
+        switch (initialTab) {
+            case TRANSLATION:
+                initialTabId = translationId;
+                break;
+            case IMPROVEMENT:
+                initialTabId = improvementId;
+                break;
+            case VOICE:
+                initialTabId = voiceId;
+                break;
+            default:
+                initialTabId = recognitionId;
+                break;
+        }
+        tabs.check(initialTabId);
 
         ScrollView scroll = new ScrollView(this);
         modelForm = form();
@@ -4658,7 +4890,8 @@ public final class MainActivity extends ComponentActivity {
 
         tabs.setOnCheckedChangeListener((group, checkedId) -> {
             modelTab = checkedId == recognitionId ? ModelTab.RECOGNITION
-                    : checkedId == translationId ? ModelTab.TRANSLATION : ModelTab.VOICE;
+                    : checkedId == translationId ? ModelTab.TRANSLATION
+                    : checkedId == improvementId ? ModelTab.IMPROVEMENT : ModelTab.VOICE;
             renderModels();
             scroll.scrollTo(0, 0);
         });
@@ -4715,6 +4948,7 @@ public final class MainActivity extends ComponentActivity {
         } else {
             resetModelRows();
             if (modelTab == ModelTab.TRANSLATION) renderTranslationModels(models, source);
+            else if (modelTab == ModelTab.IMPROVEMENT) renderImprovementModels(models);
             else renderModelVoiceSettings();
         }
     }
@@ -4833,6 +5067,16 @@ public final class MainActivity extends ComponentActivity {
 
     private void resetModelRows() {
         modelForm.removeAllViews();
+        ModelDownloadBackground downloads = work.models.downloads;
+        String model = downloads.model();
+        if (model != null && modelTab != ModelTab.VOICE) {
+            modelText(work.models.downloadName(model) + " \u00b7 " + displayFailure(downloads.status()), false);
+            if (downloads.active()) {
+                compactButton(modelForm, ui("common.cancel"), downloads::cancel);
+            } else {
+                compactButton(modelForm, ui("models.resume_download"), () -> downloads.enqueue(model));
+            }
+        }
         if (session.busy && modelTab != ModelTab.VOICE) {
             modelText(ui("models.busy"), false);
         }
@@ -5015,7 +5259,9 @@ public final class MainActivity extends ComponentActivity {
         renderM2mModel(models, models.m2m);
         addTranslationModelDivider();
         renderM2mModel(models, models.m2mLarge);
-        addTranslationModelDivider();
+    }
+
+    private void renderImprovementModels(OfflineModels models) {
         modelText(ui("models.improvement"), true);
         modelText(ui("models.text_improvement_help"), false);
         String unavailable = improvementModelUnavailable();
@@ -5180,7 +5426,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void renderMlKitModels(OfflineModels models, String source) {
-        String target = LanguageUtils.normalizeLanguage(settings.targetLanguage, "vi");
+        String target = LanguageUtils.normalizeLanguage(settings.targetLanguage, AppSettings.DEFAULT_TARGET_LANGUAGE);
         boolean autoSource = "auto".equals(source);
         boolean supportedPair = (autoSource || TranslateLanguage.fromLanguageTag(source) != null)
                 && TranslateLanguage.fromLanguageTag(target) != null;
@@ -5585,7 +5831,7 @@ public final class MainActivity extends ComponentActivity {
             trailing = sizedDrawable(this, R.drawable.ic_home_chevron, dp(16));
             if (trailing != null) {
                 trailing.setAutoMirrored(true);
-                trailing.setTint(PlayerAppearance.color(this, android.R.attr.textColorSecondary));
+                trailing.setTintList(PlayerAppearance.controlIconTint(this));
             }
         }
         button.setCompoundDrawablesRelative(leading, null, trailing, null);
@@ -5644,7 +5890,7 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout identity = row(form);
         identity.setGravity(Gravity.CENTER_VERTICAL);
         android.widget.ImageView logo = new android.widget.ImageView(this);
-        logo.setImageResource(R.mipmap.ic_launcher);
+        logo.setImageResource(R.drawable.ic_home_logo);
         logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams logoParams = new LinearLayout.LayoutParams(dp(48), dp(48));
         logoParams.setMarginEnd(dp(12));
@@ -5771,8 +6017,7 @@ public final class MainActivity extends ComponentActivity {
 
         android.widget.ImageButton copy = new android.widget.ImageButton(this);
         copy.setImageResource(R.drawable.ic_control_copy);
-        copy.setImageTintList(android.content.res.ColorStateList.valueOf(
-                PlayerAppearance.color(this, android.R.attr.textColorPrimary)));
+        copy.setImageTintList(PlayerAppearance.controlIconTint(this));
         android.util.TypedValue selectable = new android.util.TypedValue();
         if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, selectable, true)) {
             copy.setBackgroundResource(selectable.resourceId);
@@ -5944,7 +6189,7 @@ public final class MainActivity extends ComponentActivity {
         return telegramSession != null && telegramSession.authorizationState() == TelegramAuthorizationFlow.State.READY;
     }
 
-    private TextView createSubtitleView() {
+    TextView createSubtitleView() {
         TextView caption = new TextView(this);
         caption.setGravity(Gravity.CENTER);
         caption.setPadding(dp(8), dp(4), dp(8), dp(4));
@@ -6002,6 +6247,22 @@ public final class MainActivity extends ComponentActivity {
         int opacityStep = AppSettings.SUBTITLE_OPACITY_STEP;
         SeekBar opacity = percentageField(form, ui("settings.subtitle_opacity"), settings.subtitleOpacity,
                 true, opacityStep);
+        android.widget.CheckBox automatic = new android.widget.CheckBox(this);
+        automatic.setText(ui("player.buffer_auto"));
+        automatic.setButtonTintList(PlayerAppearance.controlIconTint(this));
+        automatic.setChecked(settings.automaticCaptionBuffer);
+        form.addView(automatic);
+        LinearLayout prebufferForm = column();
+        form.addView(prebufferForm, new LinearLayout.LayoutParams(-1, -2));
+        List<Integer> seconds = CaptionBufferReadiness.PREBUFFER_SECONDS;
+        List<String> durations = new ArrayList<>();
+        for (int duration : seconds) {
+            durations.add(ui("player.buffer_seconds", "seconds", String.valueOf(duration)));
+        }
+        Spinner prebuffer = selection(prebufferForm, ui("player.buffer_before_play"), durations,
+                seconds.indexOf(settings.captionPrebufferSeconds));
+        styleLanguagePicker(prebuffer);
+        prebufferForm.setVisibility(automatic.isChecked() ? View.VISIBLE : View.GONE);
         settingsHeading(form, ui("common.preview"));
         FrameLayout preview = new FrameLayout(this);
         android.graphics.drawable.GradientDrawable previewBackdrop = new android.graphics.drawable.GradientDrawable(
@@ -6023,6 +6284,15 @@ public final class MainActivity extends ComponentActivity {
             settings.subtitleColor = colors[color.getSelectedItemPosition()];
             settings.subtitleBackground = backgrounds[background.getSelectedItemPosition()];
             settings.subtitleOpacity = opacity.getProgress() * opacityStep;
+            settings.captionPrebufferSeconds = seconds.get(prebuffer.getSelectedItemPosition());
+            if (settings.automaticCaptionBuffer != automatic.isChecked()) {
+                settings.automaticCaptionBuffer = automatic.isChecked();
+                skippedSubtitleMode = false;
+                skippedSpeechMode = false;
+                speech.stop();
+                bufferedSpeech.reset();
+                session.captionBuffer.clear();
+            }
             styleSubtitle(subtitle, settings.subtitleSize, settings.subtitleColor,
                     settings.subtitleBackground, settings.subtitleOpacity);
             settings.save(this);
@@ -6039,7 +6309,9 @@ public final class MainActivity extends ComponentActivity {
                 || target.getSelectedItemPosition() != initialTarget || size.getSelectedItemPosition() != initialSize
                 || color.getSelectedItemPosition() != settings.subtitleColor.ordinal()
                 || background.getSelectedItemPosition() != settings.subtitleBackground.ordinal()
-                || opacity.getProgress() * opacityStep != settings.subtitleOpacity;
+                || opacity.getProgress() * opacityStep != settings.subtitleOpacity
+                || automatic.isChecked() != settings.automaticCaptionBuffer
+                || seconds.get(prebuffer.getSelectedItemPosition()) != settings.captionPrebufferSeconds;
         languageSettingsChanged = changed;
         Runnable refresh = () -> {
             styleSubtitle(sample, 12 + 2 * size.getSelectedItemPosition(),
@@ -6047,7 +6319,11 @@ public final class MainActivity extends ComponentActivity {
                     opacity.getProgress() * opacityStep);
             save.setEnabled(changed.getAsBoolean());
         };
-        watchSettingsSelection(refresh, source, target, size, color, background);
+        automatic.setOnCheckedChangeListener((view, checked) -> {
+            prebufferForm.setVisibility(checked ? View.VISIBLE : View.GONE);
+            refresh.run();
+        });
+        watchSettingsSelection(refresh, source, target, size, color, background, prebuffer);
         opacity.setTag(refresh);
         refresh.run();
     }
@@ -6146,89 +6422,53 @@ public final class MainActivity extends ComponentActivity {
         return Arrays.asList(ui("common.off"), ui("transcript.original"), ui("transcript.translated"));
     }
 
-    private void showMode(boolean voice) {
-        LinearLayout form = form();
-        List<String> choices = new ArrayList<>(modeLabels());
-        if (!settings.automaticCaptionBuffer && (voice
-                ? session.cues.stream().noneMatch(TranscriptCue::hasTranslation)
-                : session.targetLanguage == null)) {
-            choices.remove(2);
-        }
-        Spinner mode = selection(form, voice ? ui("player.read_content") : ui("player.display_content"), choices,
-                (voice ? read : display).ordinal() < choices.size() ? (voice ? read : display).ordinal() : 0);
-        if (choices.size() < CueTimeline.Mode.values().length) addLabel(form, ui("player.translation_required"));
-        android.widget.CheckBox automatic = null;
-        Spinner prebuffer = null;
-        if (!voice) {
-            automatic = new android.widget.CheckBox(this);
-            automatic.setText(ui("player.buffer_auto"));
-            automatic.setButtonTintList(PlayerAppearance.controlIconTint(this));
-            automatic.setChecked(settings.automaticCaptionBuffer);
-            form.addView(automatic);
-            LinearLayout prebufferForm = column();
-            form.addView(prebufferForm, new LinearLayout.LayoutParams(-1, -2));
-            List<String> durations = new ArrayList<>();
-            for (int seconds : CaptionBufferReadiness.PREBUFFER_SECONDS) {
-                durations.add(ui("player.buffer_seconds", "seconds", String.valueOf(seconds)));
-            }
-            prebuffer = selection(prebufferForm, ui("player.buffer_before_play"), durations,
-                    CaptionBufferReadiness.PREBUFFER_SECONDS.indexOf(settings.captionPrebufferSeconds));
-            prebufferForm.setVisibility(automatic.isChecked() ? View.VISIBLE : View.GONE);
-            automatic.setOnCheckedChangeListener((view, checked) ->
-                    prebufferForm.setVisibility(checked ? View.VISIBLE : View.GONE));
-        }
-        android.widget.CheckBox bufferSetting = automatic;
-        Spinner bufferDuration = prebuffer;
-        SeekBar volume = voice ? volumeField(form, ui("player.voice_volume"), settings.dubbingVolume) : null;
-        TextView availability = new TextView(this);
-        availability.setTextSize(settings.textSize(12));
-        if (voice) {
-            form.addView(availability);
-            mode.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-                @Override
-                public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                    availability.setText(speechUnavailable(CueTimeline.Mode.values()[position]));
-                }
+    private CueTimeline.Mode nextMode(boolean voice) {
+        if (voice ? skippedSpeechMode : skippedSubtitleMode) return CueTimeline.Mode.OFF;
+        return (voice ? read : display).next();
+    }
 
-                @Override
-                public void onNothingSelected(AdapterView<?> parent) {}
-            });
+    private void cycleMode(boolean voice) {
+        CueTimeline.Mode selected = nextMode(voice);
+        String unavailable = "";
+        boolean needsTranslation = !settings.automaticCaptionBuffer && selected == CueTimeline.Mode.TRANSLATION
+                && !session.cues.isEmpty() && session.cues.stream().noneMatch(TranscriptCue::hasTranslation);
+        if (!settings.automaticCaptionBuffer && selected != CueTimeline.Mode.OFF
+                && session.cues.isEmpty()) {
+            unavailable = ui("recent.no_transcript");
+        } else if (needsTranslation) {
+            unavailable = ui("player.translation_required");
+        } else if (voice) {
+            unavailable = speechUnavailable(selected);
         }
-        String remaining = displayFailure(session.translationWorkSummary());
-        if (!settings.automaticCaptionBuffer && !remaining.isEmpty()) addLabel(form, remaining);
-        AlertDialog.Builder modeDialog = sheet(voice ? ui("transcript.speak") : ui("player.subtitles"), form).setNegativeButton(ui("common.cancel"), null)
-                .setPositiveButton(ui("common.apply"), (dialog, which) -> {
-                    CueTimeline.Mode selected = CueTimeline.Mode.values()[mode.getSelectedItemPosition()];
-                    if (volume != null) {
-                        String unavailable = speechUnavailable(selected);
-                        if (!unavailable.isEmpty()) {
-                            showStatus(unavailable);
-                            return;
-                        }
-                        read = selected;
-                        settings.dubbingVolume = volume.getProgress();
-                        settings.save(this);
-                        speech.stop();
-                        bufferedSpeech.reset();
-                    } else {
-                        display = selected;
-                        settings.captionPrebufferSeconds = CaptionBufferReadiness.PREBUFFER_SECONDS
-                                .get(bufferDuration.getSelectedItemPosition());
-                        if (settings.automaticCaptionBuffer != bufferSetting.isChecked()) {
-                            settings.automaticCaptionBuffer = bufferSetting.isChecked();
-                            speech.stop();
-                            bufferedSpeech.reset();
-                            session.captionBuffer.clear();
-                        }
-                        settings.save(this);
-                    }
-                    updateControls(null);
-                });
-        if (!settings.automaticCaptionBuffer && !remaining.isEmpty() && !session.busy) {
-            modeDialog.setNeutralButton(ui("transcript.process_missing"),
-                    (window, which) -> retryMissingTranslations());
+        if (voice) {
+            skippedSpeechMode = !unavailable.isEmpty();
+        } else {
+            skippedSubtitleMode = !unavailable.isEmpty();
         }
-        showSheet(modeDialog);
+        if (unavailable.isEmpty()) {
+            if (voice) {
+                read = selected;
+                speech.stop();
+                bufferedSpeech.reset();
+            } else {
+                display = selected;
+            }
+        } else if (needsTranslation && !session.busy) {
+            new PlayerAppearance.DialogBuilder(this, settings)
+                    .setMessage(unavailable)
+                    .setNegativeButton(ui("common.cancel"), null)
+                    .setPositiveButton(ui("transcript.translate"), (dialog, which) -> chooseTranslationLanguage())
+                    .show();
+        } else {
+            android.widget.Toast.makeText(this, unavailable, android.widget.Toast.LENGTH_SHORT).show();
+        }
+        updateControls(null);
+    }
+
+    void labelModeAction(Button button, String next) {
+        ViewCompat.replaceAccessibilityAction(button,
+                androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_CLICK,
+                next == null ? null : ui("player.switch_mode", "mode", next), null);
     }
 
     private void buildTranscript(LinearLayout root) {
@@ -6241,6 +6481,8 @@ public final class MainActivity extends ComponentActivity {
         transcriptToolbar.setPaddingRelative(inset, 0, inset, 0);
         transcriptToolbar.setGravity(Gravity.CENTER_VERTICAL);
         transcriptToolbar.setBaselineAligned(false);
+        iconButton(transcriptToolbar, R.drawable.ic_file_info_close, ui("transcript.close"), false,
+                () -> setTranscriptVisible(false));
         followButton = iconButton(transcriptToolbar, R.drawable.ic_control_follow, ui("transcript.follow"), false,
                 this::resumeFollowing);
         improveSource = iconButton(transcriptToolbar, R.drawable.ic_control_improve_source,
@@ -6248,15 +6490,15 @@ public final class MainActivity extends ComponentActivity {
         improveTranslation = iconButton(transcriptToolbar, R.drawable.ic_control_improve_translation,
                 ui("transcript.improve_translation"), false, () -> openImprovement(true));
         updateImprovementButtons();
-        manualTranslation = iconButton(transcriptToolbar, R.drawable.ic_control_copy,
-                ui("transcript.manual"), false, this::showManualTranslationMenu);
         transcriptTranslationStatus = new TextView(this);
         transcriptTranslationStatus.setTextSize(settings.textSize(12));
         transcriptTranslationStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         transcriptToolbar.addView(transcriptTranslationStatus, new LinearLayout.LayoutParams(0, -2, 1));
         transcriptTranslationStatus.setVisibility(View.GONE);
-        transcriptMissing = compactButton(transcriptToolbar, ui("transcript.continue_translation"), this::retryMissingTranslations);
+        transcriptMissing = compactButton(transcriptPanel, ui("transcript.continue_translation"), this::retryMissingTranslations);
         transcriptMissing.setVisibility(View.GONE);
+        manualTranslation = iconButton(transcriptToolbar, R.drawable.ic_control_more,
+                ui("transcript.manual"), false, this::showManualTranslationMenu);
         improvementStatus = processingLabel(transcriptPanel, "");
         improvementStatus.setTextSize(settings.textSize(12));
         improvementStatus.setPaddingRelative(inset, dp(4), inset, dp(4));
@@ -6326,13 +6568,11 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void updateTranscriptToolbarVisibility() {
-        followButton.setVisibility(follow ? View.GONE : View.VISIBLE);
+        followButton.setSelected(follow);
         manualTranslation.setEnabled(canUseManualTranslation());
         manualTranslation.setContentDescription(ui(settings.automaticCaptionBuffer
                 ? "player.buffer_transcript_actions" : "transcript.manual"));
-        transcriptToolbar.setVisibility(!session.cues.isEmpty() || !follow
-                || transcriptMissing.getVisibility() == View.VISIBLE
-                ? View.VISIBLE : View.GONE);
+
     }
 
     private boolean canUseManualTranslation() {
@@ -6350,12 +6590,6 @@ public final class MainActivity extends ComponentActivity {
                         primaryAction();
                         return true;
                     });
-            if (session.hasTranslationToRetry()) {
-                menu.add(ui("transcript.continue_translation")).setOnMenuItemClickListener(item -> {
-                    retryMissingTranslations();
-                    return true;
-                });
-            }
         }
         menu.add(ui("transcript.copy_original")).setOnMenuItemClickListener(item -> {
             copyManualTranscript();
@@ -6365,10 +6599,6 @@ public final class MainActivity extends ComponentActivity {
             showManualTranslationInput(null);
             return true;
         });
-        menu.add(ui("transcript.export_original")).setOnMenuItemClickListener(item -> {
-            exportManualTranscript();
-            return true;
-        });
         menu.add(ui("transcript.import_txt")).setOnMenuItemClickListener(item -> {
             try {
                 manualTranslationPicker.launch(new Intent(Intent.ACTION_OPEN_DOCUMENT)
@@ -6376,6 +6606,10 @@ public final class MainActivity extends ComponentActivity {
             } catch (RuntimeException error) {
                 showStatus(ui("common.picker_failed"));
             }
+            return true;
+        });
+        menu.add(ui("transcript.export_original")).setOnMenuItemClickListener(item -> {
+            exportManualTranscript();
             return true;
         });
         menu.show();
@@ -6813,7 +7047,7 @@ public final class MainActivity extends ComponentActivity {
                 .setMessage(unavailable == null ? ui("review.model_required") : unavailable)
                 .setNegativeButton(ui("common.close"), null);
         if (unavailable == null) {
-            dialog.setPositiveButton(ui("models.manage"), (window, which) -> showModels(ModelTab.TRANSLATION, back));
+            dialog.setPositiveButton(ui("models.manage"), (window, which) -> showModels(ModelTab.IMPROVEMENT, back));
         }
         showSheet(dialog);
         return false;
@@ -7678,7 +7912,7 @@ public final class MainActivity extends ComponentActivity {
         boolean interrupted = session.failedTask() == VideoSession.Task.TRANSLATION;
         boolean hasWork = !session.busy && (interrupted || !remaining.isEmpty());
         transcriptMissing.setText(ui("transcript.continue_translation"));
-        transcriptMissing.setVisibility(hasWork && !settings.automaticCaptionBuffer ? View.VISIBLE : View.GONE);
+        transcriptMissing.setVisibility(hasWork ? View.VISIBLE : View.GONE);
         transcriptMissing.setEnabled(hasWork);
         String interruption = displayFailure(session.translationInterruption);
         String summary = !hasWork ? "" : interrupted
@@ -8136,6 +8370,7 @@ public final class MainActivity extends ComponentActivity {
         copy.setMinHeight(dp(48));
         copy.setGravity(Gravity.CENTER_VERTICAL);
         copy.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_control_copy, 0, 0, 0);
+        copy.setCompoundDrawableTintList(PlayerAppearance.controlIconTint(this));
         copy.setCompoundDrawablePadding(dp(PlayerAppearance.CONTROL_GAP_DP));
         String build = new AppBuildInfo(this).versionSummary + " · " + BuildConfig.BUILD_TYPE;
         AlertDialog.Builder builder = sheet(ui("task.details"), content);
@@ -8405,8 +8640,12 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void showVideoFileInfo() {
-        Uri video = currentVideo;
-        if (!hasVideo || video == null) return;
+        if (hasVideo && currentVideo != null) {
+            showVideoFileInfo(currentVideo, title.getText().toString());
+        }
+    }
+
+    private void showVideoFileInfo(Uri video, String name) {
 
         LinearLayout details = form();
         String scheme = video.getScheme();
@@ -8424,12 +8663,13 @@ public final class MainActivity extends ComponentActivity {
             source = "file_info.online";
         }
 
-        addCopyableFileInfo(details, "file_info.name", title.getText().toString(), "file_info.copy_name", false);
-        long duration = player.getDuration();
+        addCopyableFileInfo(details, "file_info.name", name, "file_info.copy_name", false);
+        boolean current = video.equals(currentVideo);
+        long duration = current ? player.getDuration() : sessionStore.recentDuration(video);
         if (duration > 0) addFileInfo(details, "file_info.duration",
                 android.text.format.DateUtils.formatElapsedTime(duration / 1000));
         androidx.media3.common.VideoSize size = player.getVideoSize();
-        if (size.width > 0 && size.height > 0) {
+        if (current && size.width > 0 && size.height > 0) {
             addFileInfo(details, "file_info.resolution", size.width + " × " + size.height);
         }
         LinearLayout sizeRow = column();
@@ -8469,7 +8709,7 @@ public final class MainActivity extends ComponentActivity {
             long bytes = videoFileSize(video, localFile);
             if (bytes < 0) return;
             main.post(() -> {
-                if (destroyed || !dialog.isShowing() || !video.equals(currentVideo)) return;
+                if (destroyed || !dialog.isShowing()) return;
                 addFileInfo(sizeRow, "file_info.size", storageSize(bytes));
                 sizeRow.setVisibility(View.VISIBLE);
             });
@@ -8602,9 +8842,11 @@ public final class MainActivity extends ComponentActivity {
         updateVideoTitleFrame();
         boolean visible = controlsAreVisible();
         chrome.setVisibility(!hasVideo || visible ? View.VISIBLE : View.GONE);
-        openSource.setVisibility(hasVideo ? View.VISIBLE : View.GONE);
+        playerBack.setVisibility(hasVideo ? View.VISIBLE : View.GONE);
         boolean showingHomeLogo = title.getCompoundDrawablesRelative()[0] != null;
         if (showingHomeLogo == hasVideo) {
+            setUtilityIcon(optionsMenu, hasVideo ? R.drawable.ic_control_more : R.drawable.ic_control_settings);
+            describeControl(optionsMenu, ui(hasVideo ? "common.options" : "settings.title"));
             int inset = dp(hasVideo ? PlayerAppearance.HORIZONTAL_INSET_DP : PlayerHomeView.HORIZONTAL_INSET_DP);
             chrome.setPaddingRelative(inset, 0, inset, 0);
             title.setPaddingRelative(hasVideo ? dp(8) : 0, 0, dp(4), 0);
@@ -8634,18 +8876,22 @@ public final class MainActivity extends ComponentActivity {
                 ? View.VISIBLE : View.GONE);
     }
 
-    private void updateControls(String message) {
-        boolean hasCues = !session.cues.isEmpty();
-        refreshTranscript();
-        boolean translated = session.targetLanguage != null;
-        boolean busy = session.busy;
-        if (busy && android.os.Build.VERSION.SDK_INT >= 33
+    void requestWorkNotifications() {
+        if (android.os.Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                         != android.content.pm.PackageManager.PERMISSION_GRANTED
                 && !getPreferences(MODE_PRIVATE).getBoolean("askedWorkNotifications", false)) {
             getPreferences(MODE_PRIVATE).edit().putBoolean("askedWorkNotifications", true).apply();
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 3);
         }
+    }
+
+    private void updateControls(String message) {
+        boolean hasCues = !session.cues.isEmpty();
+        refreshTranscript();
+        boolean translated = session.targetLanguage != null;
+        boolean busy = session.busy;
+        if (busy) requestWorkNotifications();
         empty.setVisibility(hasVideo ? View.GONE : View.VISIBLE);
         updateHomeTask();
         primary.setEnabled(hasCues || !session.tracks.isEmpty());
@@ -8683,7 +8929,7 @@ public final class MainActivity extends ComponentActivity {
         updateChromeVisibility();
         transcript.setEnabled(hasCues);
         subtitlesButton.setEnabled(hasVideo);
-        speechButton.setEnabled(hasCues || (hasVideo && settings.automaticCaptionBuffer));
+        speechButton.setEnabled(hasVideo);
         if ((!hasVideo || !hasCues) && transcriptPanel.isShown()) setTranscriptVisible(false);
         if (!translated && !settings.automaticCaptionBuffer) {
             if (display == CueTimeline.Mode.TRANSLATION) display = CueTimeline.Mode.SOURCE;
@@ -8701,6 +8947,8 @@ public final class MainActivity extends ComponentActivity {
         updateModeIcon(subtitlesButton, R.drawable.ic_control_captions, ui("player.subtitles"), display);
         updateModeIcon(speechButton, read == CueTimeline.Mode.OFF ? R.drawable.ic_control_mute
                 : R.drawable.ic_control_voice, ui("transcript.speak"), read);
+        labelModeAction(subtitlesButton, hasVideo ? modeLabels().get(nextMode(false).ordinal()) : null);
+        labelModeAction(speechButton, hasVideo ? modeLabels().get(nextMode(true).ordinal()) : null);
         if (speech != null) sync();
     }
 
@@ -9022,8 +9270,12 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private String captionSourceLanguage(VideoSession.AudioTrack track) {
-        if (!"auto".equals(settings.sourceLanguage) || track == null) return settings.sourceLanguage;
-        String trackLanguage = audioLanguage(track.language);
+        return captionSourceLanguage(track == null ? null : track.language);
+    }
+
+    String captionSourceLanguage(String languageTag) {
+        if (!"auto".equals(settings.sourceLanguage) || languageTag == null) return settings.sourceLanguage;
+        String trackLanguage = audioLanguage(languageTag);
         for (String language : SOURCE_LANGUAGES) {
             if (trackLanguage.equals(audioLanguage(language))) return language;
         }
@@ -9080,6 +9332,7 @@ public final class MainActivity extends ComponentActivity {
     protected void onStart() {
         super.onStart();
         started = true;
+        if (webVideoCaptions != null) webVideoCaptions.setForeground(true);
         if (hasVideo) updateControls(work.status());
         else updateHomeTask();
         showTranscriptReview();
@@ -9092,8 +9345,9 @@ public final class MainActivity extends ComponentActivity {
 
     @Override
     protected void onStop() {
+        if (onlineVideoExport != null) onlineVideoExport.stopRendering();
         if (transcriptReviewDialog != null) transcriptReviewDialog.dismiss();
-        if (webVideoPlayer != null) webVideoPlayer.dismiss();
+        if (webVideoCaptions != null) webVideoCaptions.setForeground(false);
         if (videoDownloads != null) videoDownloads.closeWebSearch();
         if (telegramContent != null) telegramContent.stopInlinePlayback();
         started = false;
@@ -9114,6 +9368,8 @@ public final class MainActivity extends ComponentActivity {
 
     @Override
     protected void onDestroy() {
+        if (webVideoPlayer != null) webVideoPlayer.dismiss();
+        if (onlineVideoExport != null) onlineVideoExport.close();
         appUpdates.close();
         destroyed = true;
         if (improvementList != null) improvementList.dialog.dismiss();
@@ -9131,24 +9387,14 @@ public final class MainActivity extends ComponentActivity {
         sessionStore.close();
         storageIo.shutdownNow();
         improvementScanWorker.shutdownNow();
-        if (isChangingConfigurations()) {
-            if (telegramSession instanceof TdJsonTelegramSessionClient
-                    && videoDownloads.usesTelegramSession(telegramSession)) {
-                downloadState.detachedTelegram = (TdJsonTelegramSessionClient) telegramSession;
-            }
-            videoDownloads.detach();
-            downloadState.detachedFlow = videoDownloads;
-        } else {
-            videoDownloads.close();
-        }
+        boolean retainTelegram = videoDownloads.detach(telegramSession);
         savedVideosDialog.close();
         home.close();
         speech.close();
         bufferedSpeech.close();
         if (telegramSession instanceof TdJsonTelegramSessionClient) {
             TdJsonTelegramSessionClient client = (TdJsonTelegramSessionClient) telegramSession;
-            if (downloadState.detachedTelegram == client) client.detachListener();
-            else client.closeTransport();
+            if (!retainTelegram) client.closeTransport();
         }
         super.onDestroy();
     }

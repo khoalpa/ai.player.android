@@ -39,6 +39,8 @@ final class PublicVideoHttp {
             .build();
     private static final OkHttpClient STREAM_CLIENT = streamingClient();
 
+    static final class RangeUnsupportedException extends IOException {}
+
     private PublicVideoHttp() {}
 
     static OkHttpClient client() {
@@ -57,6 +59,11 @@ final class PublicVideoHttp {
                 Response response = chain.proceed(request);
                 int status = response.code();
                 if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) {
+                    String range = request.header("Range");
+                    if (status == 200 && range != null && !range.startsWith("bytes=0-")) {
+                        response.close();
+                        throw new RangeUnsupportedException();
+                    }
                     return response;
                 }
                 response.body().close();

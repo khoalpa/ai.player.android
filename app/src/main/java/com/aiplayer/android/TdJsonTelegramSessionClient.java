@@ -359,7 +359,11 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
     }
 
     @Override public void downloadPrivateMessageVideo(String postUrl, MessageVideoResult callback) {
-        resolveMessageVideo(postUrl, callback, false);
+        resolveMessageVideo(postUrl, callback, false, false);
+    }
+
+    @Override public void openMessageVideoStream(String postUrl, VideoStreamResult callback) {
+        prepareMessageVideoForPlayback(postUrl, callback);
     }
 
     @Override public void prepareMessageVideoForPlayback(String postUrl, MessageVideoResult callback) {
@@ -369,13 +373,18 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
                 callback.finished(null, UiText.label("telegram.tdlib_link_unsupported"));
                 return;
             }
-            resolveMessageVideo(link.url.toString(), callback, true);
+            resolveMessageVideo(link.url.toString(), callback, true, false);
         } catch (Exception error) {
             callback.finished(null, UiText.label("telegram.invalid_link"));
         }
     }
 
-    private void resolveMessageVideo(String postUrl, MessageVideoResult callback, boolean playback) {
+    @Override public void openMessageVideoStreamForExport(String postUrl, VideoStreamResult callback) {
+        resolveMessageVideo(postUrl, callback, true, true);
+    }
+
+    private void resolveMessageVideo(String postUrl, MessageVideoResult callback, boolean playback,
+                                     boolean exporting) {
         if (!nativeLoaded || !running || flow.state() != TelegramAuthorizationFlow.State.READY) {
             callback.finished(null, UiText.label("telegram.sign_in_required"));
             return;
@@ -392,7 +401,15 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
                     return;
                 }
                 if (playback && "message".equals(message.optString("@type"))) {
-                    downloadVideoFile(message, callback, true);
+                    if (exporting) {
+                        checkMessageSavePermission(message, allowed -> {
+                            if (callback.isCancelled()) return;
+                            if (allowed) downloadVideoFile(message, callback, true);
+                            else callback.finished(null, SAVE_RESTRICTED);
+                        });
+                    } else {
+                        downloadVideoFile(message, callback, true);
+                    }
                 } else if (playback) {
                     callback.finished(null, UiText.label("telegram.video_access_failed"));
                 } else {
@@ -412,19 +429,23 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
         try {
             send(request("getMessageLinkInfo").put("url", link.url.toString()), info -> {
                 JSONObject message = info.optJSONObject("message");
-                if (message == null || message.has("can_be_saved")) {
-                    callback.accept(message != null && message.optBoolean("can_be_saved"));
-                    return;
-                }
-                try {
-                    send(request("getMessageProperties").put("chat_id", message.getLong("chat_id"))
-                            .put("message_id", message.getLong("id")), properties ->
-                            callback.accept("messageProperties".equals(properties.optString("@type"))
-                                    && properties.optBoolean("can_be_saved")));
-                } catch (org.json.JSONException error) {
-                    callback.accept(false);
-                }
+                checkMessageSavePermission(message, callback);
             });
+        } catch (org.json.JSONException error) {
+            callback.accept(false);
+        }
+    }
+
+    private void checkMessageSavePermission(JSONObject message, java.util.function.Consumer<Boolean> callback) {
+        if (message == null || message.has("can_be_saved")) {
+            callback.accept(message != null && message.optBoolean("can_be_saved"));
+            return;
+        }
+        try {
+            send(request("getMessageProperties").put("chat_id", message.getLong("chat_id"))
+                    .put("message_id", message.getLong("id")), properties ->
+                    callback.accept("messageProperties".equals(properties.optString("@type"))
+                            && properties.optBoolean("can_be_saved")));
         } catch (org.json.JSONException error) {
             callback.accept(false);
         }
@@ -859,13 +880,22 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
             return;
         }
         long size = Math.max(file.optLong("size", 0), file.optLong("expected_size", 0));
-        if (size > LIMIT_BYTES) {
+        if (!(callback instanceof VideoStreamResult) && size > LIMIT_BYTES) {
             callback.finished(null, UiText.label("telegram.video_download_too_large"));
             return;
         }
         int id = file.optInt("id", -1);
         if (id <= 0) {
             callback.finished(null, UiText.label("telegram.video_file_id_missing"));
+            return;
+        }
+        if (callback instanceof VideoStreamResult) {
+            VideoStreamResult stream = (VideoStreamResult) callback;
+            if (downloads.putIfAbsent(id, stream) == null) {
+                stream.opened(new TdVideoStream(id, file, stream));
+            } else {
+                stream.finished(null, UiText.label("telegram.video_download_busy"));
+            }
             return;
         }
         if (size > 0) {
@@ -906,7 +936,7 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
         if (file == null || !"file".equals(file.optString("@type"))) return;
         int id = file.optInt("id", -1);
         MessageVideoResult callback = downloads.get(id);
-        if (callback == null) return;
+        if (callback == null || callback instanceof VideoStreamResult) return;
         if (Math.max(file.optLong("size", 0), file.optLong("expected_size", 0)) > LIMIT_BYTES) {
             if (!downloads.remove(id, callback)) return;
             main.post(() -> callback.finished(null, UiText.label("telegram.video_download_too_large")));
@@ -924,6 +954,85 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
             main.post(() -> {
                 if (!callback.isCancelled()) callback.progress(bytes, total);
             });
+        }
+    }
+
+    @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
+    private final class TdVideoStream implements VideoStream, TelegramVideoDataSource.RangeReader {
+        private final int id;
+        private final JSONObject initialFile;
+        private final VideoStreamResult owner;
+        private volatile boolean released;
+        private boolean requestedRange;
+
+        TdVideoStream(int id, JSONObject initialFile, VideoStreamResult owner) {
+            this.id = id;
+            this.initialFile = initialFile;
+            this.owner = owner;
+        }
+
+        @Override public androidx.media3.datasource.DataSource.Factory dataSourceFactory() {
+            return () -> new TelegramVideoDataSource(this, initialFile);
+        }
+
+        @Override public boolean closed() {
+            return released || !running || logoutCompletion != null
+                    || flow.state() != TelegramAuthorizationFlow.State.READY || downloads.get(id) != owner;
+        }
+
+        @Override public JSONObject file(long offset, long limit)
+                throws java.io.IOException, InterruptedException {
+            var response = new java.util.concurrent.CompletableFuture<JSONObject>();
+            String key = Long.toString(requestIds.incrementAndGet());
+            synchronized (this) {
+                if (closed()) throw new java.io.InterruptedIOException();
+                try {
+                    JSONObject query = request(limit == 0 ? "getFile" : "downloadFile").put("file_id", id);
+                    if (limit > 0) {
+                        query.put("priority", 16).put("offset", offset).put("limit", limit)
+                                .put("synchronous", false);
+                        requestedRange = true;
+                    }
+                    send(key, query, response::complete);
+                } catch (org.json.JSONException invalid) {
+                    throw new java.io.IOException(invalid);
+                }
+            }
+            try {
+                long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(8);
+                while (!closed()) {
+                    try {
+                        JSONObject result = response.get(150, java.util.concurrent.TimeUnit.MILLISECONDS);
+                        if (!"file".equals(result.optString("@type"))) {
+                            throw new java.io.IOException("TDLib could not read the video range");
+                        }
+                        return result;
+                    } catch (java.util.concurrent.TimeoutException timeout) {
+                        if (System.nanoTime() >= deadline) throw new java.io.IOException(timeout);
+                    }
+                }
+                throw new java.io.InterruptedIOException();
+            } catch (java.util.concurrent.ExecutionException failed) {
+                throw new java.io.IOException(failed);
+            } finally {
+                pending.remove(key);
+            }
+        }
+
+        @Override public synchronized void close() {
+            if (released) return;
+            released = true;
+            if (downloads.get(id) != owner) return;
+            try {
+                if (requestedRange && running) {
+                    send(request("cancelDownloadFile").put("file_id", id)
+                            .put("only_if_pending", false), ignored -> {});
+                }
+            } catch (org.json.JSONException ignored) {
+                // ExoPlayer has already released the stream.
+            } finally {
+                downloads.remove(id, owner);
+            }
         }
     }
 
