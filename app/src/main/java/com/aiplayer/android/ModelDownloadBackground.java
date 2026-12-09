@@ -244,7 +244,6 @@ public final class ModelDownloadBackground {
         } else {
             complete(true);
             if (Build.VERSION.SDK_INT >= 34) context.getSystemService(JobScheduler.class).cancel(JOB_ID);
-            else context.stopService(new Intent(context, LegacyService.class));
         }
     }
 
@@ -334,7 +333,18 @@ public final class ModelDownloadBackground {
             ModelDownloadBackground work = obtain(this);
             String requested = intent == null ? null : intent.getStringExtra(TOKEN);
             if (!work.matches(requested)) {
-                stopSelfResult(startId);
+                if (token == null) {
+                    // Cancellation can clear the request before Android delivers the start.
+                    InterfaceLanguages languages = new InterfaceLanguages(this);
+                    getSystemService(NotificationManager.class).createNotificationChannel(
+                            new NotificationChannel(CHANNEL, languages.text("settings.models"),
+                                    NotificationManager.IMPORTANCE_LOW));
+                    startForeground(NOTICE_ID, new Notification.Builder(this, CHANNEL)
+                            .setSmallIcon(android.R.drawable.stat_sys_download)
+                            .setContentTitle(languages.text("settings.models")).build());
+                    stopForeground(STOP_FOREGROUND_REMOVE);
+                    stopSelfResult(startId);
+                }
                 return START_NOT_STICKY;
             }
             token = requested;

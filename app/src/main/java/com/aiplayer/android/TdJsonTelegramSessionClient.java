@@ -20,6 +20,8 @@ import java.util.concurrent.atomic.AtomicLong;
 final class TdJsonTelegramSessionClient implements TelegramSessionClient {
     private static final String TAG = "TdJsonSession";
     private static final long LIMIT_BYTES = VideoUrlPolicy.MAX_BYTES;
+    private static final Map<Integer, TdJsonTelegramSessionClient> CLIENTS = new ConcurrentHashMap<>();
+    private static Thread receiver;
     private final Context context;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final TelegramAuthorizationFlow flow = new TelegramAuthorizationFlow();
@@ -32,7 +34,7 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
     private volatile boolean running;
     private volatile int clientId;
     private volatile Listener stateListener;
-    private Completion logoutCompletion;
+    private volatile Completion logoutCompletion;
 
     TdJsonTelegramSessionClient(Context context, int apiId, String apiHash) {
         this.context = context.getApplicationContext();
@@ -49,14 +51,19 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
 
     void detachListener() { stateListener = null; }
 
-    void closeTransport() {
+    synchronized void closeTransport() {
         stateListener = null;
         running = false;
+        int closing = clientId;
+        clientId = 0;
+        CLIENTS.remove(closing, this);
+        main.removeCallbacksAndMessages(null);
         pending.clear();
         downloads.clear();
-        if (nativeLoaded && clientId != 0) {
+        logoutCompletion = null;
+        if (nativeLoaded && closing != 0) {
             try {
-                JsonClient.send(clientId, request("close").toString());
+                JsonClient.send(closing, request("close").toString());
             } catch (LinkageError ignored) {
                 // Native bridge may already have been unloaded.
             }
@@ -84,9 +91,7 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
         try {
             clientId = JsonClient.createClientId();
             running = true;
-            Thread worker = new Thread(this::poll, "AIPlayer-TDLib");
-            worker.setDaemon(true);
-            worker.start();
+            registerReceiver(clientId, this);
             // Trigger the initial update. Only updateAuthorizationState advances the flow.
             send(request("getAuthorizationState"), response -> {
                 if ("error".equals(response.optString("@type"))) {
@@ -102,48 +107,94 @@ final class TdJsonTelegramSessionClient implements TelegramSessionClient {
         }
     }
 
-    private void poll() {
+    private static synchronized void registerReceiver(int id, TdJsonTelegramSessionClient client) {
+        CLIENTS.put(id, client);
+        if (receiver != null) return;
+        // TDLib exposes one receive queue for all client IDs.
+        receiver = new Thread(TdJsonTelegramSessionClient::poll, "AIPlayer-TDLib");
+        receiver.setDaemon(true);
+        receiver.start();
+    }
+
+    private static void poll() {
         try {
-            while (running) {
+            while (true) {
                 String data = JsonClient.receive(0.5);
                 if (data == null) continue;
-                JSONObject object = new JSONObject(data);
-                if (object.has("@client_id") && object.optInt("@client_id") != clientId) continue;
-                if ("updateAuthorizationState".equals(object.optString("@type"))) {
-                    JSONObject state = object.optJSONObject("authorization_state");
-                    String kind = state == null ? null : state.optString("@type", null);
-                    handleAuthorizationState(kind);
-                    continue;
+                try {
+                    JSONObject object = new JSONObject(data);
+                    int id = object.optInt("@client_id");
+                    TdJsonTelegramSessionClient client = CLIENTS.get(id);
+                    if (client != null) client.handleIncoming(id, object);
+                } catch (org.json.JSONException malformed) {
+                    android.util.Log.w(TAG, "Invalid TDLib response");
                 }
-                if ("updateFile".equals(object.optString("@type"))) {
-                    onFile(object.optJSONObject("file"));
-                    continue;
-                }
-                String key = object.optString("@extra");
-                java.util.function.Consumer<JSONObject> handler = pending.remove(key);
-                if (handler != null) main.post(() -> handler.accept(object));
             }
-        } catch (Exception | LinkageError failure) {
-            // Never log raw TDLib responses or user credentials.
-            running = false;
-            pending.clear();
-            flow.onError();
-            Listener listener = stateListener;
-            if (listener != null) main.post(() -> listener.authorizationChanged(flow.state()));
-            main.post(() -> finishLogout("Mất kết nối với TDLib trước khi xác nhận đăng xuất"));
+        } catch (RuntimeException | LinkageError failure) {
+            Map<Integer, TdJsonTelegramSessionClient> disconnected;
+            synchronized (TdJsonTelegramSessionClient.class) {
+                disconnected = new java.util.HashMap<>(CLIENTS);
+                CLIENTS.clear();
+                receiver = null;
+            }
+            disconnected.forEach((id, client) -> client.transportFailed(id));
         }
     }
 
+    private synchronized void handleIncoming(int id, JSONObject object) {
+        if (!running || id != clientId) return;
+        try {
+            switch (object.optString("@type")) {
+                case "updateAuthorizationState":
+                    JSONObject state = object.optJSONObject("authorization_state");
+                    handleAuthorizationState(state == null ? null : state.optString("@type", null));
+                    break;
+                case "updateFile":
+                    onFile(object.optJSONObject("file"));
+                    break;
+                default:
+                    var handler = pending.remove(object.optString("@extra"));
+                    if (handler != null) main.post(() -> {
+                        if (clientId == id) handler.accept(object);
+                    });
+            }
+        } catch (RuntimeException | LinkageError failure) {
+            transportFailed(id);
+        }
+    }
+
+    private synchronized void transportFailed(int id) {
+        if (id != clientId || !running) return;
+        CLIENTS.remove(id, this);
+        running = false;
+        pending.clear();
+        downloads.clear();
+        flow.onError();
+        main.post(() -> {
+            if (clientId != id) return;
+            Listener listener = stateListener;
+            if (listener != null) listener.authorizationChanged(flow.state());
+            finishLogout(UiText.label("telegram.session_closed"));
+        });
+    }
+
     private void handleAuthorizationState(String kind) {
+        int id = clientId;
         flow.onTdlibAuthorizationState(kind);
         if ("authorizationStateWaitTdlibParameters".equals(kind)) configureTdlib();
         if ("authorizationStateClosed".equals(kind)) {
+            CLIENTS.remove(id, this);
             running = false;
             pending.clear();
-            main.post(() -> finishLogout(null));
+            downloads.clear();
+            main.post(() -> {
+                if (clientId == id) finishLogout(null);
+            });
         }
-        Listener listener = stateListener;
-        if (listener != null) main.post(() -> listener.authorizationChanged(flow.state()));
+        main.post(() -> {
+            Listener listener = stateListener;
+            if (clientId == id && listener != null) listener.authorizationChanged(flow.state());
+        });
     }
 
     private void configureTdlib() {

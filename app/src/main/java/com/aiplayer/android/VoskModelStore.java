@@ -229,18 +229,24 @@ final class VoskModelStore {
                     spec.assetName,
                     "vosk-" + spec.assetName,
                     model -> {
-                        if (callback.isCancelled()) model.close();
+                        if (executor.isShutdown() || callback.isCancelled()) model.close();
                         else callback.onReady(model, "assets");
                     },
                     exception -> {
-                        if (!callback.isCancelled()) executor.execute(() -> {
-                            if (!allowDownload) {
-                                callback.onError(UiText.label("models.recognition_missing"));
-                                return;
-                            }
-                            callback.onStatus(UiText.label("models.vosk_bundled_retry"));
-                            downloadAndOpen(spec, modelDir, callback);
-                        });
+                        if (callback.isCancelled()) return;
+                        try {
+                            executor.execute(() -> {
+                                if (callback.isCancelled()) return;
+                                if (!allowDownload) {
+                                    callback.onError(UiText.label("models.recognition_missing"));
+                                    return;
+                                }
+                                callback.onStatus(UiText.label("models.vosk_bundled_retry"));
+                                downloadAndOpen(spec, modelDir, callback);
+                            });
+                        } catch (java.util.concurrent.RejectedExecutionException closed) {
+                            if (!executor.isShutdown()) throw closed;
+                        }
                     }
             );
             return;

@@ -9814,6 +9814,7 @@ public final class MainActivity extends ComponentActivity {
 
     @Override
     protected void onDestroy() {
+        if (webVideoCaptions != null) webVideoCaptions.close();
         if (webVideoPlayer != null) webVideoPlayer.dismiss();
         if (onlineVideoExport != null) onlineVideoExport.close();
         appUpdates.close();

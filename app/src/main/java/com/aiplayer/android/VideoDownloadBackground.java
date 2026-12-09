@@ -55,9 +55,9 @@ public final class VideoDownloadBackground {
         }
     }
 
-    static void cancelPending(Context context) {
+    static void cancelPending(Context context, String token) {
         if (Build.VERSION.SDK_INT >= 34) context.getSystemService(JobScheduler.class).cancel(JOB_ID);
-        else context.stopService(new Intent(context, LegacyService.class));
+        else LegacyService.stopIfRunning(token);
     }
 
     static Notification progress(Context context, VideoDownloadFlow flow, String token, String status, int percent) {
@@ -141,57 +141,82 @@ public final class VideoDownloadBackground {
     }
 
     public static final class LegacyService extends Service {
+        private static LegacyService running;
         private String token;
+        private int transferStartId;
         private PowerManager.WakeLock wakeLock;
         private ConnectivityManager connectivity;
         private ConnectivityManager.NetworkCallback networkCallback;
         private Network runningNetwork;
 
+        private static void stopIfRunning(String token) {
+            LegacyService service = running;
+            if (service != null && token.equals(service.token)) service.stopTransfer(service.transferStartId);
+        }
+
         @Override public int onStartCommand(Intent intent, int flags, int startId) {
             String requested = intent == null ? null : intent.getStringExtra(TOKEN);
             VideoDownloadFlow flow = VideoDownloadFlow.get(this);
             Notification notice = flow.backgroundNotification(requested);
-            if (notice != null) {
-                token = requested;
-                startForeground(PROGRESS_ID, notice);
-                wakeLock = getSystemService(PowerManager.class)
-                        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AIPlayer:VideoDownload");
-                wakeLock.acquire(6 * 60 * 60 * 1000L);
-                connectivity = getSystemService(ConnectivityManager.class);
-                networkCallback = new ConnectivityManager.NetworkCallback() {
-                    @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
-                        if (networkCallback != this) return;
-                        if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
-                            if (runningNetwork != null) return;
-                            runningNetwork = network;
-                            flow.startBackground(requested, () -> {
-                                stopWatchingNetwork();
-                                releaseWakeLock();
-                                stopForeground(STOP_FOREGROUND_REMOVE);
-                                stopSelfResult(startId);
-                            });
-                        } else {
-                            onLost(network);
-                        }
-                    }
-
-                    @Override public void onLost(Network network) {
-                        if (networkCallback == this && network.equals(runningNetwork)) {
-                            runningNetwork = null;
-                            flow.waitForNetwork(requested);
-                            Notification waiting = flow.backgroundNotification(requested);
-                            if (waiting != null) update(LegacyService.this, waiting);
-                        }
-                    }
-                };
-                connectivity.registerDefaultNetworkCallback(networkCallback, new Handler(Looper.getMainLooper()));
-            } else {
-                stopSelfResult(startId);
+            if (notice == null) {
+                // A cancelled request may still have a pending startForegroundService delivery.
+                if (running != this) {
+                    startForeground(PROGRESS_ID, notification(this, flow, null)
+                            .setSmallIcon(android.R.drawable.stat_sys_download)
+                            .setContentTitle(flow.ui("player.download_cancelled")).build());
+                    stopForeground(STOP_FOREGROUND_REMOVE);
+                }
+                if (token == null) stopSelfResult(startId);
+                return START_NOT_STICKY;
             }
+            stopWatchingNetwork();
+            releaseWakeLock();
+            runningNetwork = null;
+            token = requested;
+            transferStartId = startId;
+            startForeground(PROGRESS_ID, notice);
+            running = this;
+            wakeLock = getSystemService(PowerManager.class)
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AIPlayer:VideoDownload");
+            wakeLock.acquire(6 * 60 * 60 * 1000L);
+            connectivity = getSystemService(ConnectivityManager.class);
+            networkCallback = new ConnectivityManager.NetworkCallback() {
+                @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
+                    if (networkCallback != this) return;
+                    if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                        if (runningNetwork != null) return;
+                        runningNetwork = network;
+                        flow.startBackground(requested, () -> stopTransfer(startId));
+                    } else {
+                        onLost(network);
+                    }
+                }
+
+                @Override public void onLost(Network network) {
+                    if (networkCallback == this && network.equals(runningNetwork)) {
+                        runningNetwork = null;
+                        flow.waitForNetwork(requested);
+                        Notification waiting = flow.backgroundNotification(requested);
+                        if (waiting != null) update(LegacyService.this, waiting);
+                    }
+                }
+            };
+            connectivity.registerDefaultNetworkCallback(networkCallback, new Handler(Looper.getMainLooper()));
             return START_NOT_STICKY;
         }
 
+        private void stopTransfer(int startId) {
+            if (transferStartId != startId) return;
+            token = null;
+            stopWatchingNetwork();
+            releaseWakeLock();
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            if (running == this) running = null;
+            stopSelfResult(startId);
+        }
+
         @Override public void onDestroy() {
+            if (running == this) running = null;
             stopWatchingNetwork();
             releaseWakeLock();
             VideoDownloadFlow.get(this).interruptBackground(token);

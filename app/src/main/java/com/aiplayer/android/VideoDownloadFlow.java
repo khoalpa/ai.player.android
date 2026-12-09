@@ -893,7 +893,7 @@ final class VideoDownloadFlow {
         if (isTelegram(transfer.source)) TelegramContentScreen.recordTransfer(context, transfer.source, "Chờ tải");
         stopTransfer(transfer);
         if (transfer.token != null && transfer.releaseBackground == null) {
-            VideoDownloadBackground.cancelPending(context);
+            VideoDownloadBackground.cancelPending(context, transfer.token);
         }
         endBackground(transfer, true);
         notifyTransferChanged();

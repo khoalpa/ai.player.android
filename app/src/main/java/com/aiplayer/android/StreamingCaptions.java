@@ -246,6 +246,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     }
 
     void start(Supplier<MediaSource> source, long position, Runnable play) {
+        if (closed) return;
         warmSpeechFallback();
         refreshModel();
         if (started) {
@@ -289,10 +290,13 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build());
         preview.setVolume(0);
         preview.setPlaybackSpeed(3f);
+        ExoPlayer preparing = preview;
         preview.addListener(new Player.Listener() {
-            @Override public void onTracksChanged(Tracks tracks) { detectLanguage(tracks); }
+            @Override public void onTracksChanged(Tracks tracks) {
+                if (preview == preparing) detectLanguage(tracks);
+            }
             @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
-                if (!waitingAtSpeechCacheLimit) finishPreload(true);
+                if (preview == preparing && !waitingAtSpeechCacheLimit) finishPreload(true);
             }
         });
         preview.setMediaSource(source.get(), preloadStart > 0 ? preloadStart : C.TIME_UNSET);
@@ -303,8 +307,9 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     private void finishPreload(boolean play) {
         waitingAtSpeechCacheLimit = false;
         if (preview != null) {
-            preview.release();
+            ExoPlayer preparing = preview;
             preview = null;
+            preparing.release();
             bufferedVoice.stopPreparing();
         }
         if (preloadControls != null) preloadControls.setVisibility(View.GONE);

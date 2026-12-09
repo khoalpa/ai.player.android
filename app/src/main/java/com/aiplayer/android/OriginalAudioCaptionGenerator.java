@@ -75,20 +75,26 @@ final class OriginalAudioCaptionGenerator {
     }
 
     void generatePcm(byte[] mono, int sampleRate, long startMs, String sourceLanguage, Callback callback) {
+        if (sampleRate <= 0 || (mono.length & 1) != 0) {
+            callback.onFailed(UiText.label("player.buffer_asr_failed"));
+            return;
+        }
         withModel(sourceLanguage, false, callback, (model, source) -> {
             List<TranscriptCue> cues = new ArrayList<>();
             SpokenSentences sentences = new SpokenSentences(cues);
             AudioTimestampMap timestamps = new AudioTimestampMap();
             long endMs = startMs + (mono.length / 2L) * 1000 / sampleRate;
-            try (Recognizer recognizer = new Recognizer(model, sampleRate)) {
+            int rate = Math.max(16_000, sampleRate);
+            byte[] pcm = rate == sampleRate ? mono : upsamplePcm(mono, sampleRate, rate);
+            try (Recognizer recognizer = new Recognizer(model, rate)) {
                 recognizer.setWords(true);
-                int blockBytes = Math.max(2, sampleRate / 5 * 2);
+                int blockBytes = rate / 5 * 2;
                 byte[] block = new byte[blockBytes];
-                for (int offset = 0; offset < mono.length && !callback.isCancelled(); offset += blockBytes) {
-                    int count = Math.min(block.length, mono.length - offset);
-                    System.arraycopy(mono, offset, block, 0, count);
-                    long timeUs = startMs * 1000 + (offset / 2L) * 1_000_000 / sampleRate;
-                    timestamps.append(timeUs, count / 2, sampleRate);
+                for (int offset = 0; offset < pcm.length && !callback.isCancelled(); offset += blockBytes) {
+                    int count = Math.min(block.length, pcm.length - offset);
+                    System.arraycopy(pcm, offset, block, 0, count);
+                    long timeUs = startMs * 1000 + (offset / 2L) * 1_000_000 / rate;
+                    timestamps.append(timeUs, count / 2, rate);
                     if (recognizer.acceptWaveForm(block, count)) {
                         addResult(sentences, recognizer.getResult(), endMs, timestamps);
                     }
@@ -97,14 +103,36 @@ final class OriginalAudioCaptionGenerator {
                 addResult(sentences, recognizer.getFinalResult(), endMs, timestamps);
                 sentences.finish();
                 callback.onFinished(cues, "");
-            } catch (java.io.IOException | RuntimeException error) {
+            } catch (java.io.IOException | RuntimeException | LinkageError error) {
+                Log.w("CaptionRecognition", "Streaming PCM recognition failed", error);
                 if (!callback.isCancelled()) callback.onFailed(UiText.label("player.buffer_asr_failed"));
             }
         });
     }
 
-    private void withModel(String sourceLanguage, boolean allowDownload, Callback callback,
+    // Vosk's standard models expect at least 16 kHz. Preserve the source duration.
+    static byte[] upsamplePcm(byte[] mono, int sourceRate, int targetRate) {
+        int sourceFrames = mono.length / 2;
+        int targetFrames = (int) ((long) sourceFrames * targetRate / sourceRate);
+        ByteBuffer source = ByteBuffer.wrap(mono).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer target = ByteBuffer.allocate(targetFrames * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        for (int frame = 0; frame < targetFrames; frame++) {
+            long position = (long) frame * sourceRate;
+            int index = (int) (position / targetRate);
+            int left = source.getShort(index * 2);
+            int right = source.getShort(Math.min(index + 1, sourceFrames - 1) * 2);
+            int sample = left + (int) ((right - left) * (position % targetRate) / targetRate);
+            target.putShort((short) sample);
+        }
+        return target.array();
+    }
+
+    private synchronized void withModel(String sourceLanguage, boolean allowDownload, Callback callback,
                            java.util.function.BiConsumer<Model, String> recognize) {
+        if (executor.isShutdown()) {
+            if (!callback.isCancelled()) callback.onFailed(UiText.label("player.buffer_asr_failed"));
+            return;
+        }
         String key = modelStore.modelKey(sourceLanguage);
         executor.execute(() -> {
             if (callback.isCancelled()) return;
@@ -159,7 +187,8 @@ final class OriginalAudioCaptionGenerator {
         });
     }
 
-    void close() {
+    synchronized void close() {
+        if (executor.isShutdown()) return;
         modelStore.cancel();
         executor.execute(() -> {
             modelStore.close();
