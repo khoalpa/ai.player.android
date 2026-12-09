@@ -20,6 +20,7 @@ import android.widget.PopupMenu;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.OptIn;
 import androidx.media3.common.C;
 import androidx.media3.common.Player;
@@ -98,7 +99,7 @@ final class OnlinePlayerView extends FrameLayout implements Player.Listener {
         addView(overlay, new LayoutParams(-1, -1));
 
         LinearLayout top = row();
-        ImageButton backButton = icon(androidx.media3.ui.R.drawable.exo_ic_chevron_left, "common.back", back);
+        ImageButton backButton = icon(R.drawable.ic_navigation_back, "common.back", back);
         ImageButton more = icon(R.drawable.ic_control_settings, "player.stream_options", () -> {});
         more.setOnClickListener(this::showMenu);
         top.addView(backButton, rowSize(48, 48, 0));
@@ -119,10 +120,10 @@ final class OnlinePlayerView extends FrameLayout implements Player.Listener {
         overlay.addView(top, band(Gravity.TOP));
 
         transport = row();
-        rewind = icon(androidx.media3.ui.R.drawable.exo_ic_rewind, "player.stream_rewind",
+        rewind = icon(R.drawable.ic_player_rewind, "player.stream_rewind",
                 () -> seekBy(-10_000));
-        play = icon(androidx.media3.ui.R.drawable.exo_icon_play, "player.play_action", this::togglePlay);
-        forward = icon(androidx.media3.ui.R.drawable.exo_ic_forward, "player.stream_forward",
+        play = icon(R.drawable.ic_home_play, "player.play_action", this::togglePlay);
+        forward = icon(R.drawable.ic_player_forward, "player.stream_forward",
                 () -> seekBy(10_000));
         transport.addView(rewind, rowSize(48, 48, 0));
         transport.addView(play, rowSize(64, 64, 16));
@@ -150,7 +151,7 @@ final class OnlinePlayerView extends FrameLayout implements Player.Listener {
         live.setText(activity.ui("player.stream_live"));
         timeAndOptions.addView(live);
         timeAndOptions.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1));
-        fullscreen = icon(androidx.media3.ui.R.drawable.exo_ic_fullscreen_enter,
+        fullscreen = icon(R.drawable.ic_player_fullscreen_enter,
                 "player.stream_fullscreen", () -> toggleFullscreen.accept(this));
         PlayerAppearance.stylePlaybackOption(fullscreen, settings);
         PlayerAppearance.stylePlaybackOption(more, settings);
@@ -193,17 +194,17 @@ final class OnlinePlayerView extends FrameLayout implements Player.Listener {
         addView(feedback, band(Gravity.CENTER));
 
         bar.addListener(new TimeBar.OnScrubListener() {
-            @Override public void onScrubStart(TimeBar timeBar, long time) {
+            @Override public void onScrubStart(@NonNull TimeBar timeBar, long time) {
                 scrubbing = true;
                 reveal();
                 position.setText(elapsed(time));
             }
 
-            @Override public void onScrubMove(TimeBar timeBar, long time) {
+            @Override public void onScrubMove(@NonNull TimeBar timeBar, long time) {
                 position.setText(elapsed(time));
             }
 
-            @Override public void onScrubStop(TimeBar timeBar, long time, boolean canceled) {
+            @Override public void onScrubStop(@NonNull TimeBar timeBar, long time, boolean canceled) {
                 scrubbing = false;
                 if (!canceled && canSeek()) player.seekTo(time);
                 updatePosition();
@@ -251,8 +252,8 @@ final class OnlinePlayerView extends FrameLayout implements Player.Listener {
     }
 
     void setFullscreen(boolean enabled) {
-        fullscreen.setImageResource(enabled ? androidx.media3.ui.R.drawable.exo_ic_fullscreen_exit
-                : androidx.media3.ui.R.drawable.exo_ic_fullscreen_enter);
+        fullscreen.setImageResource(enabled ? R.drawable.ic_player_fullscreen_exit
+                : R.drawable.ic_player_fullscreen_enter);
         fullscreen.setContentDescription(activity.ui(enabled ? "player.stream_exit_fullscreen"
                 : "player.stream_fullscreen"));
         fullscreen.setTooltipText(fullscreen.getContentDescription());
@@ -305,7 +306,7 @@ final class OnlinePlayerView extends FrameLayout implements Player.Listener {
         super.onDetachedFromWindow();
     }
 
-    @Override public void onEvents(Player source, Player.Events events) {
+    @Override public void onEvents(@NonNull Player source, @NonNull Player.Events events) {
         if (player.getPlaybackState() == Player.STATE_READY) connecting = false;
         updateControls();
         if (!player.isPlaying()) reveal();
@@ -324,8 +325,8 @@ final class OnlinePlayerView extends FrameLayout implements Player.Listener {
         rewind.setVisibility(seekable ? VISIBLE : GONE);
         forward.setVisibility(seekable ? VISIBLE : GONE);
         boolean playing = player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED;
-        play.setImageResource(playing ? androidx.media3.ui.R.drawable.exo_icon_pause
-                : androidx.media3.ui.R.drawable.exo_icon_play);
+        play.setImageResource(playing ? R.drawable.ic_player_pause
+                : R.drawable.ic_home_play);
         play.setContentDescription(activity.ui(playing ? "player.stream_pause" : "player.play_action"));
         transport.setVisibility(busy || failure != null ? GONE : VISIBLE);
         play.setEnabled(player.getCurrentMediaItem() != null && failure == null);

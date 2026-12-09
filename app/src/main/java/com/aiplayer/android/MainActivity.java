@@ -276,7 +276,6 @@ public final class MainActivity extends ComponentActivity {
     private Button primary, transcript, subtitlesButton, speechButton, followButton;
     private ImageButton cancel;
     private Button transcriptMissing;
-    private LinearLayout transcriptToolbar;
     private Button improveSource;
     private Button improveTranslation;
     private Button manualTranslation;
@@ -568,7 +567,7 @@ public final class MainActivity extends ComponentActivity {
         int controlInset = dp(PlayerAppearance.HORIZONTAL_INSET_DP);
         chrome.setPaddingRelative(controlInset, 0, controlInset, 0);
         chrome.setGravity(Gravity.CENTER_VERTICAL);
-        playerBack = iconButton(chrome, androidx.media3.ui.R.drawable.exo_ic_chevron_left,
+        playerBack = iconButton(chrome, R.drawable.ic_navigation_back,
                 ui("common.back"), false, this::handlePlayerBack);
         title = new TextView(this);
         title.setText(R.string.app_name);
@@ -922,18 +921,6 @@ public final class MainActivity extends ComponentActivity {
         status.setSingleLine(landscape);
         status.setEllipsize(landscape ? TextUtils.TruncateAt.END : null);
         playerView.setControllerHideOnTouch((landscape || fullscreen) && !transcriptPanel.isShown());
-    }
-
-    ImageButton addRotateButton(PlayerView view, int fullscreenButtonId, Runnable onRotate) {
-        View fullscreenButton = view.findViewById(fullscreenButtonId);
-        LinearLayout controls = (LinearLayout) fullscreenButton.getParent();
-        ImageButton rotate = new ImageButton(this);
-        rotate.setImageResource(R.drawable.ic_control_rotate);
-        rotate.setContentDescription(ui("player.rotate"));
-        rotate.setOnClickListener(button -> onRotate.run());
-        controls.addView(rotate, controls.indexOfChild(fullscreenButton),
-                new LinearLayout.LayoutParams(dp(48), dp(48)));
-        return rotate;
     }
 
     void toggleVideoOrientation() {
@@ -2002,8 +1989,6 @@ public final class MainActivity extends ComponentActivity {
             }
 
             @Override public void onPlayerError(@NonNull PlaybackException failure) {
-                String message = webPlaybackError(failure);
-                if (openPage != null) message += "\n\n" + ui("player.stream_page_session");
                 view.failed(webPlaybackError(failure), retrySource);
                 error.setText(openPage == null ? "" : ui("player.stream_page_session"));
                 error.setVisibility(openPage == null ? View.GONE : View.VISIBLE);
@@ -5070,7 +5055,7 @@ public final class MainActivity extends ComponentActivity {
         ModelDownloadBackground downloads = work.models.downloads;
         String model = downloads.model();
         if (model != null && modelTab != ModelTab.VOICE) {
-            modelText(work.models.downloadName(model) + " \u00b7 " + displayFailure(downloads.status()), false);
+            modelText(work.models.downloadName(model) + " · " + displayFailure(downloads.status()), false);
             if (downloads.active()) {
                 compactButton(modelForm, ui("common.cancel"), downloads::cancel);
             } else {
@@ -6246,7 +6231,7 @@ public final class MainActivity extends ComponentActivity {
         styleLanguagePicker(background);
         int opacityStep = AppSettings.SUBTITLE_OPACITY_STEP;
         SeekBar opacity = percentageField(form, ui("settings.subtitle_opacity"), settings.subtitleOpacity,
-                true, opacityStep);
+                opacityStep);
         android.widget.CheckBox automatic = new android.widget.CheckBox(this);
         automatic.setText(ui("player.buffer_auto"));
         automatic.setButtonTintList(PlayerAppearance.controlIconTint(this));
@@ -6331,12 +6316,12 @@ public final class MainActivity extends ComponentActivity {
     private void showAudioSettings() {
         LinearLayout form = form();
         form.setPadding(dp(PlayerAppearance.HORIZONTAL_INSET_DP), dp(PlayerAppearance.GROUP_GAP_DP), dp(PlayerAppearance.HORIZONTAL_INSET_DP), dp(PlayerAppearance.GROUP_GAP_DP));
-        SeekBar video = volumeField(form, ui("settings.video_volume"), settings.sourceVolume, true);
+        SeekBar video = volumeField(form, ui("settings.video_volume"), settings.sourceVolume);
         LinearLayout voiceGroup = column();
         LinearLayout.LayoutParams voiceParams = new LinearLayout.LayoutParams(-1, -2);
         voiceParams.topMargin = dp(PlayerAppearance.GROUP_GAP_DP);
         form.addView(voiceGroup, voiceParams);
-        SeekBar voice = volumeField(voiceGroup, ui("player.voice_volume"), settings.dubbingVolume, true);
+        SeekBar voice = volumeField(voiceGroup, ui("player.voice_volume"), settings.dubbingVolume);
         TextView previewStatus = new TextView(this);
         previewStatus.setTextSize(settings.textSize(12));
         previewStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -6476,7 +6461,7 @@ public final class MainActivity extends ComponentActivity {
         transcriptPanel.setBackgroundColor(PlayerAppearance.color(this, android.R.attr.colorBackgroundFloating));
         root.addView(transcriptPanel, transcriptPanelLayout(false));
         transcriptPanel.setVisibility(View.GONE);
-        transcriptToolbar = row(transcriptPanel);
+        LinearLayout transcriptToolbar = row(transcriptPanel);
         int inset = dp(PlayerAppearance.HORIZONTAL_INSET_DP) - dp(TRANSCRIPT_INSET_DP);
         transcriptToolbar.setPaddingRelative(inset, 0, inset, 0);
         transcriptToolbar.setGravity(Gravity.CENTER_VERTICAL);
@@ -8249,38 +8234,29 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private SeekBar volumeField(LinearLayout form, String label, int value) {
-        return volumeField(form, label, value, false);
+        return percentageField(form, label, value, 1);
     }
 
-    private SeekBar volumeField(LinearLayout form, String label, int value, boolean separateValue) {
-        return percentageField(form, label, value, separateValue, 1);
-    }
-
-    private SeekBar percentageField(LinearLayout form, String label, int value, boolean separateValue, int step) {
+    private SeekBar percentageField(LinearLayout form, String label, int value, int step) {
         TextView volumeLabel = new TextView(this);
         volumeLabel.setTextSize(settings.textSize(14));
-        if (separateValue) {
-            LinearLayout heading = row(form);
-            heading.setGravity(Gravity.CENTER_VERTICAL);
-            TextView name = new TextView(this);
-            name.setText(label);
-            name.setTextSize(settings.textSize(16));
-            name.setTextColor(PlayerAppearance.color(this, android.R.attr.textColorPrimary));
-            heading.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-            volumeLabel.setPaddingRelative(dp(8), 0, 0, 0);
-            volumeLabel.setGravity(Gravity.END);
-            volumeLabel.setTextColor(PlayerAppearance.color(this, android.R.attr.textColorPrimary));
-            heading.addView(volumeLabel, new LinearLayout.LayoutParams(-2, -2));
-        } else {
-            form.addView(volumeLabel);
-        }
-        String prefix = separateValue ? "" : label + ": ";
+        LinearLayout heading = row(form);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = new TextView(this);
+        name.setText(label);
+        name.setTextSize(settings.textSize(16));
+        name.setTextColor(PlayerAppearance.color(this, android.R.attr.textColorPrimary));
+        heading.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+        volumeLabel.setPaddingRelative(dp(8), 0, 0, 0);
+        volumeLabel.setGravity(Gravity.END);
+        volumeLabel.setTextColor(PlayerAppearance.color(this, android.R.attr.textColorPrimary));
+        heading.addView(volumeLabel, new LinearLayout.LayoutParams(-2, -2));
         java.util.function.IntConsumer showValue = progress -> volumeLabel.setText(
-                separateValue && step == 1 && progress == 0 ? ui("player.mute") : prefix + progress * step + "%");
+                step == 1 && progress == 0 ? ui("player.mute") : progress * step + "%");
         SeekBar seek = new SeekBar(this);
         seek.setMax(100 / step);
         seek.setProgress(value / step);
-        if (separateValue) seek.setMinimumHeight(dp(48));
+        seek.setMinimumHeight(dp(48));
         showValue.accept(seek.getProgress());
         seek.setContentDescription(label);
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -8370,7 +8346,7 @@ public final class MainActivity extends ComponentActivity {
         copy.setMinHeight(dp(48));
         copy.setGravity(Gravity.CENTER_VERTICAL);
         copy.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_control_copy, 0, 0, 0);
-        copy.setCompoundDrawableTintList(PlayerAppearance.controlIconTint(this));
+        TextViewCompat.setCompoundDrawableTintList(copy, PlayerAppearance.controlIconTint(this));
         copy.setCompoundDrawablePadding(dp(PlayerAppearance.CONTROL_GAP_DP));
         String build = new AppBuildInfo(this).versionSummary + " · " + BuildConfig.BUILD_TYPE;
         AlertDialog.Builder builder = sheet(ui("task.details"), content);
