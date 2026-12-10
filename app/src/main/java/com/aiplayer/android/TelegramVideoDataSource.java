@@ -47,6 +47,8 @@ final class TelegramVideoDataSource extends BaseDataSource {
         if (fileSize != C.LENGTH_UNSET && spec.position > fileSize) throw new EOFException();
         uri = spec.uri;
         position = spec.position;
+        rangeStart = -1;
+        rangeEnd = -1;
         remaining = spec.length == C.LENGTH_UNSET && fileSize != C.LENGTH_UNSET
                 ? fileSize - position : spec.length;
         opened = true;

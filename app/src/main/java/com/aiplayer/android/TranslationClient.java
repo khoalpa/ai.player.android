@@ -52,6 +52,8 @@ final class TranslationClient {
 
         default void onInferenceProgress(int processed, long remaining, long elapsedMs) {}
 
+        default void onModelPreparing(boolean preparing) {}
+
         default void onModelDownload(boolean downloading) {}
 
         default void onSentence(String engine, int index, int total, long elapsedMs) {}
@@ -132,6 +134,10 @@ final class TranslationClient {
     }
 
     void useM2m(M2mModelStore model) {
+        if (m2mModel != model && m2mEngine != null) {
+            m2mEngine.close();
+            m2mEngine = null;
+        }
         m2mModel = model;
     }
 
@@ -177,10 +183,13 @@ final class TranslationClient {
                             callback.onFinished(0, UiText.label("task.translation_m2m_setup", "model", m2mModel.name));
                             return;
                         }
-                        m2mEngine = new M2mTranslation(m2mModel);
-                        bounded(m2mEngine::prepare, MODEL_SETUP_MS).addOnSuccessListener(ignored -> {
+                        if (m2mEngine == null) m2mEngine = new M2mTranslation(m2mModel);
+                        M2mTranslation engine = m2mEngine;
+                        callback.onModelPreparing(true);
+                        bounded(engine::prepare, MODEL_SETUP_MS).addOnSuccessListener(ignored -> {
                             if (closed) return;
-                            translateNext(text -> m2mEngine.translate(sourceLanguage, targetLanguage, text),
+                            callback.onModelPreparing(false);
+                            translateNext(text -> engine.translate(sourceLanguage, targetLanguage, text),
                                     languagePair, cues, callback, new TranslationState(cues.size(), Engine.M2M));
                         }).addOnFailureListener(error -> {
                             if (!closed) callback.onFinished(0, UiText.label("models.open_named_failed",
@@ -191,6 +200,7 @@ final class TranslationClient {
                     usesEnglishPivot = usesEnglishPivot(sourceLanguage, targetLanguage);
                     Translator translator = translatorFor(sourceLanguage, targetLanguage);
                     DownloadConditions conditions = new DownloadConditions.Builder().build();
+                    callback.onModelPreparing(true);
                     bounded(() -> requireInstalledMlKit
                             ? requireMlKitLanguages(sourceLanguage, targetLanguage)
                             : requireMlKitLanguages(sourceLanguage, targetLanguage).continueWithTask(task -> {
@@ -200,6 +210,7 @@ final class TranslationClient {
                             }), MODEL_SETUP_MS)
                             .addOnSuccessListener(v -> {
                                 if (closed) return;
+                                callback.onModelPreparing(false);
                                 callback.onModelDownload(false);
                                 translateNext(translator::translate, languagePair, cues, callback,
                                         new TranslationState(cues.size(), Engine.ML_KIT));

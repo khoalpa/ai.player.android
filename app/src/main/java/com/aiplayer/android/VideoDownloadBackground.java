@@ -120,6 +120,7 @@ public final class VideoDownloadBackground {
 
     public static final class TransferJob extends JobService {
         @Override public boolean onStartJob(JobParameters params) {
+            if (Build.VERSION.SDK_INT < 34) return false;
             String token = params.getExtras().getString(TOKEN);
             VideoDownloadFlow flow = VideoDownloadFlow.get(this);
             Notification notice = flow.backgroundNotification(token);
@@ -130,6 +131,7 @@ public final class VideoDownloadBackground {
         }
 
         @Override public boolean onStopJob(JobParameters params) {
+            if (Build.VERSION.SDK_INT < 34) return false;
             String token = params.getExtras().getString(TOKEN);
             VideoDownloadFlow flow = VideoDownloadFlow.get(this);
             if (params.getStopReason() == JobParameters.STOP_REASON_CONSTRAINT_CONNECTIVITY) {

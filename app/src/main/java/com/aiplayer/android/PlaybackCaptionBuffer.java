@@ -299,14 +299,20 @@ final class PlaybackCaptionBuffer {
     static TranslationClient offlineTranslator(OfflineModels models, String source, String language) {
         TranslationClient client = new TranslationClient(null);
         client.useInstalledMlKit();
+        M2mModelStore model = playbackM2mModel(models, source, language);
+        if (model != null) client.useM2m(model);
+        return client;
+    }
+
+    static M2mModelStore playbackM2mModel(OfflineModels models, String source, String language) {
         boolean mlKitInstalled = ("en".equals(language) || models.downloadedTranslations.contains(language))
                 && ("en".equals(source) || models.downloadedTranslations.contains(source));
         if (!mlKitInstalled && source != null && M2mModelStore.supportsPair(source, language)
                 && ContextModelStore.supported()) {
-            if (models.m2m.installed()) client.useM2m(models.m2m);
-            else if (models.m2mLarge.installed()) client.useM2m(models.m2mLarge);
+            if (models.m2m.installed()) return models.m2m;
+            if (models.m2mLarge.installed()) return models.m2mLarge;
         }
-        return client;
+        return null;
     }
 
 }

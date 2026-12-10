@@ -10,7 +10,6 @@
     <style name="AppThemeLight" parent="AppThemeLightBase" />
     <style name="AppThemeDarkBase" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:forceDarkAllowed">false</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:statusBarColor">@color/ai_background</item>
         <item name="android:navigationBarColor">@color/ai_background</item>
@@ -42,7 +41,6 @@
     </style>
     <style name="AppThemeLightBase" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:forceDarkAllowed">false</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:statusBarColor">#F5F6F8</item>
         <item name="android:navigationBarColor">#172033</item>

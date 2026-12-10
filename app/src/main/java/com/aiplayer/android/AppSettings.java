@@ -88,6 +88,7 @@ final class AppSettings {
     int dubbingVolume;
     boolean automaticCaptionBuffer;
     int captionPrebufferSeconds;
+    boolean conserveStreamingMemory;
     int subtitleSize;
     SubtitleColor subtitleColor;
     SubtitleBackground subtitleBackground;
@@ -111,6 +112,7 @@ final class AppSettings {
         dubbingVolume = DEFAULT_DUBBING_VOLUME;
         automaticCaptionBuffer = false;
         captionPrebufferSeconds = 0;
+        conserveStreamingMemory = true;
         subtitleSize = 16;
         subtitleColor = SubtitleColor.WHITE;
         subtitleBackground = SubtitleBackground.BLACK;
@@ -168,6 +170,7 @@ final class AppSettings {
         settings.automaticCaptionBuffer = prefs.getBoolean("automaticCaptionBuffer", false);
         settings.captionPrebufferSeconds = CaptionBufferReadiness.prebufferSeconds(
                 prefs.getInt("captionPrebufferSeconds", 0));
+        settings.conserveStreamingMemory = prefs.getBoolean("conserveStreamingMemory", true);
         settings.subtitleSize = prefs.getInt("subtitleSize", settings.subtitleSize);
         settings.subtitleColor = SubtitleColor.fromArgb(prefs.getInt("subtitleColor", SubtitleColor.WHITE.argb));
         settings.subtitleBackground = SubtitleBackground.fromArgb(
@@ -203,6 +206,7 @@ final class AppSettings {
                 .putInt("dubbingVolume", dubbingVolume)
                 .putBoolean("automaticCaptionBuffer", automaticCaptionBuffer)
                 .putInt("captionPrebufferSeconds", captionPrebufferSeconds)
+                .putBoolean("conserveStreamingMemory", conserveStreamingMemory)
                 .putInt("subtitleSize", subtitleSize)
                 .putInt("subtitleColor", subtitleColor.argb)
                 .putInt("subtitleBackground", subtitleBackground.argb)

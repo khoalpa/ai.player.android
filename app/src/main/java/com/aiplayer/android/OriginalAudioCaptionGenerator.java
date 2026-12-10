@@ -201,6 +201,20 @@ final class OriginalAudioCaptionGenerator {
         modelStore.cancel();
     }
 
+    synchronized void releaseCachedModel(Runnable finished) {
+        if (executor.isShutdown()) {
+            finished.run();
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                releaseModel();
+            } finally {
+                finished.run();
+            }
+        });
+    }
+
     private void releaseModel() {
         if (cachedModel != null) {
             cachedModel.close();

@@ -47,8 +47,9 @@ final class M2mTranslation {
 
     Task<Void> prepare() {
         return ExecutorTasks.submit(worker, () -> {
+            checkCancelled();
+            if (options != null) return null;
             try {
-                checkCancelled();
                 System.loadLibrary("aiplayer_m2m");
                 readVocabulary();
                 tokenizer = openTokenizer(store.file(M2mModelStore.PIECES).getAbsolutePath()
@@ -83,6 +84,8 @@ final class M2mTranslation {
                 if (!cancelled) store.loadError = error.getMessage() == null
                         ? UiText.label("models.m2m_open_failed") : error.getMessage();
                 throw error;
+            } finally {
+                if (options == null) releaseResources();
             }
         });
     }
@@ -327,23 +330,38 @@ final class M2mTranslation {
                 android.util.Log.w("M2mTranslation", "Cannot terminate ONNX run", error);
             }
         }
-        worker.execute(() -> {
-            synchronized (this) {
-                if (options != null) options.close();
-            }
-            try {
-                if (encoder != null) encoder.close();
-            } catch (OrtException error) {
-                android.util.Log.w("M2mTranslation", "Cannot release encoder", error);
-            }
-            try {
-                if (decoder != null) decoder.close();
-            } catch (OrtException error) {
-                android.util.Log.w("M2mTranslation", "Cannot release decoder", error);
-            }
-            if (tokenizer != 0) closeTokenizer(tokenizer);
-        });
+        worker.execute(this::releaseResources);
         worker.shutdown();
+    }
+
+    private void releaseResources() {
+        synchronized (this) {
+            if (options != null) {
+                options.close();
+                options = null;
+            }
+        }
+        try {
+            if (encoder != null) encoder.close();
+        } catch (OrtException error) {
+            android.util.Log.w("M2mTranslation", "Cannot release encoder", error);
+        } finally {
+            encoder = null;
+        }
+        try {
+            if (decoder != null) decoder.close();
+        } catch (OrtException error) {
+            android.util.Log.w("M2mTranslation", "Cannot release decoder", error);
+        } finally {
+            decoder = null;
+        }
+        if (tokenizer != 0) {
+            closeTokenizer(tokenizer);
+            tokenizer = 0;
+        }
+        vocabulary.clear();
+        outputPieces.clear();
+        languages.clear();
     }
 
     private static native long openTokenizer(byte[] path);

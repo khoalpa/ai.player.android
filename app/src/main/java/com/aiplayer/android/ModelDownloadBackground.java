@@ -312,6 +312,7 @@ public final class ModelDownloadBackground {
 
     public static final class TransferJob extends JobService {
         @Override public boolean onStartJob(JobParameters params) {
+            if (Build.VERSION.SDK_INT < 34) return false;
             ModelDownloadBackground work = obtain(this);
             if (!work.matches(params.getExtras().getString(TOKEN))) return false;
             setNotification(params, NOTICE_ID, work.notice(), JOB_END_NOTIFICATION_POLICY_REMOVE);
@@ -320,6 +321,7 @@ public final class ModelDownloadBackground {
         }
 
         @Override public boolean onStopJob(JobParameters params) {
+            if (Build.VERSION.SDK_INT < 34) return false;
             ModelDownloadBackground work = obtain(this);
             return work.matches(params.getExtras().getString(TOKEN))
                     && work.stop(params.getStopReason() == JobParameters.STOP_REASON_CONSTRAINT_CONNECTIVITY);

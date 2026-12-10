@@ -42,6 +42,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     private final java.util.NavigableMap<Long, Long> recognizedAudio = new java.util.TreeMap<>();
     private final LinearLayout controls;
     private final Button subtitleButton;
+    private final PlaybackLanguageLabel languages;
     private final Button voiceButton;
     private final TextView status;
     private final Button chooseLanguage;
@@ -66,12 +67,19 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     private long outputTarget = Long.MIN_VALUE;
     private long outputStart;
     private long outputSpeechRevision;
-    private boolean outputWhole;
+    private boolean outputIncludesVoice;
     private boolean outputTranslationPending;
     private long outputBlockingAt;
     private BufferedCueSpeech.Line outputMissingVoice;
     private boolean wholeVideoPreload;
-    private boolean waitingAtSpeechCacheLimit;
+    private boolean wholeRecognitionComplete;
+    private boolean releasingRecognition;
+    private boolean translationWaitingForMemory;
+    private boolean usingM2m;
+    private long nextMemoryCheck;
+    private boolean memoryAllowsTranslation = true;
+    private boolean allowConcurrentReads;
+    private boolean recognitionBehind;
     private boolean liveFallbackAnchored;
     private final BufferedCueSpeech bufferedVoice;
     private long recognitionThrough;
@@ -83,6 +91,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     private long translationRetry;
     private TranslationClient translator;
     private boolean translationBusy;
+    private boolean translationModelPreparing;
     private int untranslatedCount;
     private CueSpeech speech;
     private String source;
@@ -93,7 +102,18 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     private String translationIssue;
     private String voiceIssue;
     private TranscriptCue voiceIssueCue;
-    private TextView transcriptText;
+    private android.widget.BaseAdapter transcriptRows;
+    private List<TranscriptCue> transcriptSnapshot = List.of();
+    private boolean transcriptRefreshPending;
+    private boolean transcriptStructureChanged;
+    private final Runnable refreshTranscriptRows = () -> {
+        transcriptRefreshPending = false;
+        if (transcriptRows != null) {
+            if (transcriptStructureChanged) transcriptSnapshot = new ArrayList<>(cues);
+            transcriptStructureChanged = false;
+            transcriptRows.notifyDataSetChanged();
+        }
+    };
     private android.app.AlertDialog transcriptDialog;
     private CueTimeline.Mode subtitles;
     private CueTimeline.Mode voice = CueTimeline.Mode.OFF;
@@ -127,6 +147,8 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                 () -> player.getCurrentPosition());
         subtitles = settings.automaticCaptionBuffer ? CueTimeline.Mode.SOURCE : CueTimeline.Mode.OFF;
         source = settings.sourceLanguage;
+        languages = new PlaybackLanguageLabel(activity, settings);
+        languages.setLanguages(source, settings.targetLanguage);
 
         controls = WebVideoDialogLayout.column(activity);
         subtitleButton = modeButton(R.drawable.ic_control_captions, () -> cycleMode(false));
@@ -166,6 +188,12 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     }
 
     View subtitleControl() { return subtitleButton; }
+    PlaybackLanguageLabel languageLabel() { return languages; }
+
+    void updateLanguageVisibility() {
+        languages.updateVisibility(player, player != null && player.getCurrentMediaItem() != null
+                && player.getPlayerError() == null, startVideo != null);
+    }
     View voiceControl() { return voiceButton; }
 
     void setPreloadControls(View controls) {
@@ -174,7 +202,11 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     }
 
     void playWithoutPreload() {
-        finishPreload(true);
+        if (preview != null && needsTranslation() && translationBusy) {
+            playAfterPreloadIssue(activity.ui("player.buffer_translation_pending_playback"));
+        } else {
+            finishPreload(true);
+        }
     }
 
     void setOverlayClearance(int pixels) {
@@ -242,24 +274,27 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                 long backgroundTime = SystemClock.elapsedRealtime() - backgroundSince;
                 preloadDeadline += backgroundTime;
                 preloadProgressAt += backgroundTime;
-                if (!waitingAtSpeechCacheLimit) preview.play();
+                preview.play();
             }
             main.post(tick);
         }
     }
 
-    void start(Supplier<MediaSource> source, long position, Runnable play) {
+    void start(Supplier<MediaSource> source, long position, boolean allowConcurrentReads, Runnable play) {
         if (closed) return;
+        this.allowConcurrentReads = allowConcurrentReads;
         warmSpeechFallback();
-        refreshModel();
         if (started) {
+            // Each instance owns one video. A retry can replace its transport or open the cached file.
+            finishPreload(false);
             releasePlaybackPreview();
             invalidateWork();
-            clearCues();
-            modelIssue = null;
-            refreshModel();
+            player.pause();
+            player.stop();
         }
-        boolean preload = !started && settings.automaticCaptionBuffer
+        refreshModel();
+        wholeVideoPreload = settings.captionPrebufferSeconds == CaptionBufferReadiness.WHOLE_VIDEO;
+        boolean preload = settings.automaticCaptionBuffer
                 && settings.captionPrebufferSeconds != 0 && wantsRecognition()
                 && (model != null || "auto".equals(this.source));
         started = true;
@@ -273,18 +308,14 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
             return;
         }
 
-        wholeVideoPreload = settings.captionPrebufferSeconds == CaptionBufferReadiness.WHOLE_VIDEO;
         preloadStart = wholeVideoPreload ? 0 : position;
         long timedBuffer = CaptionBufferReadiness.timedBufferMs(settings.captionPrebufferSeconds);
         preloadEnd = preloadStart + timedBuffer;
-        preloadProgress = preloadStart;
-        preloadProgressAt = SystemClock.elapsedRealtime();
-        preloadDeadline = preloadProgressAt + timedBuffer + 10_000;
-        recognitionThrough = preloadStart;
-        queuedThrough = preloadStart;
+        resetPreloadProgress();
         periodBaseMs = 0;
         updateCapture();
         if (preloadControls != null) preloadControls.setVisibility(View.VISIBLE);
+        updateLanguageVisibility();
         var loadControl = new androidx.media3.exoplayer.DefaultLoadControl.Builder()
                 .setBufferDurationsMs(1_500, 3_500, 400, 800).build();
         StreamingPcmRenderers.Listener previewCapture = new StreamingPcmRenderers.Listener() {
@@ -307,8 +338,11 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                 if (preview == preparing) detectLanguage(tracks);
             }
             @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
-                if (preview == preparing && !waitingAtSpeechCacheLimit) finishPreload(true);
-                if (playbackPreview == preparing) releasePlaybackPreview();
+                // Release outside the player's listener dispatch and ignore a superseded preview.
+                main.post(() -> {
+                    if (preview == preparing) finishPreload(true);
+                    if (playbackPreview == preparing) releasePlaybackPreview();
+                });
             }
         });
         preview.setMediaSource(source.get(), preloadStart > 0 ? preloadStart : C.TIME_UNSET);
@@ -316,12 +350,33 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         preview.play();
     }
 
+    private void resetPreloadProgress() {
+        recognitionThrough = preloadStart;
+        queuedThrough = preloadStart;
+        preloadProgress = preloadStart;
+        preloadProgressAt = SystemClock.elapsedRealtime();
+        preloadDeadline = preloadProgressAt
+                + CaptionBufferReadiness.timedBufferMs(settings.captionPrebufferSeconds) + 10_000;
+    }
+
+    private void restartPreloadForLanguageChange() {
+        if (preview.getCurrentPosition() > preloadStart) {
+            if (preview.isCurrentMediaItemSeekable()) {
+                preview.seekTo(preloadStart);
+            } else {
+                preloadStart = preview.getCurrentPosition();
+                preloadEnd = preloadStart
+                        + CaptionBufferReadiness.timedBufferMs(settings.captionPrebufferSeconds);
+            }
+        }
+        resetPreloadProgress();
+    }
+
     private void finishPreload(boolean play) {
-        waitingAtSpeechCacheLimit = false;
         if (preview != null) {
             ExoPlayer preparing = preview;
             preview = null;
-            if (play && !closed && !wholeVideoPreload && preparing.getDuration() > 0
+            if (play && !closed && allowConcurrentReads && !wholeVideoPreload && preparing.getDuration() > 0
                     && !preparing.isCurrentMediaItemLive() && preparing.getPlayerError() == null
                     && preparing.getCurrentTracks().isTypeSelected(C.TRACK_TYPE_AUDIO)) {
                 playbackPreview = preparing;
@@ -339,6 +394,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
             warmSpeechFallback();
             start.run();
         }
+        updateLanguageVisibility();
     }
 
     private void releasePlaybackPreview() {
@@ -375,7 +431,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
             updatePlaybackPreview(position);
             showAt(position);
         }
-        if (!waitingAtSpeechCacheLimit && needsTranslation()) {
+        if (needsTranslation()) {
             translate(preview == null ? player.getCurrentPosition() : preloadStart);
         }
         if (preview == null) {
@@ -412,6 +468,12 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
 
     private String playbackStatus() {
         if (!wantsRecognition()) return null;
+        if (translationWaitingForMemory && needsTranslation()) {
+            return activity.ui("player.streaming_translation_waiting_memory");
+        }
+        if (recognitionBehind && player.isPlaying()) {
+            return activity.ui("player.buffer_recognition_behind");
+        }
         TranscriptCue cue = timeline.at(player.getCurrentPosition());
         if (cue == null) {
             if (modelIssue != null) return modelIssue;
@@ -419,7 +481,8 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         }
         if (needsTranslation() && !cue.hasTranslation()) {
             if (translationIssue != null) return translationIssue;
-            if (player.isPlaying() && translationBusy) return activity.ui("player.buffer_translating");
+            if (player.isPlaying() && translationBusy) return activity.ui(translationModelPreparing
+                    ? "player.buffer_translation_model_preparing" : "player.buffer_translating");
         }
         return voice != CueTimeline.Mode.OFF && settings.dubbingVolume > 0 && cue == voiceIssueCue
                 ? voiceIssue : null;
@@ -442,32 +505,48 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
             preloadEnd = preloadStart + CaptionBufferReadiness.timedBufferMs(settings.captionPrebufferSeconds);
         }
         long target = whole ? duration : duration > 0 && !live ? Math.min(preloadEnd, duration) : preloadEnd;
-        scanPreloadOutput(target, whole);
-        long progress = Math.min(recognitionThrough, outputBlockingAt);
-        boolean waitingForTranslation = outputTranslationPending;
-        BufferedCueSpeech.Line missingVoice = outputMissingVoice;
-        if (whole && missingVoice != null && bufferedVoice.limitReached()) {
-            waitingAtSpeechCacheLimit = true;
-            preview.pause();
-            updateStatus(activity.ui("player.buffer_speech_cache_limit"));
-            return;
-        }
-        if (waitingAtSpeechCacheLimit) {
-            waitingAtSpeechCacheLimit = false;
+        boolean ended = preview.getPlaybackState() == Player.STATE_ENDED
+                && !recognitionBusy && pending.isEmpty();
+        if (conserveMemory() && whole && !wholeRecognitionComplete && !recognitionFailed
+                && model != null && !recognitionBusy && pending.isEmpty()
+                && (ended || recognitionThrough >= target)) {
+            wholeRecognitionComplete = true;
+            updateCapture();
+            releasingRecognition = true;
+            recognition.releaseCachedModel(() -> main.post(() -> releasingRecognition = false));
+            preloadProgress = preloadStart;
             preloadProgressAt = SystemClock.elapsedRealtime();
         }
-        if (missingVoice != null && bufferedVoice.canPrepare(0, target)) bufferedVoice.prepare(missingVoice);
+        boolean prepareVoice = !conserveMemory() || !whole;
+        scanPreloadOutput(target, prepareVoice);
+        long progress = conserveMemory() && whole && !wholeRecognitionComplete
+                ? recognitionThrough : Math.min(recognitionThrough, outputBlockingAt);
+        boolean waitingForTranslation = outputTranslationPending;
+        BufferedCueSpeech.Line missingVoice = outputMissingVoice;
+        if (prepareVoice && missingVoice != null && bufferedVoice.canPrepare(preloadStart, target, whole)) {
+            bufferedVoice.prepare(missingVoice);
+        }
+        String speechFailure = missingVoice == null ? null : bufferedVoice.issueFor(missingVoice);
+        if (speechFailure != null || (missingVoice != null && bufferedVoice.limitReached())) {
+            playAfterPreloadIssue(activity.ui(speechFailure == null
+                    ? "player.buffer_speech_cache_limit" : speechFailure));
+            return;
+        }
         boolean waitingForOutput = waitingForTranslation || missingVoice != null;
         boolean noAudio = !preview.getCurrentTracks().isEmpty()
                 && !preview.getCurrentTracks().isTypeSelected(C.TRACK_TYPE_AUDIO);
-        boolean ended = preview.getPlaybackState() == Player.STATE_ENDED
-                && !recognitionBusy && pending.isEmpty();
+        if (waitingForTranslation && translationWaitingForMemory && (ended || recognitionThrough >= target)) {
+            playAfterPreloadIssue(activity.ui("player.streaming_translation_waiting_memory"));
+            return;
+        }
         if ((!wholeVideoPreload && preview.isCurrentMediaItemLive()) || noAudio || recognitionFailed || !wantsRecognition()
                 || (model == null && !preview.getCurrentTracks().isEmpty())
                 || (progress >= target && !waitingForOutput)
                 || (ended && !waitingForOutput)
                 || (!whole && SystemClock.elapsedRealtime() >= preloadDeadline)) {
             if (modelIssue != null && (recognitionFailed || model == null)) playAfterPreloadIssue(modelIssue);
+            else if (waitingForTranslation) playAfterPreloadIssue(translationIssue == null
+                    ? activity.ui("player.buffer_translation_pending_playback") : translationIssue);
             else finishPreload(true);
             return;
         }
@@ -477,14 +556,11 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                 preloadProgress = progress;
                 preloadProgressAt = now;
             }
-            String speechFailure = missingVoice == null ? null : bufferedVoice.issueFor(missingVoice);
-            if (speechFailure != null || now - preloadProgressAt >= CaptionBufferReadiness.STALL_TIMEOUT_MS) {
-                String issue;
-                if (speechFailure != null || missingVoice != null && !waitingForTranslation) {
-                    issue = speechFailure != null ? speechFailure : "player.buffer_speech_failed";
-                } else {
-                    issue = waitingForTranslation ? "player.buffer_translation_failed" : "player.buffer_asr_failed";
-                }
+            if (now - preloadProgressAt >= CaptionBufferReadiness.STALL_TIMEOUT_MS) {
+                String issue = waitingForTranslation
+                        ? (translationModelPreparing ? "player.buffer_translation_pending_playback"
+                                : "player.buffer_translation_failed")
+                        : missingVoice != null ? "player.buffer_speech_failed" : "player.buffer_asr_failed";
                 playAfterPreloadIssue(activity.ui(issue));
                 return;
             }
@@ -497,6 +573,10 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                         SavedVideosDialog.formatPosition(target))
                 : activity.ui("player.stream_preparing_captions", "seconds",
                         Long.toString(Math.max(0, progress - preloadStart) / 1000));
+        if (waitingForTranslation && translationBusy) {
+            message += "\n" + activity.ui(translationModelPreparing
+                    ? "player.buffer_translation_model_preparing" : "player.buffer_translating");
+        }
         if (wholeVideoPreload && !whole && (preview.isCurrentMediaItemLive()
                 || preview.getPlaybackState() == Player.STATE_READY)) {
             message += "\n" + activity.ui("player.buffer_whole_video_fallback");
@@ -505,32 +585,33 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         status.setVisibility(View.VISIBLE);
     }
 
-    private void scanPreloadOutput(long target, boolean whole) {
+    private void scanPreloadOutput(long target, boolean includeVoice) {
         long speechRevision = bufferedVoice.revision();
-        if (outputTarget == target && outputStart == preloadStart && outputWhole == whole
-                && outputSpeechRevision == speechRevision) return;
+        if (outputTarget == target && outputStart == preloadStart
+                && outputSpeechRevision == speechRevision && outputIncludesVoice == includeVoice) return;
         outputTarget = target;
         outputStart = preloadStart;
-        outputWhole = whole;
         outputSpeechRevision = speechRevision;
+        outputIncludesVoice = includeVoice;
         outputBlockingAt = target;
         outputTranslationPending = false;
         outputMissingVoice = null;
         boolean translate = needsTranslation();
-        boolean prepareVoice = whole && voice != CueTimeline.Mode.OFF && settings.dubbingVolume > 0;
+        boolean prepareVoice = includeVoice && voice != CueTimeline.Mode.OFF && settings.dubbingVolume > 0;
         for (int i = timeline.firstEndingAfter(preloadStart); i < cues.size(); i++) {
             TranscriptCue cue = cues.get(i);
             if (cue.startMs >= target) break;
-            if (cue.endMs <= preloadStart) continue;
+            if (cue.endMs <= preloadStart || TextChecks.isBlank(cue.sourceText)) continue;
             if (translate && !cue.hasTranslation()) {
                 outputTranslationPending = true;
-                if (whole) outputBlockingAt = Math.min(outputBlockingAt, cue.startMs);
+                outputBlockingAt = Math.min(outputBlockingAt, Math.max(preloadStart, cue.startMs));
             }
-            if (prepareVoice && outputMissingVoice == null) {
+            if (prepareVoice && outputMissingVoice == null
+                    && cue.startMs >= preloadStart - BufferedCueSpeech.START_TOLERANCE_MS) {
                 BufferedCueSpeech.Line line = bufferedLine(cue);
                 if (line != null && !bufferedVoice.hasPrepared(line)) {
                     outputMissingVoice = line;
-                    outputBlockingAt = Math.min(outputBlockingAt, cue.startMs);
+                    outputBlockingAt = Math.min(outputBlockingAt, Math.max(preloadStart, cue.startMs));
                 }
             }
             if (outputTranslationPending && (!prepareVoice || outputMissingVoice != null)) break;
@@ -580,7 +661,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
 
     private void prepareUpcomingVoice(long position) {
         long horizon = position + CaptionBufferReadiness.playbackBufferMs(settings.captionPrebufferSeconds);
-        if (!bufferedVoice.canPrepare(position, horizon, wholeVideoPreload)) return;
+        if (!bufferedVoice.canPrepare(position, horizon, wholeVideoPreload && !conserveMemory())) return;
         for (int i = timeline.firstEndingAfter(position); i < cues.size(); i++) {
             TranscriptCue cue = cues.get(i);
             if (cue.startMs >= horizon) break;
@@ -623,8 +704,15 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
             Audio audio = new Audio(generation, mono, rate, startMs);
             queuedThrough = Math.max(queuedThrough, audio.endMs());
             var covered = recognizedAudio.floorEntry(startMs);
-            if (preview == null && covered != null && covered.getValue() >= audio.endMs()) return;
-            if (!previewCaptures && pending.size() >= MAX_PENDING_AUDIO) pending.removeFirst();
+            if (covered != null && covered.getValue() >= audio.endMs()) {
+                if (preview != null) recognitionThrough = Math.max(recognitionThrough, audio.endMs());
+                return;
+            }
+            if (!previewCaptures && pending.size() >= MAX_PENDING_AUDIO) {
+                // Keep playback moving and prioritize audio closest to the current position.
+                pending.removeFirst();
+                recognitionBehind = true;
+            }
             if (preview != null && pending.size() >= MAX_PENDING_AUDIO - 2) preview.pause();
             if (playbackPreview != null && pending.size() >= MAX_PENDING_AUDIO - 2) playbackPreview.pause();
             pending.addLast(audio);
@@ -633,7 +721,11 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     }
 
     private void recognize() {
-        if (recognitionBusy || pending.isEmpty() || model == null) return;
+        if (recognitionBusy || model == null) return;
+        if (pending.isEmpty()) {
+            recognitionBehind = false;
+            return;
+        }
         Audio audio = pending.removeFirst();
         if (audio.generation != capture) return;
         recognitionBusy = true;
@@ -658,7 +750,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                     }
                     if (cues.size() > previousSize) {
                         untranslatedCount += cues.size() - previousSize;
-                        refreshTranscript();
+                        refreshTranscript(true);
                     }
                     recognize();
                 });
@@ -669,8 +761,9 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                     if (isCancelled()) return;
                     recognitionFailed = true;
                     recognitionBusy = false;
-                    modelIssue = message;
+                    modelIssue = activity.displayFailure(message);
                     pending.clear();
+                    recognitionBehind = false;
                     updateCapture();
                 });
             }
@@ -693,9 +786,14 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     }
 
     private void translate(long position) {
-        if (untranslatedCount == 0 || translationBusy || model == null
+        if (untranslatedCount == 0) {
+            translationWaitingForMemory = false;
+            return;
+        }
+        if (translationBusy || model == null
                 || SystemClock.elapsedRealtime() < translationRetry) return;
         String target = settings.targetLanguage;
+        if (!source.equals(target) && !canTranslate(target)) return;
         List<TranscriptCue> batch = new ArrayList<>(MAX_TRANSLATION_BATCH);
         for (int i = timeline.firstEndingAfter(position); i < cues.size() && batch.size() < MAX_TRANSLATION_BATCH; i++) {
             TranscriptCue cue = cues.get(i);
@@ -709,7 +807,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         if (source.equals(target)) {
             for (TranscriptCue cue : batch) cue.setTranslation(cue.sourceText, TranscriptCue.TranslationOrigin.ORIGINAL);
             untranslatedCount -= batch.size();
-            refreshTranscript();
+            refreshTranscript(false);
             return;
         }
         if (translator == null) translator = PlaybackCaptionBuffer.offlineTranslator(models, source, target);
@@ -727,7 +825,11 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                 translationIssue = null;
                 if (!cue.hasTranslation()) untranslatedCount--;
                 cue.setTranslation(text, TranscriptCue.TranslationOrigin.AUTOMATIC);
-                refreshTranscript();
+                refreshTranscript(false);
+            }
+
+            @Override public void onModelPreparing(boolean preparing) {
+                if (translator == active) translationModelPreparing = preparing;
             }
 
             @Override public void onModelUnavailable() {
@@ -736,7 +838,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                 translationIssue = issue;
                 ExoPlayer preparing = preview;
                 if (preparing != null) main.post(() -> {
-                    if (preview == preparing && translator == active && !waitingAtSpeechCacheLimit) {
+                    if (preview == preparing && translator == active) {
                         playAfterPreloadIssue(issue);
                     }
                 });
@@ -745,14 +847,54 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
             @Override public void onFinished(int count, String status) {
                 if (translator != active) return;
                 translationBusy = false;
+                translationModelPreparing = false;
                 if (batch.stream().anyMatch(cue -> !cue.hasTranslation())) {
                     translationRetry = SystemClock.elapsedRealtime() + 10_000;
+                    if (translationIssue == null) {
+                        translationIssue = TextChecks.isBlank(status)
+                                ? activity.ui("player.buffer_translation_failed") : status;
+                    }
                 }
             }
         });
     }
 
-    @Override public void onTracksChanged(Tracks tracks) { detectLanguage(tracks); }
+    private boolean conserveMemory() {
+        return settings.conserveStreamingMemory;
+    }
+
+    private boolean canTranslate(String target) {
+        if (!conserveMemory()) return true;
+        long now = SystemClock.elapsedRealtime();
+        if (now >= nextMemoryCheck) {
+            nextMemoryCheck = now + 1_000;
+            if (translator == null) {
+                usingM2m = PlaybackCaptionBuffer.playbackM2mModel(models, source, target) != null;
+            }
+            memoryAllowsTranslation = !usingM2m || hasTranslationMemory(translator != null);
+        }
+        if (usingM2m && preview != null && wholeVideoPreload && !preview.isCurrentMediaItemLive()
+                && (preview.getDuration() > 0 || preview.getPlaybackState() != Player.STATE_READY)
+                && !wholeRecognitionComplete) return false;
+        if (releasingRecognition && usingM2m) return false;
+        translationWaitingForMemory = !memoryAllowsTranslation;
+        if (translationWaitingForMemory) closeTranslator();
+        return !translationWaitingForMemory;
+    }
+
+    private boolean hasTranslationMemory(boolean alreadyLoaded) {
+        android.app.ActivityManager manager = activity.getSystemService(android.app.ActivityManager.class);
+        if (manager == null) return true;
+        android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+        manager.getMemoryInfo(memory);
+        // Leave additional room for a cold ONNX load and video decoding.
+        long reserve = (alreadyLoaded ? 512L : 3_072L) * 1024 * 1024;
+        return !memory.lowMemory && memory.availMem >= Math.max(memory.threshold, reserve);
+    }
+
+    @Override public void onTracksChanged(Tracks tracks) {
+        if (!tracks.isEmpty()) detectLanguage(tracks);
+    }
 
     private void detectLanguage(Tracks tracks) {
         String detected = sourceOverride == null ? settings.sourceLanguage : sourceOverride;
@@ -767,12 +909,17 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                     }
                 }
             }
+            // A replacement source may omit track metadata for the same audio.
+            if ("auto".equals(detected) && sourceOverride == null) return;
         }
         if (!detected.equals(source)) {
+            wholeRecognitionComplete = false;
             invalidateWork();
             clearCues();
-            seekPlaybackPreview(player.getCurrentPosition());
             source = detected;
+            languages.setLanguages(source, settings.targetLanguage);
+            if (preview != null) restartPreloadForLanguageChange();
+            else seekPlaybackPreview(player.getCurrentPosition());
             refreshModel();
         }
     }
@@ -816,7 +963,8 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     }
 
     private void updateCapture() {
-        boolean enabled = !closed && model != null && wantsRecognition() && !recognitionFailed;
+        boolean enabled = !closed && !wholeRecognitionComplete
+                && model != null && wantsRecognition() && !recognitionFailed;
         if (enabled && capture == 0) capture = ++generation;
         if (!enabled) capture = 0;
     }
@@ -824,7 +972,13 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     private void modesChanged() {
         outputTarget = Long.MIN_VALUE;
         recognitionFailed = false;
-        if (!wantsRecognition()) invalidateWork();
+        if (!wantsRecognition()) {
+            invalidateWork();
+            recognition.releaseCachedModel(() -> {});
+        } else if (!needsTranslation()) {
+            closeTranslator();
+            translationWaitingForMemory = false;
+        }
         else if (capture == 0) seekPlaybackPreview(player.getCurrentPosition());
         refreshModel();
         modeLabels();
@@ -835,13 +989,21 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         pending.clear();
         recognitionBusy = false;
         recognitionFailed = false;
-        translationBusy = false;
+        recognitionBehind = false;
         translationRetry = 0;
         translationIssue = null;
+        translationWaitingForMemory = false;
+        nextMemoryCheck = 0;
+        closeTranslator();
+        stopSpeech();
+    }
+
+    private void closeTranslator() {
+        translationBusy = false;
+        translationModelPreparing = false;
         TranslationClient previous = translator;
         translator = null;
         if (previous != null) previous.close();
-        stopSpeech();
     }
 
     private void stopSpeech() {
@@ -960,7 +1122,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                 .setTitle(activity.ui("transcript.source_language"))
                 .setItems(labels, (dialog, index) -> {
                     sourceOverride = codes.get(index);
-                    detectLanguage(player.getCurrentTracks());
+                    detectLanguage((preview != null ? preview : player).getCurrentTracks());
                     updateStatus(modelIssue);
                 })
                 .setNegativeButton(activity.ui("common.cancel"), null).create();
@@ -969,15 +1131,43 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     }
 
     void showTranscript() {
-        TextView text = new TextView(activity);
-        android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
+        if (transcriptDialog != null) return;
         int padding = WebVideoDialogLayout.dp(activity, 16);
-        scroll.setPadding(padding, padding, padding, padding);
-        scroll.addView(text);
-        transcriptText = text;
-        refreshTranscript();
+        android.widget.FrameLayout content = new android.widget.FrameLayout(activity);
+        content.setPadding(padding, padding, padding, padding);
+        android.widget.ListView list = new android.widget.ListView(activity);
+        list.setDivider(null);
+        content.addView(list);
+        TextView empty = new TextView(activity);
+        empty.setText(activity.ui("player.stream_transcript_empty"));
+        content.addView(empty);
+        list.setEmptyView(empty);
+        transcriptSnapshot = new ArrayList<>(cues);
+        transcriptRows = new android.widget.BaseAdapter() {
+            @Override public int getCount() { return transcriptSnapshot.size(); }
+            @Override public TranscriptCue getItem(int position) { return transcriptSnapshot.get(position); }
+            @Override public long getItemId(int position) { return getItem(position).startMs; }
+            @Override public boolean hasStableIds() { return true; }
+            @Override public boolean areAllItemsEnabled() { return false; }
+            @Override public boolean isEnabled(int position) { return false; }
+
+            @Override public View getView(int position, View reusable, android.view.ViewGroup parent) {
+                TextView line = reusable == null ? new TextView(activity) : (TextView) reusable;
+                line.setPadding(0, 0, 0, padding);
+                TranscriptCue cue = getItem(position);
+                long seconds = cue.startMs / 1000;
+                String body = String.format(java.util.Locale.ROOT, "%d:%02d  %s",
+                        seconds / 60, seconds % 60, cue.sourceText);
+                if (cue.hasTranslation() && !cue.sourceText.equals(cue.targetText)) {
+                    body += "\n" + cue.targetText;
+                }
+                line.setText(body);
+                return line;
+            }
+        };
+        list.setAdapter(transcriptRows);
         var dialog = new PlayerAppearance.DialogBuilder(activity, settings)
-                .setTitle(activity.ui("transcript.title")).setView(scroll)
+                .setTitle(activity.ui("transcript.title")).setView(content)
                 .setPositiveButton(activity.ui("common.close"), null).create();
         if (secureTranscript && dialog.getWindow() != null) {
             dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
@@ -985,7 +1175,11 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         transcriptDialog = dialog;
         dialog.setOnDismissListener(ignored -> {
             if (transcriptDialog == dialog) {
-                transcriptText = null;
+                main.removeCallbacks(refreshTranscriptRows);
+                transcriptRefreshPending = false;
+                transcriptStructureChanged = false;
+                transcriptRows = null;
+                transcriptSnapshot = List.of();
                 transcriptDialog = null;
             }
         });
@@ -998,21 +1192,16 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         cues.clear();
         untranslatedCount = 0;
         timeline.rebuild();
-        refreshTranscript();
+        refreshTranscript(true);
     }
 
-    private void refreshTranscript() {
+    private void refreshTranscript(boolean structureChanged) {
         outputTarget = Long.MIN_VALUE;
-        if (transcriptText == null) return;
-        StringBuilder lines = new StringBuilder();
-        for (TranscriptCue cue : cues) {
-            long seconds = cue.startMs / 1000;
-            lines.append(String.format(java.util.Locale.ROOT, "%d:%02d  ", seconds / 60, seconds % 60))
-                    .append(cue.sourceText).append('\n');
-            if (cue.hasTranslation() && !cue.sourceText.equals(cue.targetText)) lines.append(cue.targetText).append('\n');
-            lines.append('\n');
-        }
-        transcriptText.setText(lines.length() == 0 ? activity.ui("player.stream_transcript_empty") : lines.toString());
+        if (transcriptRows == null) return;
+        transcriptStructureChanged |= structureChanged;
+        if (transcriptRefreshPending) return;
+        transcriptRefreshPending = true;
+        main.post(refreshTranscriptRows);
     }
 
     void close() {
@@ -1022,6 +1211,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         finishPreload(false);
         releasePlaybackPreview();
         invalidateWork();
+        recognition.releaseCachedModel(() -> {});
         if (player != null) player.removeListener(this);
         bufferedVoice.close();
         if (speech != null) speech.close();

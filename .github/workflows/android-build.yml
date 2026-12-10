@@ -54,7 +54,7 @@ jobs:
       - name: Build, unit tests and lint
         run: >-
           ./gradlew --no-daemon --stacktrace
-          :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+          :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:lintRelease
       - name: Verify native libraries are packaged in the standard APK
         run: |
           apk="app/build/outputs/apk/debug/app-debug.apk"

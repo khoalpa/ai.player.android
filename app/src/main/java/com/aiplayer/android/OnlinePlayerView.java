@@ -54,6 +54,7 @@ final class OnlinePlayerView extends FrameLayout implements Player.Listener {
     private final ImageButton play;
     private final ImageButton forward;
     private final ImageButton fullscreen;
+    private final View topBar;
     private final LinearLayout feedback;
     private final TextView message;
     private final ProgressBar loading;
@@ -99,6 +100,7 @@ final class OnlinePlayerView extends FrameLayout implements Player.Listener {
         addView(overlay, new LayoutParams(-1, -1));
 
         LinearLayout top = row();
+        topBar = top;
         ImageButton backButton = icon(R.drawable.ic_navigation_back, "common.back", back);
         ImageButton more = icon(R.drawable.ic_control_settings, "player.stream_options", () -> {});
         more.setOnClickListener(this::showMenu);
@@ -118,6 +120,10 @@ final class OnlinePlayerView extends FrameLayout implements Player.Listener {
         statusSlot.addView(sourceHeader, new LayoutParams(-1, -2, Gravity.CENTER));
         top.addView(statusSlot, statusSpace);
         overlay.addView(top, band(Gravity.TOP));
+        PlaybackLanguageLabel languageLabel = captions.languageLabel();
+        addView(languageLabel, languageLabel.overlayLayout());
+        top.addOnLayoutChangeListener((view, left, topEdge, right, bottomEdge,
+                oldLeft, oldTop, oldRight, oldBottom) -> positionLanguageLabel());
 
         transport = row();
         rewind = icon(R.drawable.ic_player_rewind, "player.stream_rewind",
@@ -314,6 +320,7 @@ final class OnlinePlayerView extends FrameLayout implements Player.Listener {
     }
 
     private void updateControls() {
+        captions.updateLanguageVisibility();
         boolean busy = failure == null && (connecting || player.getPlaybackState() == Player.STATE_BUFFERING);
         boolean seekable = canSeek() && !connecting && failure == null;
         timeline.setVisibility(seekable ? VISIBLE : GONE);
@@ -396,7 +403,12 @@ final class OnlinePlayerView extends FrameLayout implements Player.Listener {
 
     private void setControlsVisible(boolean visible) {
         chrome.setVisibility(visible ? VISIBLE : GONE);
+        positionLanguageLabel();
         updateCaptionClearance();
+    }
+
+    private void positionLanguageLabel() {
+        captions.languageLabel().setTranslationY(chromeVisible() ? topBar.getHeight() : 0);
     }
 
     private void updateCaptionClearance() {

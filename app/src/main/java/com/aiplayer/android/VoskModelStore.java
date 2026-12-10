@@ -504,6 +504,7 @@ final class VoskModelStore {
             else callback.onReady(model, source);
         } catch (Exception | LinkageError ex) {
             if (callback.isCancelled()) return;
+            if (ex instanceof LinkageError) android.util.Log.w("VoskModelStore", "Vosk runtime initialization failed", ex);
             String failure = UiText.label("models.vosk_open_failed", "detail", ex.toString());
             loadErrors.put(assetName, failure);
             callback.onError(failure);

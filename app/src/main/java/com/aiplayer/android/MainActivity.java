@@ -261,6 +261,7 @@ public final class MainActivity extends ComponentActivity {
     private boolean restoringTelegram;
     private SavedVideosDialog savedVideosDialog;
     private LinearLayout chrome, actions, shortcuts, transcriptPanel;
+    private PlaybackLanguageLabel playbackLanguages;
     private View empty;
     private ProgressBar progress;
     private TextView progressLabel;
@@ -452,6 +453,10 @@ public final class MainActivity extends ComponentActivity {
                 }
                 if (ui(DECODER_RECLAIMED_KEY).contentEquals(status.getText())) showStatus("");
             }
+
+            @Override public void onEvents(@NonNull Player source, @NonNull Player.Events events) {
+                updatePlaybackLanguages();
+            }
         });
         updateControls(null);
         if (session.videoUri() != null && (!"file".equals(session.videoUri().getScheme())
@@ -637,6 +642,8 @@ public final class MainActivity extends ComponentActivity {
         view.setControllerShowTimeoutMs(0);
         view.setControllerHideOnTouch(false);
         surface.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        playbackLanguages = new PlaybackLanguageLabel(this, settings);
+        surface.addView(playbackLanguages, playbackLanguages.overlayLayout());
 
         if (home != null) home.close();
         home = new PlayerHomeView(this, settings, this::showVideoSources,
@@ -2022,7 +2029,7 @@ public final class MainActivity extends ComponentActivity {
         webVideoPlayer = dialog;
         webVideoCaptions = captions;
         PlayerAppearance.showDialog(dialog, settings);
-        captions.start(() -> sources.createMediaSource(item), initialPosition, stream::play);
+        captions.start(() -> sources.createMediaSource(item), initialPosition, true, stream::play);
     }
 
     private void expandOnlinePlayer(android.app.Dialog dialog, FrameLayout host, OnlinePlayerView view) {
@@ -6581,6 +6588,10 @@ public final class MainActivity extends ComponentActivity {
         Spinner prebuffer = selection(prebufferForm, ui("player.buffer_before_play"), durations,
                 seconds.indexOf(settings.captionPrebufferSeconds));
         styleLanguagePicker(prebuffer);
+        Spinner memoryMode = selection(prebufferForm, ui("player.streaming_memory"),
+                List.of(ui("player.streaming_memory_auto"), ui("player.streaming_memory_quality")),
+                settings.conserveStreamingMemory ? 0 : 1);
+        styleLanguagePicker(memoryMode);
         TextView wholeVideoHint = new TextView(this);
         wholeVideoHint.setText(getString(R.string.text_two_lines,
                 ui("player.buffer_whole_video_hint"), ui("player.buffer_whole_video_requires_duration")));
@@ -6608,6 +6619,7 @@ public final class MainActivity extends ComponentActivity {
             settings.subtitleBackground = backgrounds[background.getSelectedItemPosition()];
             settings.subtitleOpacity = opacity.getProgress() * opacityStep;
             settings.captionPrebufferSeconds = seconds.get(prebuffer.getSelectedItemPosition());
+            settings.conserveStreamingMemory = memoryMode.getSelectedItemPosition() == 0;
             if (settings.automaticCaptionBuffer != automatic.isChecked()) {
                 settings.automaticCaptionBuffer = automatic.isChecked();
                 skippedSubtitleMode = false;
@@ -6634,6 +6646,7 @@ public final class MainActivity extends ComponentActivity {
                 || background.getSelectedItemPosition() != settings.subtitleBackground.ordinal()
                 || opacity.getProgress() * opacityStep != settings.subtitleOpacity
                 || automatic.isChecked() != settings.automaticCaptionBuffer
+                || (memoryMode.getSelectedItemPosition() == 0) != settings.conserveStreamingMemory
                 || seconds.get(prebuffer.getSelectedItemPosition()) != settings.captionPrebufferSeconds;
         languageSettingsChanged = changed;
         Runnable refresh = () -> {
@@ -6648,7 +6661,7 @@ public final class MainActivity extends ComponentActivity {
             prebufferForm.setVisibility(checked ? View.VISIBLE : View.GONE);
             refresh.run();
         });
-        watchSettingsSelection(refresh, source, target, size, color, background, prebuffer);
+        watchSettingsSelection(refresh, source, target, size, color, background, prebuffer, memoryMode);
         opacity.setTag(refresh);
         refresh.run();
     }
@@ -9213,10 +9226,23 @@ public final class MainActivity extends ComponentActivity {
         }
         playerView.setVisibility(hasVideo ? View.VISIBLE : View.INVISIBLE);
         fitPortraitVideo();
+        updatePlaybackLanguages();
         shortcuts.setVisibility(hasVideo && visible ? View.VISIBLE : View.GONE);
         actions.setVisibility(hasVideo && visible && !session.busy
                 ? View.VISIBLE : View.GONE);
         refreshStatusVisibility();
+    }
+
+    private void updatePlaybackLanguages() {
+        if (hasVideo) {
+            String source = session.sourceLanguage;
+            if (source == null || "auto".equals(source)) {
+                source = captionSourceLanguage(bufferedAudioTrack());
+            }
+            String target = session.targetLanguage == null ? settings.targetLanguage : session.targetLanguage;
+            playbackLanguages.setLanguages(source, target);
+        }
+        playbackLanguages.updateVisibility(player, hasVideo, waitingForCaptionBuffer);
     }
 
     private void updateTranslationNoticeVisibility() {
@@ -9425,6 +9451,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void sync() {
         if (destroyed || seekingPlayback) return;
+        updatePlaybackLanguages();
         if (!hasVideo) {
             if (captionBufferNoticeRow != null) captionBufferNoticeRow.setVisibility(View.GONE);
             return;

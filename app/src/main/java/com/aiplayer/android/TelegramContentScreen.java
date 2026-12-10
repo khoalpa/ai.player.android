@@ -1703,8 +1703,25 @@ final class TelegramContentScreen {
 
             Runnable cancel;
             TelegramSessionClient.VideoStream stream;
+            private volatile int loadAttempt;
+
+            void savePosition() {
+                if (player.getCurrentMediaItem() != null) {
+                    playbackPositions.put(link.url.toString(), player.getCurrentPosition());
+                }
+            }
+
+            void cancelLoad() {
+                loadAttempt++;
+                if (cancel != null) {
+                    cancel.run();
+                    cancel = null;
+                }
+                closeStream();
+            }
 
             void load() {
+                cancelLoad();
                 status.removeAllViews();
                 surface.connecting();
                 if (file != null) {
@@ -1720,8 +1737,9 @@ final class TelegramContentScreen {
             }
 
             void openTelegramStream(TelegramSessionClient client) {
+                int attempt = loadAttempt;
                 client.openMessageVideoStream(link.url.toString(), new TelegramSessionClient.VideoStreamResult() {
-                    @Override public boolean isCancelled() { return playback != inline; }
+                    @Override public boolean isCancelled() { return playback != inline || attempt != loadAttempt; }
 
                     @Override public void opened(TelegramSessionClient.VideoStream source) {
                         if (isCancelled() || session.get() != client || !connected()) {
@@ -1732,7 +1750,8 @@ final class TelegramContentScreen {
                         var item = androidx.media3.common.MediaItem.fromUri("telegram-video://post");
                         var factory = new androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(
                                 source.dataSourceFactory());
-                        startPlayback(() -> factory.createMediaSource(item));
+                        // TDLib tracks the download offset and limit once per file.
+                        startPlayback(() -> factory.createMediaSource(item), false);
                     }
 
                     @Override public void finished(String path, String error) {
@@ -1748,13 +1767,9 @@ final class TelegramContentScreen {
                         failure.accept(activity.ui("telegram.sign_in_required"));
                         return;
                     }
-                    playbackPositions.put(link.url.toString(), player.getCurrentPosition());
+                    savePosition();
                     player.stop();
-                    closeStream();
-                    if (cancel != null) {
-                        cancel.run();
-                        cancel = null;
-                    }
+                    cancelLoad();
                     status.removeAllViews();
                     java.util.concurrent.atomic.AtomicReference<TelegramSessionClient.VideoStream> exportStream =
                             new java.util.concurrent.atomic.AtomicReference<>();
@@ -1795,8 +1810,10 @@ final class TelegramContentScreen {
             }
 
             void prepareTelegramFile(TelegramSessionClient client) {
+                cancelLoad();
+                int attempt = loadAttempt;
                 TelegramSessionClient.MessageVideoResult transfer = new TelegramSessionClient.MessageVideoResult() {
-                    @Override public boolean isCancelled() { return playback != inline; }
+                    @Override public boolean isCancelled() { return playback != inline || attempt != loadAttempt; }
 
                     @Override public void progress(long bytes, long total) {
                         if (isCancelled() || total <= 0) return;
@@ -1827,13 +1844,17 @@ final class TelegramContentScreen {
             void open(android.net.Uri uri) {
                 var item = androidx.media3.common.MediaItem.fromUri(uri);
                 var factory = new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(activity);
-                startPlayback(() -> factory.createMediaSource(item));
+                startPlayback(() -> factory.createMediaSource(item), true);
             }
 
-            void startPlayback(java.util.function.Supplier<androidx.media3.exoplayer.source.MediaSource> source) {
-                captions.start(source, playbackPositions.getOrDefault(link.url.toString(), 0L), () ->
+            void startPlayback(java.util.function.Supplier<androidx.media3.exoplayer.source.MediaSource> source,
+                               boolean allowConcurrentReads) {
+                int attempt = loadAttempt;
+                captions.start(source, playbackPositions.getOrDefault(link.url.toString(), 0L), allowConcurrentReads, () ->
                         layout.post(() -> {
-                            if (playback == inline && inline.visible() && !reading) player.play();
+                            if (playback == inline && attempt == loadAttempt && inline.visible() && !reading) {
+                                player.play();
+                            }
                         }));
             }
 
@@ -1860,12 +1881,16 @@ final class TelegramContentScreen {
             @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
                 if (playback != inline) return;
                 boolean streaming = stream != null;
-                closeStream();
+                savePosition();
+                cancelLoad();
                 failure(activity.ui("telegram.viewer_failed"));
                 TelegramSessionClient client = session.get();
                 if (streaming && client != null && connected()) {
                     action(status, activity.ui("telegram.buffer_full_video"), () -> {
-                        playbackPositions.put(link.url.toString(), player.getCurrentPosition());
+                        if (session.get() != client || !connected()) {
+                            failure(activity.ui("telegram.connect_to_prepare"));
+                            return;
+                        }
                         status.removeAllViews();
                         surface.connecting();
                         prepareTelegramFile(client);
@@ -1878,12 +1903,9 @@ final class TelegramContentScreen {
         surface.action("export.title", media::export);
         inline.pause = player::pause;
         inline.release = () -> {
-            if (player.getCurrentMediaItem() != null) {
-                playbackPositions.put(link.url.toString(), player.getCurrentPosition());
-            }
-            media.closeStream();
+            media.savePosition();
+            media.cancelLoad();
             captions.close();
-            if (media.cancel != null) media.cancel.run();
             surface.release();
             player.release();
             if (addedSecureFlag) playbackWindow.clearFlags(secureFlag);
@@ -2564,11 +2586,13 @@ final class TelegramContentScreen {
             client.downloadPreview(fileId, file -> {
                 if (!valid(request) || session.get() != client || !connected()) return;
                 jobs.add(network.submit(() -> {
-                    try {
-                        byte[] bytes = java.nio.file.Files.readAllBytes(file.toPath());
-                        displayImage(image, decodePreview(bytes), request, mediaAction == null);
-                    } catch (java.io.IOException ignored) {
-                        // The cached preview may have been removed.
+                    if (!valid(request) || file.length() > MAX_PREVIEW_BYTES) return;
+                    BitmapFactory.Options options = new BitmapFactory.Options();
+                    options.inJustDecodeBounds = true;
+                    BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+                    if (preparePreviewDecode(options)) {
+                        displayImage(image, BitmapFactory.decodeFile(file.getAbsolutePath(), options),
+                                request, mediaAction == null);
                     }
                 }));
             });
@@ -2588,17 +2612,25 @@ final class TelegramContentScreen {
         }
     }
 
+    private static final int MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
+
     private static Bitmap decodePreview(byte[] bytes) {
-        if (bytes.length > 2 * 1024 * 1024) return null;
+        if (bytes.length > MAX_PREVIEW_BYTES) return null;
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+        return preparePreviewDecode(options)
+                ? BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options) : null;
+    }
+
+    private static boolean preparePreviewDecode(BitmapFactory.Options options) {
+        if (options.outWidth <= 0 || options.outHeight <= 0) return false;
         options.inJustDecodeBounds = false;
         options.inSampleSize = 1;
         while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 1280) {
             options.inSampleSize *= 2;
         }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+        return true;
     }
 
     private void displayImage(ImageView image, Bitmap bitmap, int request, boolean expandable) {

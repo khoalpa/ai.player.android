@@ -28,7 +28,6 @@ final class SavedVideosDialog {
     private final PlaybackSessionStore sessions;
     private final AppSettings settings;
     private final ExecutorService metadata = Executors.newSingleThreadExecutor();
-    private final LruCache<File, Preview> previews = new LruCache<>(32);
     private AlertDialog dialog;
 
     SavedVideosDialog(MainActivity activity, SavedVideoStore videos, PlaybackSessionStore sessions,
@@ -41,6 +40,7 @@ final class SavedVideosDialog {
 
     void show(Consumer<File> open, Predicate<File> delete, Uri current, long position, boolean inUse,
               boolean bySize, Runnable dismissed) {
+        LruCache<File, Preview> previews = new LruCache<>(32);
         ListView list = new ListView(activity);
         list.setDividerHeight(dp(PlayerAppearance.CONTROL_GAP_DP));
         TextView empty = new TextView(activity);
@@ -113,10 +113,11 @@ final class SavedVideosDialog {
                     Preview preview = previews.get(file);
                     if (preview == null) {
                         preview = readPreview(file);
-                        if (file.isFile()) previews.put(file, preview);
                     }
                     Preview result = preview;
                     activity.runOnUiThread(() -> {
+                        if (!list.isAttachedToWindow() || !file.isFile()) return;
+                        previews.put(file, result);
                         if (file.equals(row.getTag())) row.bind(result, watched, source);
                     });
                 });
@@ -125,7 +126,12 @@ final class SavedVideosDialog {
         };
         list.setAdapter(adapter);
         dialog = new PlayerAppearance.DialogBuilder(activity, settings).setView(content).show();
-        dialog.setOnDismissListener(window -> dismissed.run());
+        dialog.setOnDismissListener(window -> {
+            previews.evictAll();
+            if (dialog == window) dialog = null;
+            list.setAdapter(null);
+            dismissed.run();
+        });
         android.view.Window window = dialog.getWindow();
         window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(
                 PlayerAppearance.color(activity, android.R.attr.colorBackground)));
