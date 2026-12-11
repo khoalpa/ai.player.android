@@ -455,7 +455,7 @@ final class VideoSession {
     }
 
     private void generate(int track, String language, String model, VideoTaskCheckpoint saved) {
-        if (OfflineModels.pending(models.recognition)) {
+        if (!MlKitSpeech.isKey(model) && OfflineModels.pending(models.recognition)) {
             changed.accept(UiText.label("task.asr_model_busy"));
             return;
         }
@@ -463,8 +463,10 @@ final class VideoSession {
         int request = revision;
         busy = true;
         runningTask = Task.TRANSCRIPT;
-        taskTiming.start("Nạp model Vosk");
-        startModel(VoskModelStore.modelName(model));
+        String modelName = MlKitSpeech.isKey(model)
+                ? UiText.label("models.mlkit_asr") : VoskModelStore.modelName(model);
+        taskTiming.start(UiText.label("task.asr_preparing"));
+        startModel(modelName);
         taskCheckpoint = saved != null ? saved : new VideoTaskCheckpoint(video, videoIdentity,
                 videoName, language, null, model, track, false, false);
         recognizedAudioMs = taskCheckpoint.audioPosition();
@@ -475,7 +477,7 @@ final class VideoSession {
         analysisTranslationTotal = 0;
         finishedQwenResponse = null;
         taskError = "";
-        taskTiming.identify(UiText.label("transcript.create") + " · " + VoskModelStore.modelName(model)
+        taskTiming.identify(UiText.label("transcript.create") + " · " + modelName
                 + " · CPU\n" + UiText.label("settings.language") + " · " + language);
         timedTranslationTarget = null;
         changed.accept(UiText.label("task.asr_preparing"));
@@ -489,7 +491,8 @@ final class VideoSession {
                            VideoTaskCheckpoint recovery) {
         long start = recovery.audioPosition();
         List<TranscriptCue> prefix = new ArrayList<>(recovery.recognized);
-        generator.generate(input, track, model, start, Long.MAX_VALUE, new OriginalAudioCaptionGenerator.Callback() {
+        boolean mlKit = MlKitSpeech.isKey(model);
+        OriginalAudioCaptionGenerator.Callback callback = new OriginalAudioCaptionGenerator.Callback() {
             @Override
             public boolean isCancelled() {
                 return request != revision;
@@ -537,12 +540,32 @@ final class VideoSession {
 
             @Override
             public void onFinished(List<TranscriptCue> result, String status) {
+                if (mlKit && result.isEmpty()) {
+                    onFailed(status);
+                    return;
+                }
                 finish(result, status, true);
             }
 
             @Override
             public void onFailed(String status) {
-                finish(java.util.Collections.emptyList(), status, false);
+                if (!mlKit) {
+                    finish(java.util.Collections.emptyList(), status, false);
+                    return;
+                }
+                main.post(() -> {
+                    if (isCancelled()) return;
+                    List<String> installed = models.vosk.availableModelKeys(language);
+                    if (installed.isEmpty() || OfflineModels.pending(models.recognition)) {
+                        finish(java.util.Collections.emptyList(), status, false);
+                        return;
+                    }
+                    String fallback = installed.get(0);
+                    generate(track, language, fallback, null);
+                    if (busy && runningTask == Task.TRANSCRIPT) {
+                        changed.accept(UiText.label("models.mlkit_asr_fallback"));
+                    }
+                });
             }
 
             private void finish(List<TranscriptCue> tail, String status, boolean success) {
@@ -553,7 +576,7 @@ final class VideoSession {
                     if (success) result.addAll(prefix);
                     result.addAll(tail);
                     if (!result.isEmpty()) finishedTask = Task.TRANSCRIPT;
-                    String origin = VoskModelStore.modelName(model);
+                    String origin = mlKit ? "ML Kit" : VoskModelStore.modelName(model);
                     List<TranscriptCue> recognized = new ArrayList<>(result.size());
                     if (key != null) {
                         for (TranscriptCue cue : result) recognized.add(cue.copy());
@@ -563,7 +586,12 @@ final class VideoSession {
                     }
                 });
             }
-        });
+        };
+        if (mlKit) {
+            MlKitSpeech.start(context, generator, input, track, language, models.downloads.wifiOnly(), callback);
+        } else {
+            generator.generate(input, track, model, start, Long.MAX_VALUE, callback);
+        }
     }
 
     void load(Uri uri, String language) {

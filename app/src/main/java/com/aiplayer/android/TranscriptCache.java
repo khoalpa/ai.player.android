@@ -29,8 +29,9 @@ final class TranscriptCache {
     static String keyForIdentity(String identity, String language) {
         if (identity == null) return null;
         try {
+            String version = MlKitSpeech.isKey(language) ? "speech-beta1" : VoskModelStore.modelVersion(language);
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(
-                    ("2\n" + identity + "\n" + language + "\n" + VoskModelStore.modelVersion(language))
+                    ("2\n" + identity + "\n" + language + "\n" + version)
                             .getBytes(StandardCharsets.UTF_8));
             StringBuilder key = new StringBuilder(digest.length * 2);
             for (byte value : digest) {
@@ -94,6 +95,7 @@ final class TranscriptCache {
         String large = VoskModelStore.largeModelKey(language);
         java.util.Set<String> models = new java.util.LinkedHashSet<>(java.util.Arrays.asList(language, large));
         models.addAll(availableModels);
+        models.add(MlKitSpeech.key(language));
         for (String model : models) {
             if (model == null) continue;
             String key = keyForIdentity(identity, model);

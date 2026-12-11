@@ -1,0 +1,9 @@
+Set-Location 'D:\project\ai.player.android'
+
+Copy-Item .\app\release\app-release.apk .\app-standalone-release.apk
+
+.\scripts\new-standalone-update-manifest.ps1 `
+  -ApkPath .\app-standalone-release.apk `
+  -BuildToolsPath "$env:LOCALAPPDATA\Android\Sdk\build-tools\36.0.0"
+
+Get-Content .\update.json

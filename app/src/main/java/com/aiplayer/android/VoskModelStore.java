@@ -521,6 +521,10 @@ final class VoskModelStore {
         return url.substring(url.lastIndexOf('/') + 1);
     }
 
+    static boolean catalogDownloadSupported(String key, long archiveBytes) {
+        return key != null && archiveBytes <= specFor(key).maxExpandedBytes;
+    }
+
     ModelExport exportModel(String language) throws IOException {
         return ModelExport.vosk(downloadPackage(language), readableModelDir(modelKey(language)));
     }

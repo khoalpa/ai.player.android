@@ -223,6 +223,15 @@ final class OriginalAudioCaptionGenerator {
         }
     }
 
+    long decodeForMlKit(Uri videoUri, int track, Callback callback, PcmOutput output) throws java.io.IOException {
+        return decode(videoUri, track, new PcmRecognition(output), null, null, callback,
+                new Timing(), 0, Long.MAX_VALUE);
+    }
+
+    interface PcmOutput {
+        void write(byte[] pcm, int size, int rate, long timeUs) throws java.io.IOException;
+    }
+
     private void recognize(Uri videoUri, int audioTrack, Model model, Callback callback,
                            Timing timing, String modelSource, long startMs, long stopMs) {
         long started = SystemClock.elapsedRealtimeNanos();
@@ -230,31 +239,10 @@ final class OriginalAudioCaptionGenerator {
         String outcome = "error";
         List<TranscriptCue> cues = new ArrayList<>();
         SpokenSentences sentences = new SpokenSentences(cues);
-        MediaExtractor extractor = new MediaExtractor();
-        MediaCodec decoder = null;
         PcmRecognition recognition = new PcmRecognition(model);
         try {
-            extractor.setDataSource(context, videoUri, null);
-            MediaFormat audioFormat = extractor.getTrackFormat(audioTrack);
-            String mime = audioFormat.getString(MediaFormat.KEY_MIME);
-            if (mime == null || !mime.startsWith("audio/")) {
-                callback.onFailed(UiText.label("task.asr_no_audio"));
-                return;
-            }
-            int channelCount = audioFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)
-                    ? Math.max(1, audioFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
-                    : 1;
-            extractor.selectTrack(audioTrack);
-            if (startMs > 0) extractor.seekTo(startMs * 1_000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
-            decoder = MediaCodec.createDecoderByType(mime);
-            decoder.configure(audioFormat, null, null, 0);
-            decoder.start();
-
-            timing.codec += SystemClock.elapsedRealtimeNanos() - started;
-            long durationMs = audioFormat.containsKey(MediaFormat.KEY_DURATION)
-                    ? audioFormat.getLong(MediaFormat.KEY_DURATION) / 1_000L : 0;
-            long endMs = decodeAndRecognize(extractor, decoder, recognition, sentences, cues, callback,
-                    channelCount, durationMs, timing, startMs, stopMs);
+            long endMs = decode(videoUri, audioTrack, recognition, sentences, cues, callback,
+                    timing, startMs, stopMs);
             if (callback.isCancelled() || Thread.currentThread().isInterrupted()) {
                 outcome = "cancelled";
                 return;
@@ -273,15 +261,7 @@ final class OriginalAudioCaptionGenerator {
         } catch (Exception ex) {
             callback.onFailed(UiText.label("task.asr_failed", "detail", ex.getMessage()));
         } finally {
-            if (decoder != null) {
-                try {
-                    decoder.stop();
-                } catch (Exception ignored) {
-                }
-                decoder.release();
-            }
             recognition.close();
-            extractor.release();
             Log.i("TranscriptTiming", "outcome=" + outcome + " model=" + modelSource
                     + " modelMs=" + modelTime / 1_000_000L
                     + " codecMs=" + timing.codec / 1_000_000L
@@ -290,6 +270,45 @@ final class OriginalAudioCaptionGenerator {
                     + " firstCueMs=" + timing.firstCue
                     + " totalMs=" + (SystemClock.elapsedRealtimeNanos() - timing.start) / 1_000_000L
                     + " audioPositionMs=" + timing.audioMs);
+        }
+    }
+
+    private long decode(Uri videoUri, int audioTrack, PcmRecognition recognition,
+                        SpokenSentences sentences, List<TranscriptCue> cues, Callback callback,
+                        Timing timing, long startMs, long stopMs) throws java.io.IOException {
+        long started = SystemClock.elapsedRealtimeNanos();
+        MediaExtractor extractor = new MediaExtractor();
+        MediaCodec decoder = null;
+        try {
+            extractor.setDataSource(context, videoUri, null);
+            MediaFormat audioFormat = extractor.getTrackFormat(audioTrack);
+            String mime = audioFormat.getString(MediaFormat.KEY_MIME);
+            if (mime == null || !mime.startsWith("audio/")) {
+                throw new java.io.IOException(UiText.label("task.asr_no_audio"));
+            }
+            int channelCount = audioFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)
+                    ? Math.max(1, audioFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
+                    : 1;
+            extractor.selectTrack(audioTrack);
+            if (startMs > 0) extractor.seekTo(startMs * 1_000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+            decoder = MediaCodec.createDecoderByType(mime);
+            decoder.configure(audioFormat, null, null, 0);
+            decoder.start();
+
+            timing.codec += SystemClock.elapsedRealtimeNanos() - started;
+            long durationMs = audioFormat.containsKey(MediaFormat.KEY_DURATION)
+                    ? audioFormat.getLong(MediaFormat.KEY_DURATION) / 1_000L : 0;
+            return decodeAndRecognize(extractor, decoder, recognition, sentences, cues, callback,
+                    channelCount, durationMs, timing, startMs, stopMs);
+        } finally {
+            if (decoder != null) {
+                try {
+                    decoder.stop();
+                } catch (Exception ignored) {
+                }
+                decoder.release();
+            }
+            extractor.release();
         }
     }
 
@@ -345,7 +364,7 @@ final class OriginalAudioCaptionGenerator {
                 ByteBuffer outputBuffer = decoder.getOutputBuffer(outputIndex);
                 if (outputBuffer != null && info.size > 0
                         && (startMs == 0 || info.presentationTimeUs / 1_000L >= startMs)) {
-                    if (recognition.recognizer == null) {
+                    if (recognition.sampleRate == 0) {
                         MediaFormat outputFormat = decoder.getOutputFormat();
                         recognition.configure(outputFormat);
                         channelCount = outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
@@ -362,9 +381,15 @@ final class OriginalAudioCaptionGenerator {
                         outputBuffer.get(pcm, 0, pcmSize);
                     }
                     timing.pcm += SystemClock.elapsedRealtimeNanos() - started;
-                    recognition.timestamps.append(info.presentationTimeUs, pcmSize / 2, recognition.sampleRate);
+
                     lastTimeMs = Math.max(lastTimeMs, info.presentationTimeUs / 1000L
                             + (pcmSize / 2) * 1000L / recognition.sampleRate);
+                    if (recognition.output != null) {
+                        recognition.output.write(pcm, pcmSize, recognition.sampleRate, info.presentationTimeUs);
+                        decoder.releaseOutputBuffer(outputIndex, false);
+                        outputDone = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+                        continue;
+                    }
                     if (lastTimeMs - lastStatusMs >= 5000L) {
                         long now = SystemClock.elapsedRealtime();
                         callback.onAudioProgress(lastTimeMs, durationMs, lastTimeMs - lastStatusMs,
@@ -375,6 +400,7 @@ final class OriginalAudioCaptionGenerator {
                     }
                     timing.audioMs = lastTimeMs;
                     started = SystemClock.elapsedRealtimeNanos();
+                    recognition.timestamps.append(info.presentationTimeUs, pcmSize / 2, recognition.sampleRate);
                     if (recognition.recognizer.acceptWaveForm(pcm, pcmSize)) {
                         addResult(sentences, recognition.recognizer.getResult(), lastTimeMs, recognition.timestamps);
                         recordFirstCue(cues, timing);
@@ -405,12 +431,19 @@ final class OriginalAudioCaptionGenerator {
 
     private static final class PcmRecognition {
         private final Model model;
+        private final PcmOutput output;
         private Recognizer recognizer;
         private int sampleRate;
         private final AudioTimestampMap timestamps = new AudioTimestampMap();
 
         PcmRecognition(Model model) {
             this.model = model;
+            this.output = null;
+        }
+
+        PcmRecognition(PcmOutput output) {
+            this.model = null;
+            this.output = output;
         }
 
         void configure(MediaFormat format) throws java.io.IOException {
@@ -422,12 +455,12 @@ final class OriginalAudioCaptionGenerator {
                     != android.media.AudioFormat.ENCODING_PCM_16BIT) {
                 throw new java.io.IOException("Unsupported PCM encoding");
             }
-            if (recognizer != null && rate != sampleRate) {
+            if (sampleRate != 0 && rate != sampleRate) {
                 throw new java.io.IOException("PCM sample rate changed during recognition");
             }
-            if (recognizer == null) {
+            sampleRate = rate;
+            if (output == null && recognizer == null) {
                 recognizer = new Recognizer(model, rate);
-                sampleRate = rate;
                 recognizer.setWords(true);
             }
         }

@@ -32,6 +32,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import com.google.android.gms.tasks.Task;
+import com.google.android.gms.tasks.Tasks;
 import java.io.File;
 import java.net.URI;
 import java.util.ArrayList;
@@ -49,6 +51,7 @@ import org.json.JSONObject;
 
 final class TelegramContentScreen {
     private static final int HISTORY_LIMIT = 25;
+    private static final long NEARBY_TRANSLATION_DELAY_MS = 350;
     private final MainActivity activity;
     private final AppSettings settings;
     private final SavedVideoStore store;
@@ -88,6 +91,16 @@ final class TelegramContentScreen {
     private String pendingPost;
     private int pendingPostOffset;
     private final Map<String, View> postCards = new LinkedHashMap<>();
+    private final Map<View, PostTranslationControls> translationControls = new LinkedHashMap<>();
+    private final java.util.Deque<PostTranslationControls> nearbyTranslations = new java.util.ArrayDeque<>(2);
+    private final Runnable selectNearbyTranslations = this::selectNearbyTranslations;
+    private int scrollDirection = 1;
+    private int translationViewport;
+    private int requestedTranslations;
+    private boolean checkingNearbyModel;
+    private PostTranslationControls prefetchingPost;
+    private String prefetchingSource;
+    private Task<String> prefetchingTranslation;
     private final java.util.Set<String> detectingPostLanguages = new java.util.HashSet<>();
     private final java.util.Set<String> translatedPosts = new java.util.HashSet<>();
     private final java.util.Set<String> expandedPosts = new java.util.HashSet<>();
@@ -586,6 +599,11 @@ final class TelegramContentScreen {
         ScrollView scroll = new ScrollView(activity) {
             private float touchStart;
 
+            @Override public void onWindowFocusChanged(boolean hasWindowFocus) {
+                super.onWindowFocusChanged(hasWindowFocus);
+                if (contentScroll == this) scheduleNearbyTranslations();
+            }
+
             @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
                 if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
                     touchStart = event.getY();
@@ -601,6 +619,10 @@ final class TelegramContentScreen {
         };
         contentScroll = scroll;
         scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> {
+            if (y != oldY) {
+                scrollDirection = y > oldY ? 1 : -1;
+                scheduleNearbyTranslations();
+            }
             if (y > oldY && pendingPost == null && pendingScroll < 0 && loadNearEnd != null) {
                 loadNearEnd.run();
             }
@@ -634,13 +656,17 @@ final class TelegramContentScreen {
                     scroll.scrollTo(0, target);
                     pendingPost = null;
                     pendingScroll = -1;
+                    scheduleNearbyTranslations();
                 }
                 return;
             }
             if (pendingScroll < 0) return;
             int target = pendingScroll;
             scroll.scrollTo(0, target);
-            if (scroll.getScrollY() == target) pendingScroll = -1;
+            if (scroll.getScrollY() == target) {
+                pendingScroll = -1;
+                scheduleNearbyTranslations();
+            }
         });
         layout.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
@@ -1375,6 +1401,7 @@ final class TelegramContentScreen {
                     label(card, activity.ui("telegram.save_restricted"));
                 }
                 if (!post.text.isEmpty()) postText(card, post, translation);
+                if (translation != null) translationControls.put(card, translation);
                 if (!post.attachment.isEmpty() && !activity.ui("telegram.photo").equals(post.attachment)) {
                     label(card, post.attachment);
                 } else if (!post.video && post.text.isEmpty() && post.image.isEmpty()
@@ -1387,6 +1414,80 @@ final class TelegramContentScreen {
         }
         if (shown == 0) label(body, activity.ui("telegram.no_posts"));
         else if (accountPost && !hasVideo) label(body, activity.ui("telegram.no_video"));
+        scheduleNearbyTranslations();
+    }
+
+    private void scheduleNearbyTranslations() {
+        translationViewport++;
+        nearbyTranslations.clear();
+        if (contentScroll == null) return;
+        contentScroll.removeCallbacks(selectNearbyTranslations);
+        if (contentScroll.hasWindowFocus()) {
+            contentScroll.postDelayed(selectNearbyTranslations, NEARBY_TRANSLATION_DELAY_MS);
+        }
+    }
+
+    private void selectNearbyTranslations() {
+        ScrollView scroll = contentScroll;
+        if (scroll == null || !scroll.hasWindowFocus() || pendingPost != null || pendingScroll >= 0) return;
+        List<View> cards = new ArrayList<>();
+        int top = scroll.getScrollY();
+        int bottom = top + scroll.getHeight();
+        int midpoint = top + scroll.getHeight() / 2;
+        int anchor = -1;
+        int nearest = Integer.MAX_VALUE;
+        for (View card : postCards.values()) {
+            if (!card.isAttachedToWindow() || card.getHeight() == 0) continue;
+            Rect bounds = postBounds(scroll, card);
+            int distance = Math.max(0, Math.max(bounds.top - midpoint, midpoint - bounds.bottom));
+            if (bounds.bottom > top && bounds.top < bottom && distance < nearest) {
+                nearest = distance;
+                anchor = cards.size();
+            }
+            cards.add(card);
+        }
+        if (anchor < 0) return;
+        enqueueNearbyTranslation(cards, anchor + scrollDirection);
+        enqueueNearbyTranslation(cards, anchor - scrollDirection);
+        translateNextNearbyPost();
+    }
+
+    private void enqueueNearbyTranslation(List<View> cards, int index) {
+        if (index < 0 || index >= cards.size()) return;
+        PostTranslationControls candidate = translationControls.get(cards.get(index));
+        if (candidate != null) nearbyTranslations.add(candidate);
+    }
+
+    private void translateNextNearbyPost() {
+        if (requestedTranslations != 0 || checkingNearbyModel || prefetchingTranslation != null) return;
+        PostTranslationControls candidate = nearbyTranslations.peek();
+        while (candidate != null && !candidate.canPrefetch()) {
+            nearbyTranslations.remove();
+            candidate = nearbyTranslations.peek();
+        }
+        if (candidate == null) return;
+        PostTranslationControls next = candidate;
+        String source = next.source;
+        int viewport = translationViewport;
+        checkingNearbyModel = true;
+        postTranslation.modelsReady(source, next.target).addOnCompleteListener(ready -> {
+            checkingNearbyModel = false;
+            if (viewport == translationViewport && requestedTranslations == 0) {
+                nearbyTranslations.remove();
+                if (ready.isSuccessful() && ready.getResult() && source.equals(next.source) && next.canPrefetch()) {
+                    prefetchingPost = next;
+                    prefetchingSource = source;
+                    prefetchingTranslation = postTranslation.translate(next.post.url, next.post.text, source, next.target);
+                    prefetchingTranslation.addOnCompleteListener(result -> {
+                        prefetchingPost = null;
+                        prefetchingSource = null;
+                        prefetchingTranslation = null;
+                        translateNextNearbyPost();
+                    });
+                }
+            }
+            translateNextNearbyPost();
+        });
     }
 
     private Button addPostMenu(LinearLayout header, TelegramLink link, boolean canShareFile,
@@ -2123,6 +2224,11 @@ final class TelegramContentScreen {
         }
         card.addView(row, new LinearLayout.LayoutParams(-1, -2));
         if (translation != null) {
+            translation.translationError = new TextView(activity);
+            translation.translationError.setText(activity.ui("telegram.translation_failed"));
+            translation.translationError.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            translation.translationError.setVisibility(View.GONE);
+            card.addView(translation.translationError, new LinearLayout.LayoutParams(-1, -2));
             translation.speechStatus = new TextView(activity);
             translation.speechStatus.setVisibility(View.GONE);
             card.addView(translation.speechStatus, new LinearLayout.LayoutParams(-1, -2));
@@ -2246,6 +2352,7 @@ final class TelegramContentScreen {
         private final View card;
         private android.widget.ImageButton voice;
         private TextView speechStatus;
+        private TextView translationError;
         private String speechSource;
         private String selectedSpeechLanguage;
         private boolean showingTranslation;
@@ -2314,6 +2421,7 @@ final class TelegramContentScreen {
                 speechSource = "und".equals(detected) ? null : detected;
                 voice.setEnabled(true);
                 setSource(TelegramPostTranslation.supportedCode(speechSource));
+                if (source != null) scheduleNearbyTranslations();
                 if (post.url.equals(pendingPost)) card.requestLayout();
             });
         }
@@ -2390,6 +2498,8 @@ final class TelegramContentScreen {
         }
 
         private void beginTranslation() {
+            if (busy || !valid(request)) return;
+            translationError.setVisibility(View.GONE);
             if (alreadyInTargetLanguage()) return;
             String cached = postTranslation.cached(post.url, post.text, source, target);
             if (cached != null) {
@@ -2397,28 +2507,52 @@ final class TelegramContentScreen {
                 return;
             }
             showAction(activity.ui("task.translating"), null);
-            postTranslation.modelsReady(source, target).addOnCompleteListener(result -> {
-                if (!valid(request)) return;
-                if (!result.isSuccessful()) {
-                    showAction(activity.ui("telegram.translation_retry"), this::beginTranslation);
-                } else if (result.getResult()) {
-                    translate(false);
-                } else {
-                    showAction(activity.ui("telegram.download_translation_model"), () -> translate(true));
+            requestedTranslations++;
+            Task<String> translation = prefetchingPost == this && source.equals(prefetchingSource)
+                    ? prefetchingTranslation : prepareRequestedTranslation(source);
+            translation.addOnCompleteListener(result -> {
+                requestedTranslations--;
+                if (isCurrentTranslation()) {
+                    if (result.isSuccessful()) showTranslation(result.getResult(), true);
+                    else showTranslationError();
                 }
+                translateNextNearbyPost();
             });
         }
 
-        private void translate(boolean downloadModel) {
-            showAction(downloadModel ? activity.ui("telegram.downloading_and_translating") : activity.ui("task.translating"), null);
-            postTranslation.translate(post.url, post.text, source, target, downloadModel).addOnCompleteListener(result -> {
-                if (!valid(request)) return;
-                if (result.isSuccessful()) {
-                    showTranslation(result.getResult(), true);
-                } else {
-                    showAction(activity.ui("telegram.translation_retry"), this::beginTranslation);
-                }
+        private Task<String> prepareRequestedTranslation(String language) {
+            return postTranslation.modelsReady(language, target).onSuccessTask(ready -> {
+                if (!isCurrentTranslation()) return Tasks.forCanceled();
+                if (ready) return translateRequestedPost(language);
+                showAction(activity.ui("telegram.downloading_translation_model"), null);
+                return postTranslation.downloadModels(language, target)
+                        .onSuccessTask(unused -> translateRequestedPost(language));
             });
+        }
+
+        private Task<String> translateRequestedPost(String language) {
+            if (!isCurrentTranslation()) return Tasks.forCanceled();
+            showAction(activity.ui("task.translating"), null);
+            if (prefetchingTranslation != null) {
+                return prefetchingTranslation.continueWithTask(finished -> translateRequestedPost(language));
+            }
+            return postTranslation.translate(post.url, post.text, language, target);
+        }
+
+        private boolean isCurrentTranslation() {
+            String configuredTarget = TelegramPostTranslation.supportedCode(settings.targetLanguage);
+            return valid(request) && card.isAttachedToWindow()
+                    && target.equals(configuredTarget == null ? AppSettings.DEFAULT_TARGET_LANGUAGE : configuredTarget);
+        }
+
+        private boolean canPrefetch() {
+            return isCurrentTranslation() && !busy && source != null && !target.equals(source)
+                    && postTranslation.cached(post.url, post.text, source, target) == null;
+        }
+
+        private void showTranslationError() {
+            translationError.setVisibility(View.VISIBLE);
+            showAction(translateLabel(), this::beginTranslation);
         }
 
         private void showTranslation(String translated, boolean show) {
@@ -3078,7 +3212,12 @@ final class TelegramContentScreen {
         activeSearch = null;
         returnSearch = null;
         pendingChannelLoad = null;
+        if (contentScroll != null) contentScroll.removeCallbacks(selectNearbyTranslations);
         contentScroll = null;
+        translationViewport++;
+        nearbyTranslations.clear();
+        translationControls.clear();
+        scrollDirection = 1;
         contentHeading = null;
         currentAddress = null;
         readingAccount = null;

@@ -94,6 +94,15 @@ public final class MainActivity extends ComponentActivity {
     private final ActivityResultLauncher<Intent> videoPicker = documentLauncher(DocumentRequest.OPEN_VIDEO);
     private final ActivityResultLauncher<Intent> folderBrowser = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(), result -> {});
+    private Runnable pendingMlKitRecognition;
+    private final ActivityResultLauncher<String> mlKitAudioPermission = registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(), granted -> {
+                Runnable recognition = pendingMlKitRecognition;
+                pendingMlKitRecognition = null;
+                if (recognition == null) return;
+                if (granted) recognition.run();
+                else Toast.makeText(this, ui("models.mlkit_asr_permission"), Toast.LENGTH_LONG).show();
+            });
     private final ActivityResultLauncher<Intent> subtitlePicker = documentLauncher(DocumentRequest.OPEN_SUBTITLES);
     private final ActivityResultLauncher<Intent> transcriptExporter = documentLauncher(DocumentRequest.EXPORT_TRANSCRIPT);
     private final ActivityResultLauncher<Intent> onlineVideoExporter = documentLauncher(DocumentRequest.EXPORT_ONLINE_VIDEO);
@@ -303,8 +312,6 @@ public final class MainActivity extends ComponentActivity {
             java.util.concurrent.Executors.newSingleThreadExecutor();
     private LinearLayout modelForm;
     private ModelTab modelTab;
-    private boolean mlKitExpanded;
-    private boolean otherTranslationLanguagesExpanded;
 
     private enum ModelTab {
         RECOGNITION, TRANSLATION, IMPROVEMENT, VOICE
@@ -2841,7 +2848,6 @@ public final class MainActivity extends ComponentActivity {
                         ? session.sourceLanguage : settings.sourceLanguage);
         LinearLayout modelOptions = column();
         form.addView(modelOptions);
-        List<String> modelKeys = new ArrayList<>();
         if (!session.cues.isEmpty()) {
             processingLabel(form, transcriptOriginLabel());
             processingLabel(form, ui("transcript.recognition_replaces_current"));
@@ -2856,43 +2862,61 @@ public final class MainActivity extends ComponentActivity {
         Runnable updateModels = () -> {
             String selected = speechLanguages.get(language.getSelectedItemPosition());
             String large = VoskModelStore.largeModelKey(selected);
-            modelKeys.clear();
-            modelKeys.addAll(vosk.availableModelKeys(selected));
+            List<String> modelKeys = new ArrayList<>(vosk.availableModelKeys(selected));
             modelOptions.removeAllViews();
-            generate.setEnabled(!modelKeys.isEmpty());
-            if (modelKeys.isEmpty()) {
-                processingLabel(modelOptions, ui("models.recognition_missing"));
-                compactButton(modelOptions, ui("models.manage"), () -> {
-                    dialog.dismiss();
-                    showModels(ModelTab.RECOGNITION, () -> chooseTrack(videoOnly));
-                });
-                return;
-            }
-            List<String> modelLabels = new ArrayList<>();
-            for (String key : modelKeys) {
-                modelLabels.add(VoskModelStore.isAdded(key) ? VoskModelStore.modelName(key)
-                        : key.equals(large) ? "Vosk Large" : "Vosk Small");
-            }
-            modelLabels.set(0, ui("models.default_for_run", "model", modelLabels.get(0)));
-            Spinner model = selection(modelOptions, ui("models.model_for_run"), modelLabels, 0);
-            if (large != null && !modelKeys.contains(large)) {
-                processingLabel(modelOptions, ui("models.model_not_installed", "model", "Vosk Large"));
-            }
-            generate.setOnClickListener(view -> {
-                int modelPosition = model.getSelectedItemPosition();
-                if (modelPosition < 0) return;
-                String recognitionModel = modelKeys.get(modelPosition);
-                if (!vosk.isDownloaded(recognitionModel) && !vosk.isBundled(recognitionModel)) {
-                    dialog.dismiss();
-                    chooseTrack(videoOnly);
+            generate.setEnabled(false);
+            TextView checking = processingLabel(modelOptions, ui("models.mlkit_asr_checking"));
+            MlKitSpeech.status(this, selected, status -> {
+                if (!dialog.isShowing() || checking.getParent() != modelOptions) return;
+                checking.setText(ui(status));
+                if (!"models.mlkit_asr_unavailable".equals(status)) {
+                    modelKeys.add(0, MlKitSpeech.key(selected));
+                }
+                generate.setEnabled(!modelKeys.isEmpty());
+                if (modelKeys.isEmpty()) {
+                    processingLabel(modelOptions, ui("models.recognition_missing"));
+                    compactButton(modelOptions, ui("models.manage"), () -> {
+                        dialog.dismiss();
+                        showModels(ModelTab.RECOGNITION, () -> chooseTrack(videoOnly));
+                    });
                     return;
                 }
-                if (!videoOnly) {
-                    settings.sourceLanguage = selected;
-                    settings.save(this);
+                List<String> modelLabels = new ArrayList<>();
+                for (String key : modelKeys) {
+                    modelLabels.add(MlKitSpeech.isKey(key) ? ui("models.mlkit_asr")
+                            : VoskModelStore.isAdded(key) ? VoskModelStore.modelName(key)
+                            : key.equals(large) ? "Vosk Large" : "Vosk Small");
                 }
-                dialog.dismiss();
-                session.generate(tracks.get(track.getSelectedItemPosition()), selected, recognitionModel);
+                modelLabels.set(0, ui("models.default_for_run", "model", modelLabels.get(0)));
+                Spinner model = selection(modelOptions, ui("models.model_for_run"), modelLabels, 0);
+                if (SOURCE_LANGUAGES.contains(selected) && modelKeys.size() == 1
+                        && MlKitSpeech.isKey(modelKeys.get(0))) {
+                    compactButton(modelOptions, getString(R.string.text_detail,
+                            ui("models.download"), "Vosk Small"), () -> {
+                        dialog.dismiss();
+                        showModels(ModelTab.RECOGNITION, () -> chooseTrack(videoOnly));
+                        confirmVoskInstall(selected, null, null, -1);
+                    });
+                } else if (large != null && !modelKeys.contains(large)) {
+                    processingLabel(modelOptions, ui("models.model_not_installed", "model", "Vosk Large"));
+                }
+                generate.setOnClickListener(view -> {
+                    int modelPosition = model.getSelectedItemPosition();
+                    if (modelPosition < 0) return;
+                    String recognitionModel = modelKeys.get(modelPosition);
+                    if (!MlKitSpeech.isKey(recognitionModel)
+                            && !vosk.isDownloaded(recognitionModel) && !vosk.isBundled(recognitionModel)) {
+                        dialog.dismiss();
+                        chooseTrack(videoOnly);
+                        return;
+                    }
+                    if (!videoOnly) {
+                        settings.sourceLanguage = selected;
+                        settings.save(this);
+                    }
+                    dialog.dismiss();
+                    startTranscriptRecognition(tracks.get(track.getSelectedItemPosition()), selected, recognitionModel);
+                });
             });
         };
         language.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -4866,8 +4890,6 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout page = settingsPage(ui("settings.models"), controls, true, false);
         settingsParent = parent;
         modelVoiceLanguage = Locale.forLanguageTag(settings.targetLanguage).getLanguage();
-        mlKitExpanded = false;
-        otherTranslationLanguagesExpanded = false;
 
         RadioGroup tabs = new RadioGroup(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
@@ -4986,13 +5008,13 @@ public final class MainActivity extends ComponentActivity {
                 String defaultModel = available.isEmpty() ? null : available.get(0);
                 runOnUiThread(() -> {
                     if (!destroyed && modelForm == targetForm && version == modelRenderVersion) {
-                        resetModelRows();
+                        resetModelRows(source);
                         renderRecognitionModels(models, source, defaultModel, sizes, added);
                     }
                 });
             });
         } else {
-            resetModelRows();
+            resetModelRows(source);
             if (modelTab == ModelTab.TRANSLATION) renderTranslationModels(models, source);
             else if (modelTab == ModelTab.IMPROVEMENT) renderImprovementModels(models);
             else renderModelVoiceSettings();
@@ -5139,8 +5161,16 @@ public final class MainActivity extends ComponentActivity {
         storageMessage(ui("voice.install_in_device_settings"));
     }
 
-    private void resetModelRows() {
+    private void resetModelRows(String source) {
         modelForm.removeAllViews();
+        if (modelTab == ModelTab.RECOGNITION) {
+            modelText(ui("models.default_speech", "language", languageName(source)), false);
+        } else {
+            renderModelOperationStatus();
+        }
+    }
+
+    private void renderModelOperationStatus() {
         ModelDownloadBackground downloads = work.models.downloads;
         String model = downloads.model();
         if (model != null && modelTab != ModelTab.VOICE) {
@@ -5156,35 +5186,140 @@ public final class MainActivity extends ComponentActivity {
         }
     }
 
+    private void startTranscriptRecognition(VideoSession.AudioTrack track, String language, String model) {
+        if (!MlKitSpeech.isKey(model)
+                || checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            session.generate(track, language, model);
+            return;
+        }
+        Uri video = session.videoUri();
+        pendingMlKitRecognition = () -> {
+            if (!destroyed && !session.busy && java.util.Objects.equals(video, session.videoUri())) {
+                session.generate(track, language, model);
+            }
+        };
+        mlKitAudioPermission.launch(android.Manifest.permission.RECORD_AUDIO);
+    }
+
+    private void renderMlKitSpeechModel(OfflineModels models, String source) {
+        TextView status = modelText(ui("models.mlkit_asr_checking"), false);
+        Button download = compactButton(modelForm,
+                getString(R.string.text_detail, ui("models.mlkit_asr_download"), languageName(source)),
+                null);
+        download.setVisibility(View.GONE);
+        renderModelOperationStatus();
+        modelText(ui("models.mlkit_asr"), true);
+        Set<String> languages = new LinkedHashSet<>(SOURCE_LANGUAGES);
+        languages.add(source);
+        LinearLayout sourcePackage = null;
+        for (String language : sortedMlKitLanguages(languages)) {
+            LinearLayout row = mlKitPackageRow(languageName(language), ui("models.added_ready"));
+            row.setVisibility(View.GONE);
+            if (language.equals(source)) {
+                sourcePackage = row;
+            } else {
+                refreshMlKitSpeechPackage(language, row);
+            }
+        }
+        LinearLayout defaultPackage = sourcePackage;
+        download.setOnClickListener(view -> {
+            download.setEnabled(false);
+            status.setText(ui("models.mlkit_asr_downloading"));
+            MlKitSpeech.download(getApplicationContext(), source, models.downloads.wifiOnly(), error -> {
+                if (destroyed || modelForm == null || status.getParent() != modelForm) return;
+                if (error == null) {
+                    defaultPackage.setVisibility(View.VISIBLE);
+                    status.setVisibility(View.GONE);
+                    download.setVisibility(View.GONE);
+                } else {
+                    status.setText("models.named_download_failed".equals(error)
+                            ? ui(error, "name", ui("models.mlkit_asr")) : ui(error));
+                    download.setEnabled(true);
+                }
+            });
+        });
+        refreshMlKitSpeechModel(source, defaultPackage, status, download);
+    }
+
+    private LinearLayout mlKitPackageRow(String name, String status) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(48));
+        TextView label = createModelText(getString(R.string.text_detail, name, status), false);
+        row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        modelForm.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        return row;
+    }
+
+    private void refreshMlKitSpeechPackage(String language, View row) {
+        if (destroyed || modelForm == null || row.getParent() != modelForm) return;
+        MlKitSpeech.status(getApplicationContext(), language, state -> {
+            if (destroyed || modelForm == null || row.getParent() != modelForm) return;
+            row.setVisibility("models.mlkit_asr_ready".equals(state) ? View.VISIBLE : View.GONE);
+            if ("models.mlkit_asr_downloading".equals(state)) {
+                row.postDelayed(() -> refreshMlKitSpeechPackage(language, row), 1_500L);
+            }
+        });
+    }
+
+    private void refreshMlKitSpeechModel(String source, View sourcePackage, TextView status, Button download) {
+        if (destroyed || modelForm == null || status.getParent() != modelForm) return;
+        MlKitSpeech.status(getApplicationContext(), source, state -> {
+            if (destroyed || modelForm == null || status.getParent() != modelForm) return;
+            boolean ready = "models.mlkit_asr_ready".equals(state);
+            sourcePackage.setVisibility(ready ? View.VISIBLE : View.GONE);
+            status.setVisibility(ready ? View.GONE : View.VISIBLE);
+            if (!ready) {
+                status.setText(getString(R.string.text_detail, languageName(source), ui(state)));
+            }
+            download.setVisibility("models.mlkit_asr_downloadable".equals(state) ? View.VISIBLE : View.GONE);
+            if ("models.mlkit_asr_downloading".equals(state)) {
+                status.postDelayed(() -> refreshMlKitSpeechModel(source, sourcePackage, status, download), 1_500L);
+            }
+        });
+    }
+
     private void renderRecognitionModels(OfflineModels models, String source, String defaultModel,
                                          java.util.Map<String, Long> sizes, Set<String> added) {
         Set<String> recognition = new LinkedHashSet<>();
-        recognition.add(SOURCE_LANGUAGES.contains(source) ? source : "en");
-        recognition.addAll(SOURCE_LANGUAGES);
+        recognition.addAll(VoskModelStore.CATALOG_LANGUAGES);
         recognition.addAll(VoskModelStore.largeModelKeys());
-        modelText(ui("models.vosk_title"), true);
-        modelText(ui("models.default_speech", "language", languageName(source)), false);
-        if (defaultModel == null && !"auto".equals(source)) {
+        java.util.function.Predicate<String> hidden = key -> {
+            OfflineModels.Operation operation = models.recognition.get(key);
+            return operation != OfflineModels.Operation.DOWNLOADING
+                    && operation != OfflineModels.Operation.DELETING
+                    && !models.vosk.isDownloaded(key) && !models.vosk.isBundled(key);
+        };
+        recognition.removeIf(hidden);
+        List<String> visibleAdded = new ArrayList<>(added);
+        visibleAdded.removeIf(hidden);
+        renderMlKitSpeechModel(models, source);
+        boolean recognitionAvailable = !session.busy && !OfflineModels.pending(models.recognition);
+        LinearLayout voskHeader = new LinearLayout(this);
+        voskHeader.setGravity(Gravity.CENTER_VERTICAL);
+        modelForm.addView(voskHeader, new LinearLayout.LayoutParams(-1, -2));
+        TextView voskTitle = createModelText(ui("models.vosk_title"), true);
+        voskTitle.setPadding(dp(8), 0, dp(8), 0);
+        voskHeader.addView(voskTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        iconButton(voskHeader, R.drawable.ic_control_add, ui("models.add"), false, this::showAddVoskModel)
+                .setEnabled(recognitionAvailable && !models.downloads.active());
+        if (recognition.isEmpty() && visibleAdded.isEmpty()) {
+            modelText(ui("models.vosk_empty"), false);
+        } else if (defaultModel == null && !"auto".equals(source)) {
             modelText(ui("models.default_missing"), false);
         }
-        boolean recognitionAvailable = !session.busy && !OfflineModels.pending(models.recognition);
-        compactButton(modelForm, "+ " + ui("models.add"), () -> showAddVoskModel(sizes))
-                .setEnabled(recognitionAvailable && !models.downloads.active());
         List<String> ordered = new ArrayList<>(recognition);
         java.util.function.ToLongFunction<String> modelSize = language -> {
             Long bytes = sizes.get(language);
             return bytes == null ? -1L : bytes;
         };
         ordered.sort(java.util.Comparator.comparingLong(modelSize).reversed());
-        if (!added.isEmpty()) {
-            modelText(ui("models.added", "count", String.valueOf(added.size())), true);
-            ordered.addAll(0, added);
+        if (!visibleAdded.isEmpty()) {
+            modelText(ui("models.added", "count", String.valueOf(visibleAdded.size())), true);
+            ordered.addAll(0, visibleAdded);
         }
         for (String language : ordered) {
-            boolean custom = VoskModelStore.isAdded(language);
-            if (!custom && !added.isEmpty() && language.equals(ordered.get(added.size()))) {
-                modelText(ui("models.catalog"), true);
-            }
             boolean downloaded = models.vosk.isDownloaded(language);
             OfflineModels.Operation operation = models.recognition.get(language);
             String model = VoskModelStore.modelName(language);
@@ -5226,11 +5361,11 @@ public final class MainActivity extends ComponentActivity {
 
     }
 
-    private void showAddVoskModel(java.util.Map<String, Long> sizes) {
+    private void showAddVoskModel() {
         new PlayerAppearance.DialogBuilder(this, settings)
                 .setTitle(ui("models.add_recognition"))
                 .setItems(new String[]{ui("models.browse_catalog"), ui("models.download_url"), ui("models.import")}, (dialog, index) -> {
-                    if (index == 0) showVoskCatalog(sizes);
+                    if (index == 0) showVoskCatalog();
                     else if (index == 1) showVoskLink();
                     else {
                         pendingVoskImport = "added";
@@ -5240,22 +5375,118 @@ public final class MainActivity extends ComponentActivity {
                 .setNegativeButton(ui("common.cancel"), null).show();
     }
 
-    private void showVoskCatalog(java.util.Map<String, Long> sizes) {
-        List<String> keys = new ArrayList<>(VoskModelStore.CATALOG_LANGUAGES);
-        keys.addAll(VoskModelStore.largeModelKeys());
-        keys.sort(java.util.Comparator.comparing((String key) ->
-                !VoskModelStore.speechLanguage(key).equals(settings.sourceLanguage)));
-        java.util.function.ToLongFunction<String> modelSize = key -> {
-            Long bytes = sizes.get(key);
-            return bytes == null ? -1L : bytes;
+    private void showVoskCatalog() {
+        Runnable parent = settingsParent;
+        Runnable back = () -> showModels(ModelTab.RECOGNITION, parent);
+        LinearLayout controls = form();
+        LinearLayout page = settingsPage(ui("models.vosk_catalog"), controls, true, false);
+        settingsParent = back;
+        EditText search = interfaceLanguageField(controls, "models.search");
+        Spinner filter = selection(controls, ui("models.vosk_catalog_filter"),
+                List.of(ui("models.vosk_catalog_all"), ui("models.not_downloaded"),
+                        ui("models.vosk_catalog_installed")), 0);
+        android.widget.ListView results = new android.widget.ListView(this);
+        page.addView(results, new LinearLayout.LayoutParams(-1, 0, 1));
+        TextView empty = new TextView(this);
+        empty.setGravity(Gravity.CENTER);
+        empty.setText(ui("models.vosk_catalog_loading"));
+        page.addView(empty, new LinearLayout.LayoutParams(-1, 0, 1));
+        results.setEmptyView(empty);
+
+        List<VoskCatalog.Entry> catalog = new ArrayList<>();
+        Set<String> installed = new LinkedHashSet<>();
+        ArrayAdapter<VoskCatalog.Entry> adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1) {
+            @Override @NonNull public View getView(int position, View recycled, @NonNull ViewGroup list) {
+                LinearLayout item = recycled == null ? form() : (LinearLayout) recycled;
+                item.removeAllViews();
+                VoskCatalog.Entry entry = getItem(position);
+                String key = entry.key;
+                if (position == 0 || !getItem(position - 1).language.equals(entry.language)) {
+                    TextView heading = new TextView(MainActivity.this);
+                    heading.setText(languageName(entry.language));
+                    heading.setTextSize(settings.textSize(16));
+                    if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+                    item.addView(heading);
+                }
+                addLabel(item, entry.name);
+                String variant = "small".equals(entry.type) ? "Vosk Small"
+                        : "big-lgraph".equals(entry.type) ? "Vosk Large (LGraph)" : "Vosk Large";
+                String status = installed.contains(key) ? ui("models.vosk_catalog_installed")
+                        : VoskModelStore.catalogDownloadSupported(key, entry.bytes)
+                        ? ui("models.not_downloaded") : ui("models.vosk_catalog_unsupported");
+                addLabel(item, variant + (entry.bytes > 0 ? " · " + storageSize(entry.bytes) : "")
+                        + " · " + status + (entry.obsolete ? " · " + ui("models.vosk_catalog_legacy") : ""));
+                if (installed.contains(key)) {
+                    compactButton(item, ui("models.view_install"), () -> {
+                        revealVoskModel = key;
+                        back.run();
+                    });
+                } else if (VoskModelStore.catalogDownloadSupported(key, entry.bytes)) {
+                    compactButton(item, ui("models.download"), () ->
+                            confirmVoskInstall(key, null, entry.url(), entry.bytes, back));
+                }
+                return item;
+            }
         };
-        showModelChoices(ui("models.browse_catalog"), keys, key -> {
-            String name = VoskModelStore.modelName(key);
-            String variant = name.startsWith("vosk-model-small-") ? "Vosk Small" : "Vosk Large";
-            long bytes = modelSize.applyAsLong(key);
-            return languageName(VoskModelStore.speechLanguage(key)) + " · " + variant + "\n"
-                    + name + " · " + voskInstallStatus(key) + (bytes > 0 ? " · " + storageSize(bytes) : "");
-        }, key -> confirmVoskInstall(key, null, null, modelSize.applyAsLong(key)));
+        results.setAdapter(adapter);
+        Runnable update = () -> {
+            String query = modelSearchText(search.getText().toString().trim());
+            int selected = filter.getSelectedItemPosition();
+            adapter.setNotifyOnChange(false);
+            adapter.clear();
+            for (VoskCatalog.Entry entry : catalog) {
+                boolean ready = installed.contains(entry.key);
+                if ((selected == 1 && ready) || (selected == 2 && !ready)) continue;
+                if (modelSearchText(languageName(entry.language) + " " + entry.language
+                        + " " + entry.name).contains(query)) adapter.add(entry);
+            }
+            adapter.notifyDataSetChanged();
+        };
+        watchSettingsSelection(update, filter);
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) { update.run(); }
+            @Override public void afterTextChanged(android.text.Editable text) {}
+        });
+        VoskModelStore vosk = work.models.vosk;
+        java.util.function.Consumer<List<VoskCatalog.Entry>> display = entries -> {
+            Set<String> ready = new LinkedHashSet<>();
+            for (VoskCatalog.Entry entry : entries) {
+                String key = entry.key;
+                if (key != null && (vosk.isDownloaded(key) || vosk.isBundled(key))) ready.add(key);
+            }
+            runOnUiThread(() -> {
+                if (destroyed || settingsScreen != page) return;
+                installed.clear();
+                installed.addAll(ready);
+                catalog.clear();
+                catalog.addAll(entries);
+                catalog.sort(java.util.Comparator.comparing((VoskCatalog.Entry item) ->
+                                !item.language.equals(settings.sourceLanguage))
+                        .thenComparing(item -> languageName(item.language))
+                        .thenComparing(item -> item.language)
+                        .thenComparing(item -> item.obsolete));
+                empty.setText(ui("models.no_results"));
+                update.run();
+            });
+        };
+        android.content.Context context = getApplicationContext();
+        storageIo.execute(() -> {
+            try {
+                display.accept(VoskCatalog.load(context));
+            } catch (java.io.IOException | org.json.JSONException error) {
+                runOnUiThread(() -> empty.setText(ui("models.no_results")));
+            }
+        });
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            try {
+                List<VoskCatalog.Entry> refreshed = VoskCatalog.refresh(context);
+                storageIo.execute(() -> display.accept(refreshed));
+            } catch (java.io.IOException | org.json.JSONException
+                     | java.util.concurrent.RejectedExecutionException ignored) {
+                // The packaged or last downloaded catalog remains available offline.
+            }
+        });
     }
 
     private void showModelChoices(String title, List<String> keys,
@@ -5405,6 +5636,10 @@ public final class MainActivity extends ComponentActivity {
     private String revealVoskModel;
 
     private void confirmVoskInstall(String key, Uri archive, String address, long bytes) {
+        confirmVoskInstall(key, archive, address, bytes, null);
+    }
+
+    private void confirmVoskInstall(String key, Uri archive, String address, long bytes, Runnable beforeInstall) {
         VoskModelStore vosk = work.models.vosk;
         boolean installed = vosk.isDownloaded(key) || vosk.isBundled(key);
         LinearLayout details = form();
@@ -5429,6 +5664,7 @@ public final class MainActivity extends ComponentActivity {
             }
             revealVoskModel = key;
             dialog.dismiss();
+            if (beforeInstall != null) beforeInstall.run();
             if (installed) renderModels();
             else if (archive == null) work.models.downloadRecognition(key);
             else importVoskArchive(key, archive);
@@ -5553,9 +5789,9 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void renderTranslationModels(OfflineModels models, String source) {
-        modelText(ui("models.translation"), true);
         renderMlKitModels(models, source);
         addTranslationModelDivider();
+        modelText("M2M100", true);
         renderM2mModel(models, models.m2m);
         addTranslationModelDivider();
         renderM2mModel(models, models.m2mLarge);
@@ -5681,50 +5917,6 @@ public final class MainActivity extends ComponentActivity {
         modelForm.addView(divider, layout);
     }
 
-    private void addTranslationSettingsRow(String label, String subtitle, String summary, PlayerAppearance.StatusIcon icon,
-                                           String indicator, Runnable action) {
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(48));
-        row.setPadding(dp(8), dp(4), 0, dp(4));
-        android.util.TypedValue background = new android.util.TypedValue();
-        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, background, true)) {
-            row.setBackgroundResource(background.resourceId);
-        }
-        LinearLayout details = column();
-        TextView title = new TextView(this);
-        title.setText(label);
-        title.setTextSize(settings.textSize(16));
-        details.addView(title);
-        if (!subtitle.isEmpty()) {
-            TextView description = new TextView(this);
-            description.setText(subtitle);
-            description.setTextSize(settings.textSize(13));
-            details.addView(description);
-        }
-        if (!summary.isEmpty()) {
-            TextView description = new TextView(this);
-            description.setText(summary);
-            description.setTextSize(settings.textSize(13));
-            description.setCompoundDrawablePadding(dp(4));
-            if (icon != null) icon.apply(description);
-            details.addView(description);
-        }
-        row.addView(details, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView arrow = new TextView(this);
-        arrow.setText(indicator);
-        arrow.setTextSize(settings.textSize(20));
-        arrow.setGravity(Gravity.CENTER);
-        arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.addView(arrow, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        row.setContentDescription(label + (subtitle.isEmpty() ? "" : ", " + subtitle)
-                + (summary.isEmpty() ? "" : ", " + summary)
-                + (indicator == null ? "" : ", " + ui("▾".equals(indicator) ? "common.expanded" : "common.collapsed")));
-        row.setFocusable(true);
-        row.setOnClickListener(view -> action.run());
-        modelForm.addView(row, new LinearLayout.LayoutParams(-1, -2));
-    }
-
     private void renderMlKitModels(OfflineModels models, String source) {
         String target = LanguageUtils.normalizeLanguage(settings.targetLanguage, AppSettings.DEFAULT_TARGET_LANGUAGE);
         boolean autoSource = "auto".equals(source);
@@ -5764,14 +5956,9 @@ public final class MainActivity extends ComponentActivity {
         boolean knownPair = supportedPair && !autoSource && !source.equals(target);
         boolean viaEnglish = knownPair && !TranslateLanguage.ENGLISH.equals(source)
                 && !TranslateLanguage.ENGLISH.equals(target);
-        boolean ready = knownPair && translationKnown && !pending && missing.isEmpty();
         String route = pair + (knownPair ? " · " + ui(viaEnglish ? "models.via_english" : "models.direct") : "");
-        addTranslationSettingsRow("ML Kit", route, status,
-                ready ? PlayerAppearance.StatusIcon.SUCCESS : PlayerAppearance.StatusIcon.NEUTRAL,
-                mlKitExpanded ? "▾" : "▸", () -> {
-            mlKitExpanded = !mlKitExpanded;
-            renderModels();
-        });
+        modelText(route, false);
+        modelText(status, false);
         if (models.translationQueryFailed) {
             compactButton(modelForm, ui("common.check_again"), () -> {
                 models.refreshTranslations();
@@ -5785,34 +5972,18 @@ public final class MainActivity extends ComponentActivity {
             stylePrimaryButton(download);
             download.setEnabled(translationAvailable);
         }
-        if (!mlKitExpanded) return;
-
-        Set<String> activeLanguages = new LinkedHashSet<>();
-        if (!autoSource && TranslateLanguage.fromLanguageTag(source) != null) activeLanguages.add(source);
-        activeLanguages.add(target);
-        for (String language : activeLanguages) {
-            String role = language.equals(source) ? (language.equals(target) ? ui("models.source_and_target") : ui("models.source"))
-                    : ui("models.target");
-            renderMlKitLanguage(models, language, role, translationKnown, translationAvailable);
+        modelText("ML Kit", true);
+        for (String language : sortedMlKitLanguages(models.downloadedTranslations)) {
+            modelRow(language, "", true, false, models.translation.get(language), -1, translationAvailable, -1,
+                    null, () -> models.deleteTranslation(language), null, null);
         }
-        addTranslationSettingsRow(ui("models.other_languages"), "", "", null,
-                otherTranslationLanguagesExpanded ? "▾" : "▸", () -> {
-            otherTranslationLanguagesExpanded = !otherTranslationLanguagesExpanded;
-            renderModels();
-        });
-        if (!otherTranslationLanguagesExpanded) return;
+    }
 
-        Set<String> otherLanguages = new LinkedHashSet<>(Arrays.asList("zh", "ja", "en", "vi", "ko"));
-        otherLanguages.addAll(models.downloadedTranslations);
-        otherLanguages.addAll(models.translation.keySet());
-        otherLanguages.removeAll(activeLanguages);
-        List<String> ordered = new ArrayList<>(otherLanguages);
-        ordered.sort(java.util.Comparator
-                .comparing((String language) -> !models.downloadedTranslations.contains(language))
-                .thenComparing(this::languageName, String.CASE_INSENSITIVE_ORDER));
-        for (String language : ordered) {
-            renderMlKitLanguage(models, language, "", translationKnown, translationAvailable);
-        }
+    private List<String> sortedMlKitLanguages(Set<String> languages) {
+        List<String> sorted = new ArrayList<>(languages);
+        sorted.sort(java.util.Comparator.comparing(this::languageName, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(java.util.Comparator.naturalOrder()));
+        return sorted;
     }
 
     private android.view.MenuItem addModelMenuItem(PlayerPopupMenu popup, CharSequence label, int icon,
@@ -5832,22 +6003,6 @@ public final class MainActivity extends ComponentActivity {
         });
     }
 
-    private void renderMlKitLanguage(OfflineModels models, String language, String role,
-                                     boolean translationKnown, boolean translationAvailable) {
-        if (TranslateLanguage.ENGLISH.equals(language)) {
-            modelRowDetails(language, ui("models.available"), role, -1, PlayerAppearance.StatusIcon.SUCCESS);
-        } else if (!translationKnown) {
-            modelRowDetails(language, models.translationQueryFailed ? ui("models.unknown") : ui("models.checking"),
-                    role, -1, models.translationQueryFailed ? PlayerAppearance.StatusIcon.ERROR
-                            : PlayerAppearance.StatusIcon.WORKING);
-        } else {
-            modelRow(language, role, models.downloadedTranslations.contains(language), false,
-                    models.translation.get(language), -1, translationAvailable, -1,
-                    () -> models.downloadTranslations(Collections.singletonList(language)),
-                    () -> models.deleteTranslation(language), null, null);
-        }
-    }
-
     private void modelRow(String language, String role, boolean downloaded, boolean bundled, OfflineModels.Operation operation,
                           int percent, boolean enabled, long bytes, Runnable download, Runnable delete, Runnable importFile,
                           String exportModel) {
@@ -5856,7 +6011,7 @@ public final class MainActivity extends ComponentActivity {
         boolean added = recognition && VoskModelStore.isAdded(language);
         String downloadError = recognition ? work.models.recognitionErrors.get(language) : null;
         String loadError = recognition && downloaded ? work.models.vosk.loadError(language) : null;
-        String status = downloaded ? ui(recognition ? "models.added_ready" : "models.downloaded")
+        String status = downloaded ? ui("models.added_ready")
                 : bundled ? ui("models.bundled") : ui("models.not_downloaded");
         PlayerAppearance.StatusIcon icon = downloaded || bundled ? PlayerAppearance.StatusIcon.SUCCESS
                 : role.isEmpty() ? PlayerAppearance.StatusIcon.NEUTRAL : PlayerAppearance.StatusIcon.WARNING;
@@ -5895,7 +6050,7 @@ public final class MainActivity extends ComponentActivity {
             status = displayFailure(work.models.downloads.status());
             icon = PlayerAppearance.StatusIcon.WORKING;
         }
-        LinearLayout row = added
+        LinearLayout row = !recognition ? mlKitPackageRow(name, status) : added
                 ? modelRowDetails(name, status, role, downloaded ? bytes : -1, icon, ui("models.vosk_engine"),
                         VoskModelStore.downloadPackage(language), false)
                 : modelRowDetails(language, status, role, downloaded ? bytes : -1, icon);
@@ -6052,7 +6207,13 @@ public final class MainActivity extends ComponentActivity {
         }
     }
 
-    private void modelText(String label, boolean heading) {
+    private TextView modelText(String label, boolean heading) {
+        TextView text = createModelText(label, heading);
+        modelForm.addView(text);
+        return text;
+    }
+
+    private TextView createModelText(String label, boolean heading) {
         TextView text = new TextView(this);
         text.setText(label);
         text.setTextSize(settings.textSize(heading ? 18 : 14));
@@ -6061,7 +6222,7 @@ public final class MainActivity extends ComponentActivity {
             text.setTypeface(null, Typeface.BOLD);
             if (android.os.Build.VERSION.SDK_INT >= 28) text.setAccessibilityHeading(true);
         }
-        modelForm.addView(text);
+        return text;
     }
 
     private void showTelegramSettings() {

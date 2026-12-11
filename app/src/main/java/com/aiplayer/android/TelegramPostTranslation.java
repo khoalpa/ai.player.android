@@ -18,7 +18,9 @@ import com.google.mlkit.nl.translate.TranslatorOptions;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -33,6 +35,7 @@ final class TelegramPostTranslation {
 
     private final SharedPreferences cache;
     private final Set<Translator> active = new HashSet<>();
+    private final Map<String, Task<Void>> modelDownloads = new HashMap<>();
     private LanguageIdentifier identifier;
     private boolean closed;
 
@@ -62,6 +65,21 @@ final class TelegramPostTranslation {
 
     private static TranslateRemoteModel model(String language) {
         return new TranslateRemoteModel.Builder(language).build();
+    }
+
+    Task<Void> downloadModels(String source, String target) {
+        return Tasks.whenAll(downloadModel(source), downloadModel(target));
+    }
+
+    private Task<Void> downloadModel(String language) {
+        if (!OfflineModels.needsTranslationModel(language)) return Tasks.forResult(null);
+        Task<Void> pending = modelDownloads.get(language);
+        if (pending != null && !pending.isComplete()) return pending;
+        Task<Void> download = RemoteModelManager.getInstance().download(model(language),
+                new DownloadConditions.Builder().build());
+        modelDownloads.put(language, download);
+        download.addOnCompleteListener(result -> modelDownloads.remove(language, download));
+        return download;
     }
 
     String selectedSource(String url, String text) {
@@ -98,17 +116,12 @@ final class TelegramPostTranslation {
         return stored.startsWith(prefix) ? stored.substring(prefix.length()) : null;
     }
 
-    Task<String> translate(String url, String text, String source, String target, boolean download) {
+    Task<String> translate(String url, String text, String source, String target) {
+        if (closed) return Tasks.forCanceled();
         Translator translator = Translation.getClient(new TranslatorOptions.Builder()
                 .setSourceLanguage(source).setTargetLanguage(target).build());
         active.add(translator);
-        Task<Void> ready = download
-                ? translator.downloadModelIfNeeded(new DownloadConditions.Builder().build())
-                : Tasks.forResult(null);
-        return ready.onSuccessTask(unused -> {
-            if (closed) return Tasks.forCanceled();
-            return translateText(translator, text);
-        }).addOnCompleteListener(result -> {
+        return translateText(translator, text).addOnCompleteListener(result -> {
             if (active.remove(translator)) translator.close();
             if (!closed && result.isSuccessful()) {
                 cache.edit().putString(translationKey(url, source, target),
