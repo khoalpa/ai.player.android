@@ -46,12 +46,27 @@ internal object MlKitSpeech {
     private const val BYTES_PER_SECOND = RATE * 2L
     private const val RETRY_WINDOW_SECONDS = 8
     private const val PREFIX = "mlkit-speech:"
-    private val locales = mapOf(
-        "ja" to "ja-JP", "en" to "en-US", "vi" to "vi-VN",
-        "ko" to "ko-KR", "zh" to "cmn-Hans-CN"
+    private val locales = linkedMapOf(
+        "zh" to "cmn-Hans-CN",
+        "zh-TW" to "cmn-Hant-TW",
+        "de" to "de-DE",
+        "en" to "en-US",
+        "es" to "es-ES",
+        "fr" to "fr-FR",
+        "hi" to "hi-IN",
+        "it" to "it-IT",
+        "ja" to "ja-JP",
+        "ko" to "ko-KR",
+        "pl" to "pl-PL",
+        "pt-BR" to "pt-BR",
+        "ru" to "ru-RU",
+        "tr" to "tr-TR",
+        "vi" to "vi-VN"
     )
     private val io = CoroutineScope(Dispatchers.IO)
     private val modelLocks = locales.mapValues { Mutex() }
+
+    @JvmStatic fun supportedLanguages(): List<String> = locales.keys.sorted()
 
     @JvmStatic fun key(language: String) = PREFIX + language
 

@@ -106,6 +106,38 @@ final class TelegramContentScreen {
     private final java.util.Set<String> expandedPosts = new java.util.HashSet<>();
     private Consumer<TelegramLink> openPostLink;
     private Runnable loadNearEnd;
+    private final java.util.Map<View, Runnable> pendingPreviews = new java.util.LinkedHashMap<>();
+
+    private void loadNearbyPreviews(ScrollView scroll) {
+        int top = scroll.getScrollY();
+        int height = scroll.getHeight();
+        if (height <= 0) return;
+        var iterator = pendingPreviews.entrySet().iterator();
+        while (iterator.hasNext()) {
+            var entry = iterator.next();
+            View preview = entry.getKey();
+            if (!preview.isAttachedToWindow()) {
+                iterator.remove();
+                continue;
+            }
+            Rect bounds = postBounds(scroll, preview);
+            if (bounds.bottom >= top - height && bounds.top <= top + 2 * height) {
+                Runnable load = entry.getValue();
+                iterator.remove();
+                load.run();
+            }
+        }
+    }
+
+    private void autoPage(LinearLayout posts, int request, Runnable next) {
+        ScrollView scroll = contentScroll;
+        loadNearEnd = () -> {
+            if (!valid(request) || contentScroll != scroll || !posts.isAttachedToWindow()
+                    || pendingPost != null || posts.isLayoutRequested()) return;
+            int remaining = postBounds(scroll, posts).bottom - scroll.getScrollY() - scroll.getHeight();
+            if (TelegramPostPagination.nearEnd(remaining, scroll.getHeight())) next.run();
+        };
+    }
     private InlinePlayback playback;
     private final java.util.Map<String, Long> playbackPositions = new java.util.HashMap<>();
     private final java.util.Map<String, String> unavailableEmbeds = new java.util.HashMap<>();
@@ -620,6 +652,7 @@ final class TelegramContentScreen {
         contentScroll = scroll;
         scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> {
             if (y != oldY) {
+                loadNearbyPreviews(scroll);
                 scrollDirection = y > oldY ? 1 : -1;
                 scheduleNearbyTranslations();
             }
@@ -657,9 +690,13 @@ final class TelegramContentScreen {
                     pendingPost = null;
                     pendingScroll = -1;
                     scheduleNearbyTranslations();
+                    loadNearbyPreviews(scroll);
+                    if (loadNearEnd != null) loadNearEnd.run();
                 }
                 return;
             }
+            loadNearbyPreviews(scroll);
+            if (loadNearEnd != null) loadNearEnd.run();
             if (pendingScroll < 0) return;
             int target = pendingScroll;
             scroll.scrollTo(0, target);
@@ -1085,6 +1122,7 @@ final class TelegramContentScreen {
         class InviteHistory {
             void load(long before) {
                 if (!valid(request)) return;
+                loadNearEnd = null;
                 if (session.get() != client || !connected()) {
                     body.removeAllViews();
                     showInvite(link, body, request);
@@ -1108,7 +1146,10 @@ final class TelegramContentScreen {
                     }
                     if (before == 0) updateContentHeading(result.title);
                     renderPage(result);
-                    if (oldest == 0) {
+                    if (before > 0 && oldest >= before) {
+                        label(footer, activity.ui("telegram.no_more_posts"));
+                        finishRestoreIfMissing();
+                    } else if (oldest == 0) {
                         label(footer, before == 0 ? activity.ui("telegram.no_posts")
                                 : activity.ui("telegram.no_older_access"));
                         finishRestoreIfMissing();
@@ -1123,13 +1164,14 @@ final class TelegramContentScreen {
                             }
                             finishRestoreIfMissing();
                         }
-                        action(footer, activity.ui("telegram.load_older"), true, () -> load(oldest));
+                        autoPage(posts, request, () -> load(oldest));
                     }
                 });
             }
 
             void renderPage(TelegramPublicContent result) {
                 for (TelegramPublicContent.Post post : result.posts) {
+                    if (postCards.containsKey(post.url)) continue;
                     if (post.url.startsWith("tdlib:")) {
                         LinearLayout card = column(0);
                         posts.addView(card);
@@ -1241,6 +1283,7 @@ final class TelegramContentScreen {
                 if (before <= 1) {
                     ended = true;
                     footer.removeAllViews();
+                    label(footer, activity.ui("telegram.no_more_posts"));
                     finishRestoreIfMissing();
                     return;
                 }
@@ -1275,7 +1318,6 @@ final class TelegramContentScreen {
                         return;
                     }
                     renderPosts(posts, older, request);
-                    action(footer, activity.ui("telegram.load_older"), this::next);
                     continueRestore();
                 };
                 if (useAccount) {
@@ -1313,16 +1355,9 @@ final class TelegramContentScreen {
         }
         Pages pages = new Pages();
         renderPosts(posts, items, request);
-        action(footer, activity.ui("telegram.load_older"), pages::next);
         pages.continueRestore();
-        ScrollView scroll = contentScroll;
-        loadNearEnd = () -> {
-            int remaining = scroll.getChildAt(0).getBottom() - scroll.getHeight() - scroll.getScrollY();
-            if (remaining <= dp(96) && !pages.failed) pages.next();
-        };
-        scroll.post(() -> {
-            if (valid(request) && pendingPost == null && !scroll.canScrollVertically(1)
-                    && loadNearEnd != null) loadNearEnd.run();
+        autoPage(posts, request, () -> {
+            if (!pages.failed) pages.next();
         });
     }
 
@@ -2705,12 +2740,22 @@ final class TelegramContentScreen {
             cover.addView(button, new android.widget.FrameLayout.LayoutParams(dp(48), dp(48),
                     android.view.Gravity.CENTER));
         }
+        if (remote || fileId != 0) {
+            Runnable load = () -> loadPreview(address, fileId, request, remote, image, mediaAction == null);
+            if (contentScroll == null) load.run();
+            else pendingPreviews.put(preview, load);
+        }
+        return preview;
+    }
+
+    private void loadPreview(String address, int fileId, int request, boolean remote,
+                             ImageView image, boolean expandable) {
         if (remote) {
             jobs.add(network.submit(() -> {
                 try {
                     byte[] bytes = org.jsoup.Jsoup.connect(address).followRedirects(false).timeout(8_000)
                             .maxBodySize(2 * 1024 * 1024).ignoreContentType(true).execute().bodyAsBytes();
-                    displayImage(image, decodePreview(bytes), request, mediaAction == null);
+                    displayImage(image, decodePreview(bytes), request, expandable);
                 } catch (Exception ignored) {
                     // Keep the caption and any video action when the thumbnail is unavailable.
                 }
@@ -2726,12 +2771,11 @@ final class TelegramContentScreen {
                     BitmapFactory.decodeFile(file.getAbsolutePath(), options);
                     if (preparePreviewDecode(options)) {
                         displayImage(image, BitmapFactory.decodeFile(file.getAbsolutePath(), options),
-                                request, mediaAction == null);
+                                request, expandable);
                     }
                 }));
             });
         }
-        return preview;
     }
 
     private static boolean allowedImage(String address) {
@@ -3230,6 +3274,7 @@ final class TelegramContentScreen {
         pendingScroll = -1;
         pendingPost = null;
         postCards.clear();
+        pendingPreviews.clear();
         detectingPostLanguages.clear();
         translatedPosts.clear();
         expandedPosts.clear();

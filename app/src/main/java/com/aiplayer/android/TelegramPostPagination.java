@@ -13,6 +13,10 @@ final class TelegramPostPagination {
                 .filter(id -> id > 0).min().orElse(0);
     }
 
+    static boolean nearEnd(int remaining, int viewport) {
+        return viewport > 0 && 2L * remaining <= 3L * viewport;
+    }
+
     long before() {
         return oldestPost;
     }

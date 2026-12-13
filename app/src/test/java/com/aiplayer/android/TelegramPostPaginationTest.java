@@ -8,6 +8,13 @@ import java.util.List;
 import org.junit.Test;
 
 public class TelegramPostPaginationTest {
+    @Test public void prefetchesWithinOneAndAHalfScreensAfterLayout() {
+        assertFalse(TelegramPostPagination.nearEnd(0, 0));
+        assertFalse(TelegramPostPagination.nearEnd(1501, 1000));
+        assertTrue(TelegramPostPagination.nearEnd(1500, 1000));
+        assertTrue(TelegramPostPagination.nearEnd(-100, 1000));
+    }
+
     @Test public void followsOlderPagesUntilTheyReachTheSavedPost() {
         TelegramPostPagination pages = new TelegramPostPagination(List.of(post(100), post(90)));
         assertTrue(pages.mayContain(75));
