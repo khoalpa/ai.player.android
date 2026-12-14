@@ -171,16 +171,17 @@ final class PlaybackCaptionBuffer {
 
     private void recognize(long start, long end, long duration) {
         List<String> installed = source == null ? List.of() : models.vosk.availableModelKeys(source);
-        if (installed.isEmpty()) {
+        String selected = models.defaults.playbackSpeech(source, installed);
+        if (selected == null) {
             recognitionRetry = SystemClock.elapsedRealtime() + RETRY_MS;
             recognitionIssueWindow = start;
             recognitionIssue = source == null ? "player.buffer_source_required" : "player.buffer_asr_missing";
             return;
         }
         if (recognitionIssueWindow == start) recognitionIssue = null;
-        Recognition request = new Recognition(start, end, source, installed.get(0));
+        Recognition request = new Recognition(start, end, source, selected);
         activeRecognition = request;
-        generator.generate(session.videoUri(), audioTrack, installed.get(0),
+        generator.generate(session.videoUri(), audioTrack, selected,
                 Math.max(0, start - CONTEXT_MS), Math.min(duration, end + CONTEXT_MS), request);
     }
 
@@ -305,12 +306,17 @@ final class PlaybackCaptionBuffer {
     }
 
     static M2mModelStore playbackM2mModel(OfflineModels models, String source, String language) {
-        boolean mlKitInstalled = ("en".equals(language) || models.downloadedTranslations.contains(language))
-                && ("en".equals(source) || models.downloadedTranslations.contains(source));
+        M2mModelStore selected = models.defaults.translation(ModelPreferences.Task.CAPTIONS, models, source, language);
+        if (selected != null) return selected;
+        boolean mlKitInstalled = models.hasTranslationPair(source, language);
+        if (!mlKitInstalled && models.translationsLoaded
+                && ModelPreferences.ML.equals(models.defaults.get(ModelPreferences.Task.CAPTIONS))) {
+            models.defaults.fallback(ModelPreferences.Task.CAPTIONS);
+        }
         if (!mlKitInstalled && source != null && M2mModelStore.supportsPair(source, language)
                 && ContextModelStore.supported()) {
-            if (models.m2m.installed()) return models.m2m;
-            if (models.m2mLarge.installed()) return models.m2mLarge;
+            if (models.readyForTranslation(models.m2m)) return models.m2m;
+            if (models.readyForTranslation(models.m2mLarge)) return models.m2mLarge;
         }
         return null;
     }

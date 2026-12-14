@@ -224,9 +224,31 @@ internal object MlKitSpeech {
         }
     }
 
+    @JvmStatic fun playback(
+        context: Context, generator: OriginalAudioCaptionGenerator, video: Uri?, track: Int,
+        key: String, start: Long, stop: Long, pcm: ByteArray?, rate: Int,
+        callback: OriginalAudioCaptionGenerator.Callback
+    ) {
+        io.launch {
+            try {
+                if (callback.isCancelled) return@launch
+                val recognizer = client(key.removePrefix(PREFIX)) ?: throw IOException("ML Kit unavailable")
+                val cues = recognizer.use {
+                    if (withTimeout(5000) { it.checkStatus() } != FeatureStatus.AVAILABLE)
+                        throw IOException("ML Kit unavailable")
+                    recognize(context, it, generator, video, track, callback, start, stop, pcm, rate)
+                }
+                if (!callback.isCancelled) callback.onFinished(cues, "")
+            } catch (error: Exception) {
+                if (!callback.isCancelled) callback.onFailed(UiText.label("player.buffer_asr_failed"))
+            }
+        }
+    }
+
     private suspend fun recognize(
         context: Context, recognizer: SpeechRecognizer, generator: OriginalAudioCaptionGenerator,
-        video: Uri, track: Int, callback: OriginalAudioCaptionGenerator.Callback
+        video: Uri?, track: Int, callback: OriginalAudioCaptionGenerator.Callback,
+        startMs: Long = 0, stopMs: Long = Long.MAX_VALUE, audio: ByteArray? = null, sampleRate: Int = 0
     ): List<TranscriptCue> {
         val file = File.createTempFile("mlkit-audio-", ".pcm", context.cacheDir)
         val timestamps = AudioTimestampMap()
@@ -234,7 +256,7 @@ internal object MlKitSpeech {
             callback.onModelStage(UiText.label("models.mlkit_asr"))
             var sourceFrames = 0L
             val mediaEnd = file.outputStream().buffered().use { output ->
-                generator.decodeForMlKit(video, track, callback) { pcm, size, rate, timeUs ->
+                val sink = OriginalAudioCaptionGenerator.PcmOutput { pcm, size, rate, timeUs ->
                     val start = sourceFrames * RATE / rate
                     sourceFrames += size / 2
                     val frames = (sourceFrames * RATE / rate - start).toInt()
@@ -246,6 +268,12 @@ internal object MlKitSpeech {
                     }
                     timestamps.append(timeUs, frames, RATE)
                     output.write(converted)
+                }
+                if (audio == null) {
+                    generator.decodeForMlKit(requireNotNull(video), track, callback, startMs, stopMs, sink)
+                } else {
+                    sink.write(audio, audio.size, sampleRate, startMs * 1000)
+                    stopMs
                 }
             }
             if (callback.isCancelled) throw CancellationException()

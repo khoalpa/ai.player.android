@@ -39,7 +39,10 @@ final class TelegramPostTranslation {
     private LanguageIdentifier identifier;
     private boolean closed;
 
-    TelegramPostTranslation(Context context) {
+    private final OfflineModels offline;
+
+    TelegramPostTranslation(Context context, OfflineModels offline) {
+        this.offline = offline;
         cache = context.getSharedPreferences("telegram_post_translation_vi", Context.MODE_PRIVATE);
     }
 
@@ -57,7 +60,12 @@ final class TelegramPostTranslation {
         return language == null ? null : TranslateLanguage.fromLanguageTag(language);
     }
 
+    private M2mModelStore selected(String source, String target) {
+        return offline.defaults.translation(ModelPreferences.Task.TELEGRAM, offline, source, target);
+    }
+
     Task<Boolean> modelsReady(String source, String target) {
+        if (selected(source, target) != null) return Tasks.forResult(true);
         return RemoteModelManager.getInstance().getDownloadedModels(TranslateRemoteModel.class)
                 .onSuccessTask(models -> Tasks.forResult((!OfflineModels.needsTranslationModel(target) || models.contains(model(target)))
                         && (!OfflineModels.needsTranslationModel(source) || models.contains(model(source)))));
@@ -99,7 +107,10 @@ final class TelegramPostTranslation {
     }
 
     String cached(String url, String text, String source, String target) {
-        String translation = cachedValue(translationKey(url, source, target), text);
+        M2mModelStore model = selected(source, target);
+        String key = translationKey(url, source, target);
+        if (model != null) return cachedValue(model.id + ":" + key, text);
+        String translation = cachedValue(key, text);
         if (translation == null && TranslateLanguage.VIETNAMESE.equals(target)) {
             return cachedValue(source + ":" + url, text);
         }
@@ -118,10 +129,21 @@ final class TelegramPostTranslation {
 
     Task<String> translate(String url, String text, String source, String target) {
         if (closed) return Tasks.forCanceled();
+        M2mModelStore model = selected(source, target);
+        if (model != null) {
+            M2mTranslation engine = new M2mTranslation(model);
+            return translateText(part -> engine.translate(source, target, part), text).addOnCompleteListener(result -> {
+                engine.close();
+                if (!closed && result.isSuccessful()) {
+                    cache.edit().putString(model.id + ":" + translationKey(url, source, target),
+                            fingerprint(text) + "\n" + result.getResult()).apply();
+                }
+            });
+        }
         Translator translator = Translation.getClient(new TranslatorOptions.Builder()
                 .setSourceLanguage(source).setTargetLanguage(target).build());
         active.add(translator);
-        return translateText(translator, text).addOnCompleteListener(result -> {
+        return translateText(translator::translate, text).addOnCompleteListener(result -> {
             if (active.remove(translator)) translator.close();
             if (!closed && result.isSuccessful()) {
                 cache.edit().putString(translationKey(url, source, target),
@@ -131,7 +153,9 @@ final class TelegramPostTranslation {
         });
     }
 
-    private Task<String> translateText(Translator translator, String text) {
+    private interface Engine { Task<String> translate(String text); }
+
+    private Task<String> translateText(Engine translator, String text) {
         Matcher matcher = PROTECTED.matcher(text);
         Task<StringBuilder> result = Tasks.forResult(new StringBuilder());
         int start = 0;
@@ -143,7 +167,7 @@ final class TelegramPostTranslation {
                 .onSuccessTask(builder -> Tasks.forResult(builder.toString()));
     }
 
-    private Task<StringBuilder> appendTranslation(Task<StringBuilder> previous, Translator translator,
+    private Task<StringBuilder> appendTranslation(Task<StringBuilder> previous, Engine translator,
                                                   String text, String suffix) {
         return previous.onSuccessTask(builder -> {
             if (closed) return Tasks.forCanceled();

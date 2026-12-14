@@ -66,7 +66,10 @@ final class OfflineModels {
     private final Runnable changed;
     private int translationQuery;
 
+    final ModelPreferences defaults;
+
     OfflineModels(Context context, Runnable changed) {
+        defaults = new ModelPreferences(context);
         vosk = new VoskModelStore(context);
         standardModel = new ContextModelStore(context, false);
         lightModel = new ContextModelStore(context, true);
@@ -100,8 +103,8 @@ final class OfflineModels {
         return m2m.storedBytes() + m2mLarge.storedBytes() + standardModel.storedBytes() + lightModel.storedBytes();
     }
 
-    void toggleM2mDownload() {
-        toggleM2mDownload(m2m);
+    boolean readyForTranslation(M2mModelStore model) {
+        return !m2mInstall(model).active && model.installed();
     }
 
     void toggleM2mDownload(M2mModelStore model) {
@@ -164,7 +167,10 @@ final class OfflineModels {
         if (install.active) return;
         try {
             if (partial) model.deletePartial();
-            else model.delete();
+            else {
+                model.delete();
+                defaults.deleted(model.id);
+            }
             install.error = null;
         } catch (java.io.IOException error) {
             install.error = UiText.label("models.delete_failed");
@@ -184,6 +190,7 @@ final class OfflineModels {
     }
 
     void restoreDefaultSelection() {
+        defaults.reset();
         downloads.setWifiOnly(false);
         contextual = standardModel;
         contextPreferences.edit().remove("light").apply();
@@ -306,7 +313,10 @@ final class OfflineModels {
         contextOperationModel = model;
         try {
             if (partial) model.deletePartial();
-            else java.nio.file.Files.deleteIfExists(model.file.toPath());
+            else {
+                java.nio.file.Files.deleteIfExists(model.file.toPath());
+                defaults.deleted(model == lightModel ? ModelPreferences.LIGHT : ModelPreferences.STANDARD);
+            }
             contextOperation = null;
             contextError = null;
         } catch (java.io.IOException error) {
@@ -314,6 +324,12 @@ final class OfflineModels {
             contextError = UiText.label("models.delete_failed");
         }
         changed.run();
+    }
+
+    boolean hasTranslationPair(String source, String target) {
+        return source != null && target != null && !source.equals(target)
+                && ("auto".equals(source) || "en".equals(source) || downloadedTranslations.contains(source))
+                && ("en".equals(target) || downloadedTranslations.contains(target));
     }
 
     void refreshTranslations() {
@@ -392,8 +408,10 @@ final class OfflineModels {
         recognitionErrors.remove(language);
         recognition.put(language, Operation.DELETING);
         changed.run();
-        vosk.deleteDownloaded(language, success -> main.post(() ->
-                finish(recognition, language, success ? null : Operation.DELETE_FAILED)));
+        vosk.deleteDownloaded(language, success -> main.post(() -> {
+            if (success && !vosk.isBundled(language)) defaults.deleted(language);
+            finish(recognition, language, success ? null : Operation.DELETE_FAILED);
+        }));
     }
 
     void downloadTranslations(List<String> languages) {
@@ -427,6 +445,7 @@ final class OfflineModels {
         RemoteModelManager.getInstance().deleteDownloadedModel(new TranslateRemoteModel.Builder(language).build())
                 .addOnSuccessListener(result -> {
                     downloadedTranslations.remove(language);
+                    if (downloadedTranslations.isEmpty()) defaults.deleted(ModelPreferences.ML);
                     finish(translation, language, null);
                 })
                 .addOnFailureListener(error -> finish(translation, language, Operation.DELETE_FAILED));

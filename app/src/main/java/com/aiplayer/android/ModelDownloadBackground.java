@@ -301,9 +301,8 @@ public final class ModelDownloadBackground {
                 .build();
     }
 
-    static boolean recognition(Intent intent) {
-        String model = intent.getStringExtra(MODEL);
-        return model != null && model.startsWith("vosk:");
+    static String requestedModel(Intent intent) {
+        return intent.getStringExtra(MODEL);
     }
 
     private static ModelDownloadBackground obtain(Context context) {

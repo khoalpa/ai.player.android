@@ -44,6 +44,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.json.JSONArray;
@@ -107,11 +108,30 @@ final class TelegramContentScreen {
     private Consumer<TelegramLink> openPostLink;
     private Runnable loadNearEnd;
     private final java.util.Map<View, Runnable> pendingPreviews = new java.util.LinkedHashMap<>();
+    private final Map<View, Runnable> activePreviews = new java.util.LinkedHashMap<>();
 
-    private void loadNearbyPreviews(ScrollView scroll) {
-        int top = scroll.getScrollY();
-        int height = scroll.getHeight();
-        if (height <= 0) return;
+    private final TelegramPreviewWindow previewWindow = new TelegramPreviewWindow();
+
+    private void loadNearbyPreviews(ScrollView scroll, boolean layoutChanged) {
+        if (scroll != contentScroll || !previewWindow.shouldScan(
+                scroll.getScrollY(), scroll.getHeight(), layoutChanged)) return;
+        Rect bounds = new Rect();
+        jobs.removeIf(Future::isDone);
+        var active = activePreviews.entrySet().iterator();
+        while (active.hasNext()) {
+            var entry = active.next();
+            View preview = entry.getKey();
+            if (!preview.isAttachedToWindow()) {
+                active.remove();
+                continue;
+            }
+            preview.getDrawingRect(bounds);
+            scroll.offsetDescendantRectToMyCoords(preview, bounds);
+            if (previewWindow.shouldEvict(bounds.top, bounds.bottom)) {
+                entry.getValue().run();
+                active.remove();
+            }
+        }
         var iterator = pendingPreviews.entrySet().iterator();
         while (iterator.hasNext()) {
             var entry = iterator.next();
@@ -120,8 +140,9 @@ final class TelegramContentScreen {
                 iterator.remove();
                 continue;
             }
-            Rect bounds = postBounds(scroll, preview);
-            if (bounds.bottom >= top - height && bounds.top <= top + 2 * height) {
+            preview.getDrawingRect(bounds);
+            scroll.offsetDescendantRectToMyCoords(preview, bounds);
+            if (previewWindow.shouldLoad(bounds.top, bounds.bottom)) {
                 Runnable load = entry.getValue();
                 iterator.remove();
                 load.run();
@@ -155,7 +176,7 @@ final class TelegramContentScreen {
         this.download = download;
         history = activity.getSharedPreferences("telegram_link_history", Context.MODE_PRIVATE);
         readingHistory = new TelegramReadingHistory(history, HISTORY_LIMIT);
-        postTranslation = new TelegramPostTranslation(activity);
+        postTranslation = new TelegramPostTranslation(activity, activity.offlineModels());
     }
 
     void share(CharSequence text) {
@@ -652,7 +673,7 @@ final class TelegramContentScreen {
         contentScroll = scroll;
         scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> {
             if (y != oldY) {
-                loadNearbyPreviews(scroll);
+                loadNearbyPreviews(scroll, false);
                 scrollDirection = y > oldY ? 1 : -1;
                 scheduleNearbyTranslations();
             }
@@ -690,12 +711,12 @@ final class TelegramContentScreen {
                     pendingPost = null;
                     pendingScroll = -1;
                     scheduleNearbyTranslations();
-                    loadNearbyPreviews(scroll);
+                    loadNearbyPreviews(scroll, true);
                     if (loadNearEnd != null) loadNearEnd.run();
                 }
                 return;
             }
-            loadNearbyPreviews(scroll);
+            loadNearbyPreviews(scroll, true);
             if (loadNearEnd != null) loadNearEnd.run();
             if (pendingScroll < 0) return;
             int target = pendingScroll;
@@ -2741,7 +2762,22 @@ final class TelegramContentScreen {
                     android.view.Gravity.CENTER));
         }
         if (remote || fileId != 0) {
-            Runnable load = () -> loadPreview(address, fileId, request, remote, image, mediaAction == null);
+            Runnable load = new Runnable() {
+                @Override public void run() {
+                    AtomicBoolean cancelled = new AtomicBoolean();
+                    if (contentScroll != null) activePreviews.put(preview, () -> {
+                        cancelled.set(true);
+                        if (image.getDrawable() != null) {
+                            // Preserve layout while the bitmap is evicted, including on reverse scroll.
+                            image.setMinimumHeight(image.getHeight());
+                            image.setImageDrawable(null);
+                            if (mediaAction == null) image.setOnClickListener(null);
+                        }
+                        pendingPreviews.put(preview, this);
+                    });
+                    loadPreview(address, fileId, request, remote, image, mediaAction == null, cancelled);
+                }
+            };
             if (contentScroll == null) load.run();
             else pendingPreviews.put(preview, load);
         }
@@ -2749,13 +2785,14 @@ final class TelegramContentScreen {
     }
 
     private void loadPreview(String address, int fileId, int request, boolean remote,
-                             ImageView image, boolean expandable) {
+                             ImageView image, boolean expandable, AtomicBoolean cancelled) {
         if (remote) {
             jobs.add(network.submit(() -> {
+                if (cancelled.get()) return;
                 try {
                     byte[] bytes = org.jsoup.Jsoup.connect(address).followRedirects(false).timeout(8_000)
                             .maxBodySize(2 * 1024 * 1024).ignoreContentType(true).execute().bodyAsBytes();
-                    displayImage(image, decodePreview(bytes), request, expandable);
+                    if (!cancelled.get()) displayImage(image, decodePreview(bytes), request, expandable, cancelled);
                 } catch (Exception ignored) {
                     // Keep the caption and any video action when the thumbnail is unavailable.
                 }
@@ -2763,15 +2800,15 @@ final class TelegramContentScreen {
         } else if (fileId != 0 && session.get() instanceof TdJsonTelegramSessionClient) {
             TdJsonTelegramSessionClient client = (TdJsonTelegramSessionClient) session.get();
             client.downloadPreview(fileId, file -> {
-                if (!valid(request) || session.get() != client || !connected()) return;
+                if (!valid(request) || session.get() != client || !connected() || cancelled.get()) return;
                 jobs.add(network.submit(() -> {
-                    if (!valid(request) || file.length() > MAX_PREVIEW_BYTES) return;
+                    if (cancelled.get() || Thread.currentThread().isInterrupted() || file.length() > MAX_PREVIEW_BYTES) return;
                     BitmapFactory.Options options = new BitmapFactory.Options();
                     options.inJustDecodeBounds = true;
                     BitmapFactory.decodeFile(file.getAbsolutePath(), options);
-                    if (preparePreviewDecode(options)) {
+                    if (!cancelled.get() && preparePreviewDecode(options)) {
                         displayImage(image, BitmapFactory.decodeFile(file.getAbsolutePath(), options),
-                                request, expandable);
+                                request, expandable, cancelled);
                     }
                 }));
             });
@@ -2811,13 +2848,14 @@ final class TelegramContentScreen {
         return true;
     }
 
-    private void displayImage(ImageView image, Bitmap bitmap, int request, boolean expandable) {
+    private void displayImage(ImageView image, Bitmap bitmap, int request, boolean expandable, AtomicBoolean cancelled) {
         if (bitmap == null) return;
         activity.runOnUiThread(() -> {
-            if (!valid(request) || !image.isAttachedToWindow()) {
+            if (cancelled.get() || !valid(request) || !image.isAttachedToWindow()) {
                 bitmap.recycle();
                 return;
             }
+            image.setMinimumHeight(0);
             image.setImageBitmap(bitmap);
             image.setVisibility(View.VISIBLE);
             if (expandable) {
@@ -3275,6 +3313,7 @@ final class TelegramContentScreen {
         pendingPost = null;
         postCards.clear();
         pendingPreviews.clear();
+        activePreviews.clear();
         detectingPostLanguages.clear();
         translatedPosts.clear();
         expandedPosts.clear();

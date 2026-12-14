@@ -1190,7 +1190,7 @@ final class VideoSession {
         return true;
     }
 
-    void repairTranslation(TranscriptCue cue, String text, String source, boolean useM2m) {
+    void repairTranslation(TranscriptCue cue, String text, String source, M2mModelStore model) {
         if (!canEditTranslation(cue) || text.trim().isEmpty()) return;
         if (!text.equals(cue.sourceText)) {
             cue.sourceText = text;
@@ -1199,7 +1199,7 @@ final class VideoSession {
             cue.syncTranslationAfterSourceEdit();
             transcriptVersion++;
         }
-        translate(targetLanguage, source, cue, null, false, null, null, null, 0, useM2m);
+        translate(targetLanguage, source, cue, null, false, null, null, null, 0, model, false);
     }
 
     private void translate(String target, String configuredSource, TranscriptCue selected, Runnable onFinished) {

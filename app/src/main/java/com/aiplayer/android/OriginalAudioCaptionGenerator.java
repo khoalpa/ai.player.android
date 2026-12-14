@@ -69,6 +69,10 @@ final class OriginalAudioCaptionGenerator {
             callback.onFinished(new ArrayList<>(), UiText.label("task.asr_local_video_required"));
             return;
         }
+        if (MlKitSpeech.isKey(sourceLanguage)) {
+            MlKitSpeech.playback(context, this, videoUri, audioTrack, sourceLanguage, startMs, stopMs, null, 0, callback);
+            return;
+        }
         Timing timing = new Timing();
         withModel(sourceLanguage, stopMs == Long.MAX_VALUE, callback, (model, source) ->
                 recognize(videoUri, audioTrack, model, callback, timing, source, startMs, stopMs));
@@ -77,6 +81,11 @@ final class OriginalAudioCaptionGenerator {
     void generatePcm(byte[] mono, int sampleRate, long startMs, String sourceLanguage, Callback callback) {
         if (sampleRate <= 0 || (mono.length & 1) != 0) {
             callback.onFailed(UiText.label("player.buffer_asr_failed"));
+            return;
+        }
+        if (MlKitSpeech.isKey(sourceLanguage)) {
+            MlKitSpeech.playback(context, this, null, 0, sourceLanguage, startMs,
+                    startMs + mono.length / 2L * 1000 / sampleRate, mono, sampleRate, callback);
             return;
         }
         withModel(sourceLanguage, false, callback, (model, source) -> {
@@ -223,9 +232,9 @@ final class OriginalAudioCaptionGenerator {
         }
     }
 
-    long decodeForMlKit(Uri videoUri, int track, Callback callback, PcmOutput output) throws java.io.IOException {
+    long decodeForMlKit(Uri videoUri, int track, Callback callback, long start, long stop, PcmOutput output) throws java.io.IOException {
         return decode(videoUri, track, new PcmRecognition(output), null, null, callback,
-                new Timing(), 0, Long.MAX_VALUE);
+                new Timing(), start, stop);
     }
 
     interface PcmOutput {

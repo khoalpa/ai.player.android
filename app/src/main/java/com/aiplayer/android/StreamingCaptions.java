@@ -698,6 +698,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     @Override public int captureGeneration() { return previewCaptures ? 0 : capture; }
 
     @Override public void pcm(int generation, byte[] mono, int rate, long startUs) {
+        if (generation == 0 || closed || generation != capture) return;
         main.post(() -> {
             if (closed || capture != generation || model == null) return;
             long startMs = Math.max(0, startUs / 1000 + periodBaseMs);
@@ -928,7 +929,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         model = null;
         if (wantsRecognition()) {
             List<String> installed = "auto".equals(source) ? List.of() : models.vosk.availableModelKeys(source);
-            if (!installed.isEmpty()) model = installed.get(0);
+            model = models.defaults.playbackSpeech(source, installed);
             modelIssue = model != null ? null : activity.ui("auto".equals(source)
                     ? "player.buffer_source_required" : "player.buffer_asr_missing");
         } else {
@@ -966,7 +967,13 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         boolean enabled = !closed && !wholeRecognitionComplete
                 && model != null && wantsRecognition() && !recognitionFailed;
         if (enabled && capture == 0) capture = ++generation;
-        if (!enabled) capture = 0;
+        if (!enabled && capture != 0) {
+            // Cancelled callbacks return before clearing the busy flag.
+            capture = 0;
+            pending.clear();
+            recognitionBusy = false;
+            recognitionBehind = false;
+        }
     }
 
     private void modesChanged() {
