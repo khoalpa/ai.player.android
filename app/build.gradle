@@ -41,6 +41,17 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    packaging {
+        resources {
+            // The default service merge takes precedence over individual exclusions.
+            merges.remove("/META-INF/services/**")
+            merges.add("/META-INF/services/kotlinx.coroutines.*")
+            excludes += [
+                "/META-INF/services/io.grpc.LoadBalancerProvider",
+                "/META-INF/services/io.grpc.NameResolverProvider"
+            ]
+        }
+    }
     buildTypes {
         release {
             minifyEnabled true
