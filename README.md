@@ -1,10 +1,10 @@
 # AI Player for Android
 
-AI Player phát video trên Android, tạo transcript theo câu bằng Vosk và đọc lời gốc hoặc bản dịch bằng giọng TextToSpeech của thiết bị. Sau khi cài model, ứng dụng có thể dịch ngoại tuyến theo câu bằng ML Kit hoặc M2M100.
+AI Player phát video trên Android, nhận dạng lời thoại bằng ML Kit hoặc Vosk và dịch từng câu bằng ML Kit hoặc M2M100. Bạn có thể xem phụ đề, nghe lời gốc hoặc bản dịch bằng giọng đọc của thiết bị và dùng Qwen3 để rà soát văn bản.
 
-Trong ứng dụng, chạm biểu tượng bánh răng rồi mở **Cài đặt → Hướng dẫn** (**Settings → Help**). Mã nguồn hiện tại dùng phiên bản **0.2.0** (`versionCode = 20`).
+Trong ứng dụng, chạm biểu tượng bánh răng rồi mở **Cài đặt → Hướng dẫn** (**Settings → Help**). Mã nguồn hiện tại dùng phiên bản **0.2.1** (`versionCode = 21`).
 
-[Ủng hộ tác giả](#ủng-hộ-tác-giả)
+[Bắt đầu với transcript](#transcript-bản-dịch-và-phụ-đề) · [Quản lý model](#tải-cài-lại-và-xuất-model) · [Ủng hộ tác giả](#ủng-hộ-tác-giả)
 
 ## Giao diện ứng dụng
 
@@ -101,11 +101,11 @@ Nếu gặp `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, APK đang cài và APK mới c
 
 ## Transcript, bản dịch và phụ đề
 
-Khi chọn **Tạo transcript** hoặc **Nhận dạng lại**, mục **Model cho lượt mới** liệt kê các model đã cài cho ngôn ngữ lời thoại. Ứng dụng chọn **Vosk Large** mặc định nếu có, hoặc **Vosk Small** nếu chỉ có Small. Thiết lập này áp dụng cho lần nhận dạng tiếp theo. Thông tin nguồn của transcript đã lưu vẫn hiển thị model từng tạo bản đó. Để cài thêm model, mở **Cài đặt → Model và giọng đọc → Nhận dạng**.
+Mở video từ thiết bị, URL hoặc Telegram. Nếu đã có tệp phụ đề, chọn **⋮ → Nhập phụ đề (SRT/VTT)** rồi chuyển đến bước 3.
 
-1. Trong **Cài đặt → Ngôn ngữ và phụ đề**, chọn ngôn ngữ nguồn và đích. Mặc định là tiếng Nhật sang tiếng Anh. Vosk hỗ trợ thêm ngôn ngữ khi cài model tương ứng.
-2. Chọn **Tạo transcript** và chọn track âm thanh nếu video có nhiều track. Vosk dùng mốc thời gian của từng từ để ghép lời thoại thành câu theo dấu câu và khoảng ngắt. Với lời thoại dài, ứng dụng ưu tiên tách ở chỗ ngắt tự nhiên để phụ đề dễ đọc. Nếu đã có phụ đề theo thời gian, dùng **Nhập phụ đề (SRT/VTT)** trong menu **⋯**.
-3. Danh sách transcript trong trình phát hiển thị lời gốc theo câu. Khi có bản dịch, mỗi câu đã dịch hiển thị cả lời gốc và bản dịch. Chạm vào câu để tua đến mốc thời gian tương ứng.
+1. Vào **Cài đặt → Ngôn ngữ và phụ đề**, chọn ngôn ngữ lời thoại và ngôn ngữ đích. Ví dụ, để xem video tiếng Nhật với phụ đề tiếng Việt, chọn **Tiếng Nhật → Tiếng Việt**.
+2. Chọn **Tạo transcript**, kiểm tra ngôn ngữ lời thoại và chọn luồng âm thanh nếu có nhiều luồng. Dùng **ML Kit** nếu thiết bị hỗ trợ hoặc chọn **Vosk** đã cài cho ngôn ngữ đó. Để tạo lại transcript bằng model khác, chọn **Nhận dạng lại**.
+3. Chọn **Dịch** để dịch theo câu hoặc **Dịch thủ công** để nhập bản dịch có sẵn. Chạm vào một câu trong **Transcript** để tua đến câu đó.
 4. Chạm biểu tượng CC hoặc loa để chuyển qua **Tắt → Gốc → Dịch** cho phụ đề hoặc phát âm. Trong **Cài đặt → Model và giọng đọc → Giọng đọc**, chọn **Ưu tiên giọng đọc** là **Tự động**, **Nam** hoặc **Nữ**. Chọn **Tự chọn theo ưu tiên** trong danh sách giọng của ngôn ngữ cần áp dụng, hoặc chọn một giọng cụ thể. Danh sách phụ thuộc bộ máy đọc văn bản của thiết bị.
 
 ### Tự tạo phụ đề và dịch khi phát
@@ -124,7 +124,7 @@ Trong thanh công cụ **Transcript**, mở **Dịch thủ công**.
 
 ### Dịch và cải thiện transcript ngoại tuyến
 
-Chọn **Dịch**, rồi chọn **Model dịch** và **Ngôn ngữ đích** trong hộp thoại. **ML Kit** dùng tiếng Anh làm trung gian khi cả hai ngôn ngữ đều khác tiếng Anh. **M2M100 418M INT8** dịch trực tiếp trên Android ARM64 và cần khoảng 1,15 GB. Có thể chọn **M2M100 1.2B INT8** (khoảng 1,53 GB) cho từng lượt dịch khi cả nguồn và đích được M2M100 hỗ trợ. Bản 1.2B tải, nhập và xuất riêng. Ứng dụng tiếp tục ưu tiên 418M khi chọn M2M100 mặc định. Model 1.2B của Meta dùng giấy phép MIT, với bản ONNX INT8 từ [gói NoBuds tại commit 3efcf0e](https://huggingface.co/burakaydinofficial/AudioProcessing/commit/3efcf0e77392fc4e8c44af0add8f5b6762c96607).
+Chọn **Dịch**, rồi chọn **Model dịch** và **Ngôn ngữ đích** trong hộp thoại. **ML Kit** dùng tiếng Anh làm trung gian khi cả hai ngôn ngữ đều khác tiếng Anh. **M2M100 418M INT8** dịch trực tiếp trên Android ARM64 và cần khoảng 1,15 GB. Có thể chọn **M2M100 1.2B INT8** (khoảng 1,53 GB) cho từng lượt dịch khi cả nguồn và đích được M2M100 hỗ trợ. Bản 1.2B tải, nhập và xuất riêng. Model 1.2B của Meta dùng giấy phép MIT, với bản ONNX INT8 từ [gói NoBuds tại commit 3efcf0e](https://huggingface.co/burakaydinofficial/AudioProcessing/commit/3efcf0e77392fc4e8c44af0add8f5b6762c96607).
 
 Trong thanh công cụ **Transcript**, chạm biểu tượng **Cải thiện bản gốc** để chuẩn hóa trình bày và rà soát từ lặp, hoặc **Cải thiện bản dịch** để rà soát số liệu, đơn vị, thuật ngữ và chữ nguồn có thể bị sót. Có thể lưu quy ước cho từng video và ngôn ngữ theo mẫu `cách viết cũ = cách viết chuẩn`.
 
@@ -160,16 +160,26 @@ Trong **Cài đặt → Dữ liệu và bộ nhớ**, xem dung lượng còn tr�
 
 ## Tải, cài lại và xuất model
 
-Trong tab **Dịch offline**, mở mục **ML Kit** để xem các gói ngôn ngữ. Các dòng M2M100 có nhãn **Dịch trực tiếp**. Các model Qwen khả dụng nằm dưới mục **Cải thiện văn bản**.
+Mở **Cài đặt → Model và giọng đọc**. Nếu chưa thấy model cần dùng, chạm **+** bên phải tên nhóm để xem các gói có thể thêm.
 
-Mở **Cài đặt → Model và giọng đọc**. Để tải một model, chọn **⋮ → Tải model** ở bên phải dòng tương ứng. Với ML Kit, dùng **Tải gói thiếu** để tải các gói còn thiếu cho cả cặp ngôn ngữ. Các thao tác dưới đây áp dụng cho cả hai kênh cài đặt.
+| Tab | Nhóm model | Cách chọn gói |
+| --- | --- | --- |
+| **Nhận dạng** | ML Kit, Vosk | Chọn gói đúng với ngôn ngữ lời thoại. |
+| **Dịch offline** | ML Kit, M2M100 | Kiểm tra cặp ngôn ngữ ở đầu tab. Với ML Kit, chọn **Tải gói dịch offline** để bổ sung các gói còn thiếu. |
+| **Cải thiện văn bản** | Qwen3 | Chọn model để rà soát lời gốc hoặc bản dịch. |
+
+Trong tab **Mặc định**, chọn model riêng cho từng tác vụ video, nhận dạng và dịch khi phát, hoặc dịch bài viết Telegram. Ví dụ, bạn có thể dùng M2M100 cho bản dịch transcript và ML Kit cho phụ đề khi phát. Chọn **Tự động** để ứng dụng tự chọn. Đổi mặc định không làm thay đổi transcript đã lưu.
+
+Với gói dịch ML Kit, dấu **≈** biểu thị dung lượng ước tính trước khi tải. **Chưa rõ dung lượng** có nghĩa là ứng dụng chưa đo được kích thước gói. Xem trạng thái **Sẵn sàng** để biết gói đã dùng được hay chưa.
+
+Trong danh mục, mở **⋮** bên phải model để tải hoặc nhập tệp. Với model đã cài, mở cùng menu để xem các thao tác có sẵn.
 
 | Model      | Cài lần đầu từ tệp                                                                            | Menu **⋮** sau khi đã cài                     |
 | ---------- | --------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | **Vosk**   | Trong **Nhận dạng**, chọn **⋮ → Nhập tệp model** tại dòng ngôn ngữ tương ứng và chọn gói ZIP. | **Cài lại từ tệp** hoặc **Xuất model** (ZIP). |
 | **M2M100** | Trong **Dịch offline**, chọn **⋮ → Nhập tệp model** và chọn ZIP đã xuất hoặc các tệp rời.     | **Cài lại từ tệp** hoặc **Xuất model** (ZIP). |
 
-Để cài model Vosk ngoài danh sách ban đầu, chọn **Nhận dạng → Thêm model**. Có thể chọn từ danh mục, nhập URL HTTPS trực tiếp đến gói ZIP hoặc nhập tệp ZIP. Model bổ sung đã cài xuất hiện trong **Model đã thêm**.
+Để cài model Vosk ngoài danh sách ban đầu, chọn **Nhận dạng → Vosk → +**. Có thể chọn từ danh mục, nhập URL HTTPS trực tiếp đến gói ZIP hoặc nhập tệp ZIP. Model bổ sung đã cài xuất hiện trong **Model đã thêm**.
 
 Sau khi chọn **Xuất model**, chọn nơi lưu tệp. Dùng tệp đã xuất để cài trên thiết bị khác hoặc cài lại trên thiết bị hiện tại. Gói ML Kit được tải qua ứng dụng.
 
@@ -186,7 +196,7 @@ Nếu tải năm tệp M2M100 bên dưới trên máy tính rồi chuyển sang 
 
 ## Build và kiểm thử
 
-Bản build chuẩn của cả hai biến thể đóng gói bộ tách token M2M100, TDLib và bộ chạy Qwen CPU (`libaiplayer_context.so`). Vulkan là backend tùy chọn, không phải điều kiện để đóng gói Qwen. Cấu hình mặc định hiện là `OFF`; dùng `-PaiplayerVulkan=true` khi đã cài đủ công cụ Vulkan. Workflow Android build kiểm tra sự hiện diện của cả ba thư viện trong APK. Việc có thư viện trong APK không thay thế kiểm thử nạp model và chạy suy luận trên thiết bị.
+Bản build chuẩn đóng gói bộ tách token M2M100, TDLib và bộ chạy Qwen CPU (`libaiplayer_context.so`). Vulkan là backend tùy chọn, không phải điều kiện để đóng gói Qwen. Cấu hình mặc định hiện là `OFF`; dùng `-PaiplayerVulkan=true` khi đã cài đủ công cụ Vulkan. Workflow Android build kiểm tra sự hiện diện của cả ba thư viện trong APK. Việc có thư viện trong APK không thay thế kiểm thử nạp model và chạy suy luận trên thiết bị.
 
 Kịch bản kiểm tra trên Redmi nằm trong [tài liệu nghiệm thu model và hiệu đính](docs/model-acceptance-ja-vi.md).
 
