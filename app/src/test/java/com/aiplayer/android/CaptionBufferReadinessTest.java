@@ -69,4 +69,27 @@ public class CaptionBufferReadinessTest {
         assertEquals(55_000, result.readyThrough);
         assertNull(result.blockingCue);
     }
+
+    @Test public void missingTranslationTakesPriorityOverVoice() {
+        TranscriptCue cue = new TranscriptCue(0, 1000, "hello");
+        List<TranscriptCue> cues = List.of(cue);
+        CaptionBufferReadiness state = CaptionBufferReadiness.evaluate(0, 1000, 1000,
+                cues, new CueTimeline(cues), true, ignored -> false);
+        assertEquals("player.buffer_translation_missing", CaptionBufferReadiness.failure(
+                state, true, true, false, false, ignored -> "player.buffer_translation_missing",
+                ignored -> "player.buffer_voice_missing", ignored -> null));
+        cue.setTranslation("hola", TranscriptCue.TranslationOrigin.AUTOMATIC);
+        assertEquals("player.buffer_voice_missing", CaptionBufferReadiness.failure(
+                state, true, true, false, false, ignored -> null,
+                ignored -> "player.buffer_voice_missing", ignored -> null));
+    }
+
+    @Test public void waitsForRecognitionUnlessStalledOrAudioFailed() {
+        assertNull(CaptionBufferReadiness.failure(null, false, false, false, false,
+                ignored -> null, ignored -> null, ignored -> null));
+        assertEquals("player.buffer_asr_failed", CaptionBufferReadiness.failure(null, false, false,
+                true, false, ignored -> null, ignored -> null, ignored -> null));
+        assertEquals("player.buffer_audio_unavailable", CaptionBufferReadiness.failure(null, false,
+                false, true, true, ignored -> null, ignored -> null, ignored -> null));
+    }
 }

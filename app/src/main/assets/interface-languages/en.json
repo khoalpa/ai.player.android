@@ -448,6 +448,8 @@
     "stored.delete_failed": "Could not delete the data.",
     "stored.deleted": "Data deleted.",
     "models.package_name": "Download package: {name}",
+    "models.size_unknown": "Size unknown",
+    "models.mlkit_size_note": "Sizes refer to downloads. ≈ indicates an estimate. Disk usage may differ.",
     "models.installed_size": "Installed size: {size}",
     "models.info": "Model information · {name}",
     "updates.section": "App updates",

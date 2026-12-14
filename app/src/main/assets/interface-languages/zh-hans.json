@@ -286,6 +286,8 @@
     "models.install_download_failed": "无法保存下载的模型。",
     "models.install_progress": "正在下载并解压 · {percent}%",
     "models.installed": "已安装",
+    "models.size_unknown": "大小未知",
+    "models.mlkit_size_note": "下载大小可能与安装后占用的空间不同。≈ 表示估算值。",
     "models.installed_size": "安装后大小：{size}",
     "models.m2m_download_cancelled": "已停止下载 M2M100。",
     "models.m2m_integrity_failed": "M2M100 模型文件 {name} 未通过完整性检查。",

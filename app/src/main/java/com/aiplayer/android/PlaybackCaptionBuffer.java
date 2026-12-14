@@ -100,10 +100,33 @@ final class PlaybackCaptionBuffer {
         nextPoll = 0;
     }
 
+    void releaseIdleRecognition() {
+        if (!voskInUse || activeRecognition != null || session.busy) return;
+        voskInUse = false;
+        generator.releaseCachedModel(() -> {});
+    }
+
+    void modelChanged(ModelPreferences.Task task) {
+        if (task == ModelPreferences.Task.SPEECH) {
+            if (activeRecognition != null) activeRecognition.cancelled = true;
+            activeRecognition = null;
+            recognitionRetry = 0;
+            recognitionIssue = null;
+            releaseIdleRecognition();
+        } else if (task == ModelPreferences.Task.CAPTIONS) {
+            stopTranslation();
+            translationRetry = 0;
+            translationIssue = null;
+            failedTranslations = List.of();
+        }
+        nextPoll = 0;
+    }
+
     private void stopTranslation() {
-        if (activeTranslation != null) activeTranslation.close();
+        TranslationClient previous = activeTranslation;
         activeTranslation = null;
         translating = List.of();
+        if (previous != null) previous.close();
     }
 
     private String recognitionModel;
@@ -283,6 +306,7 @@ final class PlaybackCaptionBuffer {
             @Override public void onTranslated(int index, String text) {
                 if (activeTranslation != client || session.busy || text == null || TextChecks.isBlank(text)
                         || (session.targetLanguage != null && !language.equals(session.targetLanguage))) return;
+                if (index < 0 || index >= original.size()) return;
                 TranscriptCue cue = original.get(index);
                 if (!session.cues.contains(cue) || cue.hasTranslation()
                         || !cue.sourceText.equals(input.get(index).sourceText)) return;

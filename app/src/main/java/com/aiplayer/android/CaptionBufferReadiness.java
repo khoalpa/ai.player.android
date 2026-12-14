@@ -45,4 +45,26 @@ final class CaptionBufferReadiness {
         }
         return new CaptionBufferReadiness(readyThrough, null);
     }
+
+    static String failure(CaptionBufferReadiness readiness, boolean needsTranslation, boolean speechEnabled,
+                          boolean stalled, boolean audioScanFailed,
+                          java.util.function.Function<TranscriptCue, String> translationIssue,
+                          java.util.function.Function<TranscriptCue, String> voiceIssue,
+                          java.util.function.LongFunction<String> recognitionIssue) {
+        TranscriptCue cue = readiness == null ? null : readiness.blockingCue;
+        if (cue != null && needsTranslation && !cue.hasTranslation()) {
+            String issue = translationIssue.apply(cue);
+            if ("player.buffer_translation_missing".equals(issue)) return issue;
+            return stalled ? "player.buffer_translation_failed" : null;
+        }
+        if (cue != null && speechEnabled) {
+            String issue = voiceIssue.apply(cue);
+            if ("player.buffer_voice_missing".equals(issue)) return issue;
+            return stalled ? "player.buffer_speech_failed" : null;
+        }
+        String issue = readiness == null ? null : recognitionIssue.apply(readiness.readyThrough);
+        if ("player.buffer_asr_missing".equals(issue) || "player.buffer_source_required".equals(issue)) return issue;
+        if (audioScanFailed) return "player.buffer_audio_unavailable";
+        return stalled ? "player.buffer_asr_failed" : null;
+    }
 }

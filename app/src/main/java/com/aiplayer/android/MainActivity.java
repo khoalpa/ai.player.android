@@ -5060,7 +5060,7 @@ public final class MainActivity extends ComponentActivity {
                     .setPositiveButton(ui("common.save"), (dialog, which) -> {
                         for (int i = 0; i < tasks.length; i++) {
                             if (boxes.get(i).isChecked()) saveDefault(tasks[i], id);
-                            else if (id.equals(prefs.get(tasks[i]))) prefs.set(tasks[i], ModelPreferences.AUTO);
+                            else if (id.equals(prefs.get(tasks[i]))) saveDefault(tasks[i], ModelPreferences.AUTO);
                         }
                         renderModels();
                     }));
@@ -5069,7 +5069,14 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void saveDefault(Task task, String id) {
+        boolean changed = !id.equals(work.models.defaults.get(task));
         work.models.defaults.set(task, id);
+        if (changed && (task == Task.SPEECH || task == Task.CAPTIONS)) {
+            session.captionBuffer.modelChanged(task);
+            captionBufferIssue = null;
+            captionPrebufferProgress = -1;
+            captionPrebufferProgressAt = android.os.SystemClock.elapsedRealtime();
+        }
         if (task == Task.SPEECH && MlKitSpeech.isKey(id)
                 && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -5288,60 +5295,64 @@ public final class MainActivity extends ComponentActivity {
         iconButton(header, R.drawable.ic_control_add, ui("models.add_recognition"), false,
                 () -> showMlKitSpeechChoices(models)).setEnabled(!session.busy && !models.downloads.active());
         for (String language : sortedMlKitLanguages(MlKitSpeech.supportedLanguages())) {
-            renderMlKitSpeechPackage(models, language);
+            renderMlKitSpeechPackage(models, language, -1);
         }
     }
 
     private void downloadMlKitSpeechModel(OfflineModels models, String language) {
-        MlKitSpeech.download(getApplicationContext(), language, models.downloads.wifiOnly(), error -> {
-            if (destroyed || modelForm == null) return;
+        MlKitSpeech.download(getApplicationContext(), language, models.downloads.wifiOnly(),
+                () -> refreshSpeechRow(models, language), error -> {
+            if (destroyed || modelForm == null || modelTab != ModelTab.RECOGNITION) return;
             if (error != null) Toast.makeText(this, "models.named_download_failed".equals(error)
                     ? ui(error, "name", ui("models.mlkit_asr")) : ui(error), Toast.LENGTH_LONG).show();
-            renderModels();
+            refreshSpeechRow(models, language);
         });
     }
 
+    private void refreshSpeechRow(OfflineModels models, String language) {
+        if (destroyed || modelForm == null || modelTab != ModelTab.RECOGNITION) return;
+        View old = modelForm.findViewWithTag(MlKitSpeech.key(language));
+        if (old == null || old.getParent() != modelForm) return;
+        int index = modelForm.indexOfChild(old);
+        modelForm.removeView(old);
+        renderMlKitSpeechPackage(models, language, index);
+    }
     private void showMlKitSpeechChoices(OfflineModels models) {
         showModelChoices(ui("models.mlkit_asr_download"), sortedMlKitLanguages(MlKitSpeech.supportedLanguages()),
-                this::languageName, choice -> downloadMlKitSpeechModel(models, choice));
+                language -> speechSizeLabel(languageName(language), language), choice -> downloadMlKitSpeechModel(models, choice));
     }
 
-    private void renderMlKitSpeechPackage(OfflineModels models, String language) {
-        LinearLayout row = modelRowDetails(marked(languageName(language), MlKitSpeech.key(language)), ui("models.added_ready"), "", -1,
-                PlayerAppearance.StatusIcon.SUCCESS, ui("models.mlkit_asr_engine"), null, true);
-        row.setVisibility(View.GONE);
-        Button menu = iconButton(row, R.drawable.ic_control_more,
-                ui("models.actions", "name", languageName(language)), false, null);
-        menu.setEnabled(!session.busy && !models.downloads.active());
-        refreshMlKitSpeechPackage(models, language, row, menu);
+    private String speechSizeLabel(String label, String language) {
+        long bytes = MlKitSpeech.downloadBytes(this, language);
+        return bytes > 0 ? label + " · " + storageSize(bytes) : label;
     }
 
-    private void refreshMlKitSpeechPackage(OfflineModels models, String language, LinearLayout row, Button menu) {
-        if (destroyed || modelForm == null || row.getParent() != modelForm) return;
-        MlKitSpeech.status(getApplicationContext(), language, state -> {
-            if (destroyed || modelForm == null || row.getParent() != modelForm) return;
-            if ("models.mlkit_asr_ready".equals(state)) {
-                menu.setOnClickListener(anchor -> showMlKitSpeechMenu(anchor, models, language));
-                row.setVisibility(View.VISIBLE);
-            } else if ("models.mlkit_asr_downloading".equals(state)) {
-                row.postDelayed(() -> refreshMlKitSpeechPackage(models, language, row, menu), 1_500L);
-            } else {
-                modelForm.removeView(row);
-            }
+    private void renderMlKitSpeechPackage(OfflineModels models, String language, int index) {
+        TextView pending = createModelText("", false);
+        LinearLayout form = modelForm;
+        MlKitSpeechRow.observe(this, form, pending, language, index,
+                () -> !destroyed && modelForm == form && modelTab == ModelTab.RECOGNITION, position -> {
+            LinearLayout row = modelRowDetails(marked(languageName(language), MlKitSpeech.key(language)),
+                    MlKitPackageLabel.installed(ui("models.added_ready"), MlKitSpeech.downloadBytes(this, language),
+                            ui("models.size_unknown"), this::storageSize), "", -1,
+                    PlayerAppearance.StatusIcon.SUCCESS, ui("models.mlkit_asr_engine"), null, false);
+            modelForm.removeView(row);
+            row.setTag(MlKitSpeech.key(language));
+            modelForm.addView(row, position);
+            Button menu = iconButton(row, R.drawable.ic_control_more,
+                    ui("models.actions", "name", languageName(language)), false, null);
+            menu.setOnClickListener(anchor -> showMlKitSpeechMenu(anchor, models, language, row.getChildAt(0)));
+            menu.setEnabled(!session.busy && !models.downloads.active());
         });
     }
 
-    private void showMlKitSpeechMenu(View anchor, OfflineModels models, String language) {
+    private void showMlKitSpeechMenu(View anchor, OfflineModels models, String language, View details) {
         if (session.busy || models.downloads.active()) return;
         PlayerPopupMenu popup = new PlayerPopupMenu(anchor, settings);
         defaultMenu(popup, MlKitSpeech.key(language), Task.TRANSCRIPT, Task.SPEECH);
         addModelMenuItem(popup, ui("models.info", "name", languageName(language)),
                 android.R.drawable.ic_menu_info_details, PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
-            new PlayerAppearance.DialogBuilder(this, settings)
-                    .setTitle(ui("models.info", "name", languageName(language)))
-                    .setMessage(ui("models.mlkit_asr_engine") + "\n" + ui("models.added_ready"))
-                    .setNegativeButton(ui("common.close"), null).show();
-            return true;
+            return details.performClick();
         });
         addModelMenuItem(popup, ui("models.add_recognition"), R.drawable.ic_control_add,
                 PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
@@ -6155,7 +6166,8 @@ public final class MainActivity extends ComponentActivity {
         iconButton(mlKitHeader, R.drawable.ic_control_add, ui("models.add"), false, () -> {
             List<String> languages = new ArrayList<>(TranslateLanguage.getAllLanguages());
             showModelChoices(ui("models.fetch_missing"), sortedMlKitLanguages(languages),
-                    this::languageName, language -> {
+                    language -> languageName(language) + " · " + ui(models.downloadedTranslations.contains(language)
+                            ? "models.added_ready" : "models.not_downloaded") + MlKitPackageLabel.translationEstimate(this::storageSize), language -> {
                         if (!models.downloadedTranslations.contains(language)) models.downloadTranslations(List.of(language));
                     });
         }).setEnabled(!session.busy && !OfflineModels.pending(models.translation));
@@ -6165,6 +6177,8 @@ public final class MainActivity extends ComponentActivity {
                     null, () -> models.deleteTranslation(language), null, null);
         }
     }
+
+
 
     private List<String> sortedMlKitLanguages(java.util.Collection<String> languages) {
         List<String> sorted = new ArrayList<>(languages);
@@ -6238,8 +6252,9 @@ public final class MainActivity extends ComponentActivity {
             icon = PlayerAppearance.StatusIcon.WORKING;
         }
         if (recognition && (downloaded || bundled)) role = marked(role, language);
+        if (!recognition && downloaded) status += MlKitPackageLabel.translationEstimate(this::storageSize);
         LinearLayout row = !recognition ? modelRowDetails(marked(name, ModelPreferences.ML), status, role, downloaded ? bytes : -1, icon,
-                ui("models.mlkit_engine"), null, true) : added
+                ui("models.mlkit_engine"), null, false) : added
                 ? modelRowDetails(name, status, role, downloaded ? bytes : -1, icon, ui("models.vosk_engine"),
                         VoskModelStore.downloadPackage(language), false)
                 : modelRowDetails(language, status, role, downloaded ? bytes : -1, icon);
@@ -6391,6 +6406,9 @@ public final class MainActivity extends ComponentActivity {
         details.setGravity(Gravity.CENTER_VERTICAL);
         details.setOnClickListener(view -> {
             String message = engine + "\n" + summary;
+            if (ui("models.mlkit_engine").equals(engine) || ui("models.mlkit_asr_engine").equals(engine)) {
+                message += "\n" + ui("models.mlkit_size_note");
+            }
             if (downloadPackage != null) message += "\n" + ui("models.package_name", "name", downloadPackage);
             if (installedBytes >= 0) {
                 message += "\n" + ui("models.installed_size", "size", storageSize(installedBytes));
@@ -6533,34 +6551,11 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout profile = telegramSettingsProfile;
         Button pageAction = telegramSettingsAction;
         telegramProfileClient = client;
-        profile.removeAllViews();
-        TextView loading = taskDetailText(profile);
-        loading.setText(ui("telegram.profile_loading"));
-        client.accountProfile(account -> {
-            if (destroyed || telegramSettingsAction != pageAction || telegramSession != client
-                    || loading.getParent() != profile || !isTelegramConnected()) return;
-            profile.removeAllViews();
-            if (account == null) {
-                taskDetailText(profile).setText(ui("telegram.profile_failed"));
-                compactButton(profile, ui("common.retry"), () -> loadTelegramSettingsProfile(client));
-                return;
-            }
-            String name = account.name;
-            String username = account.username;
-            String initialSource = name.isEmpty() ? username : name;
-            String initial = initialSource.isEmpty() ? "T"
-                    : initialSource.substring(0, initialSource.offsetByCodePoints(0, 1)).toUpperCase(Locale.ROOT);
-            telegramSettingsAvatar.setText(initial);
-            telegramSettingsAvatar.setVisibility(View.VISIBLE);
-            TextView displayName = taskDetailText(profile);
-            displayName.setTextSize(settings.textSize(18));
-            displayName.setTypeface(null, Typeface.BOLD);
-            String handle = username.isEmpty() ? "" : getString(R.string.telegram_handle, username);
-            displayName.setText(!name.isEmpty() ? name : handle.isEmpty() ? ui("settings.telegram") : handle);
-            if (!name.isEmpty() && !handle.isEmpty()) taskDetailText(profile).setText(handle);
-        });
+        TelegramProfileView.load(this, client, profile, telegramSettingsAvatar, settings,
+                () -> !destroyed && telegramSettingsAction == pageAction && telegramSession == client
+                        && telegramSettingsProfile == profile && isTelegramConnected() && !telegramLogoutPending,
+                () -> loadTelegramSettingsProfile(client));
     }
-
     private void handleTelegramSettingsAction() {
         if (telegramRequestPending) return;
         if (telegramSession != null
@@ -9194,7 +9189,7 @@ public final class MainActivity extends ComponentActivity {
         refresh.run();
     }
 
-    private TextView taskDetailText(LinearLayout content) {
+    TextView taskDetailText(LinearLayout content) {
         TextView text = new TextView(this);
         text.setTextSize(settings.textSize(14));
         text.setPadding(0, dp(4), 0, dp(4));
@@ -10032,23 +10027,10 @@ public final class MainActivity extends ComponentActivity {
 
     private String captionPrebufferFailure(CaptionBufferReadiness readiness, boolean needsTranslation,
                                            boolean speechEnabled, boolean stalled) {
-        TranscriptCue cue = readiness == null ? null : readiness.blockingCue;
-        if (cue != null && needsTranslation && !cue.hasTranslation()) {
-            String issue = session.captionBuffer.translationIssueFor(cue);
-            if ("player.buffer_translation_missing".equals(issue)) return issue;
-            return stalled ? "player.buffer_translation_failed" : null;
-        }
-        if (cue != null && speechEnabled) {
-            String issue = bufferedSpeech.issueFor(bufferedLine(cue));
-            if ("player.buffer_voice_missing".equals(issue)) return issue;
-            return stalled ? "player.buffer_speech_failed" : null;
-        }
-        String issue = readiness == null ? null : session.captionBuffer.recognitionIssueAt(readiness.readyThrough);
-        if ("player.buffer_asr_missing".equals(issue) || "player.buffer_source_required".equals(issue)) return issue;
-        if (session.audioTrackScanFailed) return "player.buffer_audio_unavailable";
-        return stalled ? "player.buffer_asr_failed" : null;
+        return CaptionBufferReadiness.failure(readiness, needsTranslation, speechEnabled, stalled,
+                session.audioTrackScanFailed, session.captionBuffer::translationIssueFor,
+                cue -> bufferedSpeech.issueFor(bufferedLine(cue)), session.captionBuffer::recognitionIssueAt);
     }
-
     private void updateCaptionPrebufferNotice(long position, long horizon, CaptionBufferReadiness readiness,
                                               boolean needsTranslation, boolean speechEnabled, boolean wholeVideo,
                                               boolean wholeVideoFallback) {
@@ -10203,9 +10185,14 @@ public final class MainActivity extends ComponentActivity {
         super.onPause();
     }
 
+    private final Runnable releaseIdleRecognition = () -> {
+        if (!started && !destroyed) session.captionBuffer.releaseIdleRecognition();
+    };
+
     @Override
     protected void onStart() {
         super.onStart();
+        main.removeCallbacks(releaseIdleRecognition);
         started = true;
         if (webVideoCaptions != null) webVideoCaptions.setForeground(true);
         if (hasVideo) updateControls(work.status());
@@ -10236,6 +10223,7 @@ public final class MainActivity extends ComponentActivity {
         speech.stop();
         bufferedSpeech.reset();
         session.captionBuffer.prioritize();
+        if (!isChangingConfigurations()) main.postDelayed(releaseIdleRecognition, 30_000L);
         if (audioPreview != null) audioPreview.stop();
         savePlaybackSession();
         super.onStop();
@@ -10243,6 +10231,7 @@ public final class MainActivity extends ComponentActivity {
 
     @Override
     protected void onDestroy() {
+        main.removeCallbacks(releaseIdleRecognition);
         if (webVideoCaptions != null) webVideoCaptions.close();
         if (webVideoPlayer != null) webVideoPlayer.dismiss();
         if (onlineVideoExport != null) onlineVideoExport.close();

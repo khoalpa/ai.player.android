@@ -448,6 +448,8 @@
     "stored.delete_failed": "Không thể xóa dữ liệu.",
     "stored.deleted": "Đã xóa dữ liệu.",
     "models.package_name": "Gói tải: {name}",
+    "models.size_unknown": "Chưa rõ dung lượng",
+    "models.mlkit_size_note": "Dung lượng tải xuống có thể khác dung lượng đã cài. Ký hiệu ≈ chỉ giá trị ước tính.",
     "models.installed_size": "Dung lượng đã cài: {size}",
     "models.info": "Thông tin model · {name}",
     "updates.section": "Cập nhật ứng dụng",

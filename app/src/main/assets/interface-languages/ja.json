@@ -286,6 +286,8 @@
     "models.install_download_failed": "ダウンロードしたモデルを保存できませんでした。",
     "models.install_progress": "ダウンロードと展開中 · {percent}%",
     "models.installed": "インストール済み",
+    "models.size_unknown": "サイズ不明",
+    "models.mlkit_size_note": "ダウンロード容量はインストール後のサイズと異なる場合があります。≈ は概算です。",
     "models.installed_size": "インストール済みのサイズ：{size}",
     "models.m2m_download_cancelled": "M2M100のダウンロードを停止しました。",
     "models.m2m_integrity_failed": "M2M100モデルファイル {name} の整合性を確認できませんでした。",

@@ -286,6 +286,8 @@
     "models.install_download_failed": "다운로드한 모델을 저장할 수 없습니다.",
     "models.install_progress": "다운로드 및 압축 해제 중 · {percent}%",
     "models.installed": "설치됨",
+    "models.size_unknown": "용량 알 수 없음",
+    "models.mlkit_size_note": "다운로드 크기는 설치 후 용량과 다를 수 있습니다. ≈는 추정값입니다.",
     "models.installed_size": "설치된 크기: {size}",
     "models.m2m_download_cancelled": "M2M100 다운로드를 중지했습니다.",
     "models.m2m_integrity_failed": "M2M100 모델 파일 {name}의 무결성 검사에 실패했습니다.",

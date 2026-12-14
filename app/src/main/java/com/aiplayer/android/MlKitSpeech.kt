@@ -66,6 +66,16 @@ internal object MlKitSpeech {
     private val io = CoroutineScope(Dispatchers.IO)
     private val modelLocks = locales.mapValues { Mutex() }
 
+    data class Transfer(val downloaded: Long, val total: Long)
+    private val transfers = java.util.concurrent.ConcurrentHashMap<String, Transfer>()
+    @JvmStatic fun transfer(language: String) = transfers[language]
+
+    private fun sizes(context: Context) =
+        context.getSharedPreferences("mlkit_speech_downloads", Context.MODE_PRIVATE)
+
+    @JvmStatic fun downloadBytes(context: Context, language: String) =
+        sizes(context).getLong(language, -1L)
+
     @JvmStatic fun supportedLanguages(): List<String> = locales.keys.sorted()
 
     @JvmStatic fun key(language: String) = PREFIX + language
@@ -96,13 +106,17 @@ internal object MlKitSpeech {
     }
 
     @JvmStatic fun download(
-        context: Context, language: String, wifiOnly: Boolean, result: Consumer<String?>
+        context: Context, language: String, wifiOnly: Boolean, started: Runnable, result: Consumer<String?>
     ) {
         io.launch {
             val error = try {
                 val recognizer = client(language) ?: throw IOException("ML Kit unavailable")
                 recognizer.use {
-                    modelLocks.getValue(language).withLock { prepare(context, it, wifiOnly) {} }
+                    modelLocks.getValue(language).withLock {
+                        prepare(context, language, it, wifiOnly) {
+                            android.os.Handler(context.mainLooper).post(started)
+                        }
+                    }
                 }
                 null
             } catch (failure: Exception) {
@@ -139,7 +153,7 @@ internal object MlKitSpeech {
                         val recognizer = client(language) ?: throw IOException("ML Kit unavailable")
                         recognizer.use {
                             modelLocks.getValue(language).withLock {
-                                prepare(context, it, wifiOnly) {
+                                prepare(context, language, it, wifiOnly) {
                                     val stage = UiText.label("models.mlkit_asr_downloading")
                                     callback.onModelStage(stage)
                                     callback.onStatus(stage)
@@ -190,7 +204,7 @@ internal object MlKitSpeech {
     }
 
     private suspend fun prepare(
-        context: Context, recognizer: SpeechRecognizer, wifiOnly: Boolean,
+        context: Context, language: String, recognizer: SpeechRecognizer, wifiOnly: Boolean,
         onDownloading: () -> Unit
     ) {
         when (withTimeout(5_000) { recognizer.checkStatus() }) {
@@ -203,12 +217,29 @@ internal object MlKitSpeech {
                         !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                     ) throw WifiRequired()
                 }
-                onDownloading()
-                withTimeout(300_000) {
-                    recognizer.download().first {
-                        if (it is DownloadStatus.DownloadFailed) throw IOException("Model download failed")
-                        it is DownloadStatus.DownloadCompleted
+                sizes(context).edit().remove(language).apply()
+                var total = -1L
+                transfers[language] = Transfer(0, total)
+                try {
+                    onDownloading()
+                    withTimeout(300_000) {
+                        recognizer.download().first { event ->
+                            when (event) {
+                                is DownloadStatus.DownloadFailed -> throw IOException("Model download failed")
+                                is DownloadStatus.DownloadStarted -> {
+                                    total = event.bytesToDownload
+                                    transfers[language] = Transfer(0, total)
+                                }
+                                is DownloadStatus.DownloadProgress ->
+                                    transfers[language] = Transfer(event.totalBytesDownloaded, total)
+                                else -> Unit
+                            }
+                            event is DownloadStatus.DownloadCompleted
+                        }
                     }
+                    if (total > 0) sizes(context).edit().putLong(language, total).apply()
+                } finally {
+                    transfers.remove(language)
                 }
             }
             FeatureStatus.DOWNLOADING -> {
