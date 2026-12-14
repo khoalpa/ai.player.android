@@ -239,6 +239,8 @@ internal object MlKitSpeech {
                     recognize(context, it, generator, video, track, callback, start, stop, pcm, rate)
                 }
                 if (!callback.isCancelled) callback.onFinished(cues, "")
+            } catch (error: LinkageError) {
+                if (!callback.isCancelled) failed(callback, error)
             } catch (error: Exception) {
                 if (!callback.isCancelled) callback.onFailed(UiText.label("player.buffer_asr_failed"))
             }

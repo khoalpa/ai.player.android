@@ -107,6 +107,7 @@ final class PlaybackCaptionBuffer {
     }
 
     private String recognitionModel;
+    private boolean voskInUse;
 
     void clear() {
         recognitionModel = null;
@@ -179,7 +180,9 @@ final class PlaybackCaptionBuffer {
             return;
         }
         if (recognitionIssueWindow == start) recognitionIssue = null;
-        Recognition request = new Recognition(start, end, source, selected);
+        if (voskInUse && MlKitSpeech.isKey(selected)) generator.releaseCachedModel(() -> {});
+        voskInUse = !MlKitSpeech.isKey(selected);
+        Recognition request = new Recognition(start, end, source, selected, duration);
         activeRecognition = request;
         generator.generate(session.videoUri(), audioTrack, selected,
                 Math.max(0, start - CONTEXT_MS), Math.min(duration, end + CONTEXT_MS), request);
@@ -189,10 +192,12 @@ final class PlaybackCaptionBuffer {
         private final long start;
         private final long end;
         private final String language;
-        private final String modelKey;
+        private String modelKey;
+        private final long duration;
         private volatile boolean cancelled;
 
-        Recognition(long start, long end, String language, String modelKey) {
+        Recognition(long start, long end, String language, String modelKey, long duration) {
+            this.duration = duration;
             this.start = start;
             this.end = end;
             this.language = language;
@@ -220,6 +225,14 @@ final class PlaybackCaptionBuffer {
         @Override public void onFailed(String message) {
             main.post(() -> {
                 if (activeRecognition != this) return;
+                String backup = models.defaults.speechBackup(modelKey, language, models);
+                if (backup != null) {
+                    voskInUse = true;
+                    modelKey = backup;
+                    generator.generate(session.videoUri(), audioTrack, backup,
+                            Math.max(0, start - CONTEXT_MS), Math.min(duration, end + CONTEXT_MS), this);
+                    return;
+                }
                 activeRecognition = null;
                 recognitionRetry = SystemClock.elapsedRealtime() + RETRY_MS;
                 recognitionIssueWindow = start;
@@ -306,19 +319,6 @@ final class PlaybackCaptionBuffer {
     }
 
     static M2mModelStore playbackM2mModel(OfflineModels models, String source, String language) {
-        M2mModelStore selected = models.defaults.translation(ModelPreferences.Task.CAPTIONS, models, source, language);
-        if (selected != null) return selected;
-        boolean mlKitInstalled = models.hasTranslationPair(source, language);
-        if (!mlKitInstalled && models.translationsLoaded
-                && ModelPreferences.ML.equals(models.defaults.get(ModelPreferences.Task.CAPTIONS))) {
-            models.defaults.fallback(ModelPreferences.Task.CAPTIONS);
-        }
-        if (!mlKitInstalled && source != null && M2mModelStore.supportsPair(source, language)
-                && ContextModelStore.supported()) {
-            if (models.readyForTranslation(models.m2m)) return models.m2m;
-            if (models.readyForTranslation(models.m2mLarge)) return models.m2mLarge;
-        }
-        return null;
+        return models.defaults.translation(ModelPreferences.Task.CAPTIONS, models, source, language);
     }
-
 }

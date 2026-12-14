@@ -11,7 +11,6 @@ import android.widget.LinearLayout;
 import android.widget.Spinner;
 import android.widget.TextView;
 
-import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -41,16 +40,10 @@ final class TranslationOptionsDialog {
         boolean m2mSupported = ContextModelStore.supported();
         String source = LanguageUtils.normalizeLanguage(session.sourceLanguage, "auto");
         String initialTarget = retry ? retryTarget : settings.targetLanguage;
-        boolean directToVietnamese = "vi".equals(initialTarget)
-                && Arrays.asList("en", "zh", "ja", "ko").contains(source);
-        boolean preferM2m = activity.getPreferences(android.content.Context.MODE_PRIVATE)
-                .getBoolean("sentence_engine_m2m", directToVietnamese && models.m2m.installed());
-        String saved = models.defaults.get(ModelPreferences.Task.SENTENCE);
         M2mModelStore chosen = models.defaults.translation(ModelPreferences.Task.SENTENCE, models, source, initialTarget);
-        if (!saved.isEmpty()) preferM2m = chosen != null;
         List<String> engines = availableEngines(models, m2mSupported, source, initialTarget);
         Spinner sentenceEngine = activity.selection(sentenceFields, activity.ui("transcript.translation_model"), engines,
-                preferM2m ? Math.max(0, engines.indexOf((chosen != null ? chosen : preferredModel(models)).name)) : 0);
+                chosen == null ? 0 : Math.max(0, engines.indexOf(chosen.name)));
         ArrayAdapter<?> engineAdapter = (ArrayAdapter<?>) sentenceEngine.getAdapter();
         TextView sentenceModelStatus = activity.processingLabel(sentenceFields, "");
         if (retry) {
@@ -68,6 +61,7 @@ final class TranslationOptionsDialog {
                 .setNegativeButton(activity.ui("common.close"), null).setPositiveButton(activity.ui("transcript.translate"), null).create();
         activity.showSheet(dialog);
         Button submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        String[] lastTarget = {initialTarget};
         Runnable refresh = () -> {
             int targetPosition = target.getSelectedItemPosition();
             if (targetPosition == AdapterView.INVALID_POSITION) {
@@ -76,8 +70,15 @@ final class TranslationOptionsDialog {
             }
             String destination = codes.get(targetPosition);
             List<String> available = availableEngines(models, m2mSupported, source, destination);
-            if (!engines.equals(available)) {
+            boolean changedTarget = !destination.equals(lastTarget[0]);
+            lastTarget[0] = destination;
+            if (changedTarget || !engines.equals(available)) {
                 Object selected = sentenceEngine.getSelectedItem();
+                if (changedTarget) {
+                    M2mModelStore preferred = models.defaults.translation(
+                            ModelPreferences.Task.SENTENCE, models, source, destination);
+                    selected = preferred == null ? ModelPreferences.ML : preferred.name;
+                }
                 engines.clear();
                 engines.addAll(available);
                 engineAdapter.notifyDataSetChanged();
@@ -139,11 +140,6 @@ final class TranslationOptionsDialog {
                 session.retranslate(settings.targetLanguage, session.sourceLanguage, replaceSentences.isChecked());
             }
         });
-    }
-
-    M2mModelStore preferredModel(OfflineModels models) {
-        return activity.getPreferences(android.content.Context.MODE_PRIVATE)
-                .getBoolean("sentence_engine_large", false) ? models.m2mLarge : models.m2m;
     }
 
     private static List<String> availableEngines(OfflineModels models, boolean supported, String source, String target) {

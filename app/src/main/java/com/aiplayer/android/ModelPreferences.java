@@ -17,6 +17,8 @@ final class ModelPreferences {
         Task(String label) { this.label = label; }
     }
 
+    private String failedSpeech;
+    private long retrySpeechAt;
     private final Context context;
     private final SharedPreferences preferences;
     private final java.util.Set<Task> warned = java.util.EnumSet.noneOf(Task.class);
@@ -29,11 +31,13 @@ final class ModelPreferences {
     String get(Task task) { return preferences.getString(task.name(), AUTO); }
 
     void set(Task task, String id) {
+        if (task == Task.SPEECH) failedSpeech = null;
         warned.remove(task);
         preferences.edit().putString(task.name(), id).apply();
     }
 
     void reset() {
+        failedSpeech = null;
         warned.clear();
         preferences.edit().clear().apply();
     }
@@ -66,9 +70,23 @@ final class ModelPreferences {
         return resolve(id, keys, automatic);
     }
 
+    String speechBackup(String failed, String source, OfflineModels models) {
+        if (source == null || !MlKitSpeech.key(source).equals(failed)) return null;
+        List<String> available = models.vosk.availableModelKeys(source);
+        if (available.isEmpty()) return null;
+        failedSpeech = failed;
+        retrySpeechAt = android.os.SystemClock.elapsedRealtime() + 60_000L;
+        fallback(Task.SPEECH);
+        return available.get(0);
+    }
+
     String playbackSpeech(String source, List<String> installed) {
         if (source == null || "auto".equals(source)) return null;
         String id = get(Task.SPEECH);
+        if (id.equals(MlKitSpeech.key(source)) && ModelRouting.useBackup(id, failedSpeech, !installed.isEmpty(),
+                android.os.SystemClock.elapsedRealtime(), retrySpeechAt)) {
+            return installed.get(0);
+        }
         if (id.equals(MlKitSpeech.key(source)) && context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
                 == android.content.pm.PackageManager.PERMISSION_GRANTED) return id;
         int position = index(Task.SPEECH, installed, 0);
@@ -77,11 +95,18 @@ final class ModelPreferences {
 
     M2mModelStore translation(Task task, OfflineModels models, String source, String target) {
         String id = get(task);
-        if (id.isEmpty() || ML.equals(id)) return null;
-        M2mModelStore model = models.m2mLarge.id.equals(id) ? models.m2mLarge : models.m2m;
-        if (model.id.equals(id) && source != null && target != null && ContextModelStore.supported() && M2mModelStore.supportsPair(source, target)
-                && models.readyForTranslation(model)) return model;
-        fallback(task);
-        return null;
+        ModelRouting.Engine preferred = models.m2mLarge.id.equals(id) ? ModelRouting.Engine.LARGE
+                : models.m2m.id.equals(id) ? ModelRouting.Engine.SMALL : ModelRouting.Engine.ML;
+        boolean pair = source != null && target != null && ContextModelStore.supported()
+                && M2mModelStore.supportsPair(source, target);
+        boolean mlReady = models.hasTranslationPair(source, target)
+                || (!models.translationsLoaded && task != Task.CAPTIONS);
+        if (preferred == ModelRouting.Engine.ML && mlReady) return null;
+        ModelRouting.Engine chosen = ModelRouting.translation(preferred, mlReady,
+                pair && models.readyForTranslation(models.m2m),
+                pair && models.readyForTranslation(models.m2mLarge));
+        if (!id.isEmpty() && preferred != chosen) fallback(task);
+        if (chosen == ModelRouting.Engine.LARGE) return models.m2mLarge;
+        return chosen == ModelRouting.Engine.SMALL ? models.m2m : null;
     }
 }

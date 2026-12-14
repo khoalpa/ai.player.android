@@ -27,6 +27,20 @@ $versionCode = [long]$Matches[1]
 $versionName = $Matches[2]
 if ($badging -match '^application-debuggable') { throw 'A debug APK is not a release update.' }
 
+# Reject a stale artifact before overwriting the release metadata.
+$build = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../app/build.gradle') -Raw
+if ($build -notmatch '(?m)^\s*versionCode\s*=\s*(\d+)\s*$') {
+    throw 'Cannot read versionCode from app/build.gradle.'
+}
+$expectedCode = [long]$Matches[1]
+if ($build -notmatch '(?m)^\s*versionName\s*=\s*"([^"]+)"\s*$') {
+    throw 'Cannot read versionName from app/build.gradle.'
+}
+$expectedName = $Matches[1]
+if ($versionCode -ne $expectedCode -or $versionName -cne $expectedName) {
+    throw "APK version $versionName ($versionCode) differs from project $expectedName ($expectedCode)."
+}
+
 $manifest = [ordered]@{
     versionCode = $versionCode
     versionName = $versionName

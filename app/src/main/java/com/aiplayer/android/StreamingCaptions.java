@@ -730,7 +730,8 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         Audio audio = pending.removeFirst();
         if (audio.generation != capture) return;
         recognitionBusy = true;
-        recognition.generatePcm(audio.pcm, audio.rate, audio.startMs, model, new OriginalAudioCaptionGenerator.Callback() {
+        String requestedModel = model;
+        recognition.generatePcm(audio.pcm, audio.rate, audio.startMs, requestedModel, new OriginalAudioCaptionGenerator.Callback() {
             @Override public boolean isCancelled() { return closed || audio.generation != capture; }
             @Override public void onStatus(String status) {}
             @Override public void onCues(List<TranscriptCue> cues) {}
@@ -760,8 +761,15 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
             @Override public void onFailed(String message) {
                 main.post(() -> {
                     if (isCancelled()) return;
-                    recognitionFailed = true;
                     recognitionBusy = false;
+                    String backup = models.defaults.speechBackup(requestedModel, source, models);
+                    if (backup != null) {
+                        model = backup;
+                        pending.addFirst(audio);
+                        recognize();
+                        return;
+                    }
+                    recognitionFailed = true;
                     modelIssue = activity.displayFailure(message);
                     pending.clear();
                     recognitionBehind = false;
@@ -926,10 +934,14 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     }
 
     private void refreshModel() {
+        String previous = model;
         model = null;
         if (wantsRecognition()) {
             List<String> installed = "auto".equals(source) ? List.of() : models.vosk.availableModelKeys(source);
             model = models.defaults.playbackSpeech(source, installed);
+            if (previous != null && !MlKitSpeech.isKey(previous) && MlKitSpeech.isKey(model)) {
+                recognition.releaseCachedModel(() -> {});
+            }
             modelIssue = model != null ? null : activity.ui("auto".equals(source)
                     ? "player.buffer_source_required" : "player.buffer_asr_missing");
         } else {

@@ -988,7 +988,7 @@ public final class MainActivity extends ComponentActivity {
         return layout;
     }
 
-    private Button compactButton(LinearLayout parent, CharSequence label, Runnable action) {
+    Button compactButton(LinearLayout parent, CharSequence label, Runnable action) {
         Button button = new Button(this);
         button.setText(label);
         button.setAllCaps(false);
@@ -2693,17 +2693,10 @@ public final class MainActivity extends ComponentActivity {
                 previewM2mTranslation(dialog, cue, sourceCode, original, translation, translationLabel);
                 return;
             }
-            boolean useM2m = getPreferences(MODE_PRIVATE).getBoolean("sentence_engine_m2m", false);
-            M2mModelStore preferred = translationOptionsDialog.preferredModel(work.models);
-            if (!work.models.defaults.get(Task.SENTENCE).isEmpty()) {
-                preferred = work.models.defaults.translation(Task.SENTENCE, work.models, sourceCode, session.targetLanguage);
-                useM2m = preferred != null;
-            }
-            boolean ready = useM2m && ContextModelStore.supported()
-                    && M2mModelStore.supportsPair(sourceCode, session.targetLanguage)
-                    && work.models.readyForTranslation(preferred);
+            M2mModelStore preferred = work.models.defaults.translation(
+                    Task.SENTENCE, work.models, sourceCode, session.targetLanguage);
             dialog.dismiss();
-            session.repairTranslation(cue, original.getText().toString().trim(), sourceCode, ready ? preferred : null);
+            session.repairTranslation(cue, original.getText().toString().trim(), sourceCode, preferred);
         });
         LinearLayout saveActions = row(editor);
         int inset = dp(PlayerAppearance.HORIZONTAL_INSET_DP);
@@ -4993,7 +4986,7 @@ public final class MainActivity extends ComponentActivity {
 
     private int modelRenderVersion;
 
-    private void renderModels() {
+    void renderModels() {
         if (modelForm == null || destroyed) return;
         OfflineModels models = work.models;
         modelSessionBusy = session.busy;
@@ -5026,8 +5019,10 @@ public final class MainActivity extends ComponentActivity {
             });
         } else {
             resetModelRows(source);
-            if (modelTab == ModelTab.DEFAULTS) renderDefaults(source, version);
-            else if (modelTab == ModelTab.TRANSLATION) renderTranslationModels(models, source);
+            if (modelTab == ModelTab.DEFAULTS) {
+                new ModelDefaultsScreen(this, models).render(source, settings.targetLanguage, modelForm,
+                        () -> !destroyed && version == modelRenderVersion && modelForm != null);
+            } else if (modelTab == ModelTab.TRANSLATION) renderTranslationModels(models, source);
             else if (modelTab == ModelTab.IMPROVEMENT) renderImprovementModels(models);
             else renderModelVoiceSettings();
         }
@@ -5073,7 +5068,7 @@ public final class MainActivity extends ComponentActivity {
         });
     }
 
-    private void saveDefault(Task task, String id) {
+    void saveDefault(Task task, String id) {
         work.models.defaults.set(task, id);
         if (task == Task.SPEECH && MlKitSpeech.isKey(id)
                 && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
@@ -5082,48 +5077,7 @@ public final class MainActivity extends ComponentActivity {
         }
     }
 
-    private void renderDefaults(String source, int version) {
-        OfflineModels models = work.models;
-        modelText(ui("models.video_tasks"), true);
-        LinearLayout speech = column();
-        modelForm.addView(speech);
-        List<String> translations = new ArrayList<>(List.of(ModelPreferences.AUTO));
-        if (models.hasTranslationPair(source, settings.targetLanguage)) translations.add(ModelPreferences.ML);
-        if (ContextModelStore.supported() && M2mModelStore.supportsPair(source, settings.targetLanguage)) {
-            for (M2mModelStore model : List.of(models.m2m, models.m2mLarge)) {
-                if (models.readyForTranslation(model)) translations.add(model.id);
-            }
-        }
-        defaultPicker(modelForm, Task.SENTENCE, translations);
-        List<String> qwen = enhancementKeys();
-        defaultPicker(modelForm, Task.ORIGINAL, qwen);
-        defaultPicker(modelForm, Task.TRANSLATED, qwen);
-        modelText(ui("models.during_playback"), true);
-        LinearLayout playback = column();
-        modelForm.addView(playback);
-        defaultPicker(modelForm, Task.CAPTIONS, translations);
-        modelText("Telegram", true);
-        List<String> posts = new ArrayList<>(List.of(ModelPreferences.AUTO));
-        if (!models.downloadedTranslations.isEmpty()) posts.add(ModelPreferences.ML);
-        for (M2mModelStore model : List.of(models.m2m, models.m2mLarge)) {
-            if (ContextModelStore.supported() && models.readyForTranslation(model)) posts.add(model.id);
-        }
-        defaultPicker(modelForm, Task.TELEGRAM, posts);
-        compactButton(modelForm, ui("settings.restore_defaults"), () -> {
-            models.defaults.reset();
-            renderModels();
-        });
-        MlKitSpeech.status(this, source, status -> {
-            if (destroyed || version != modelRenderVersion || modelForm == null) return;
-            List<String> keys = new ArrayList<>(List.of(""));
-            if ("models.mlkit_asr_ready".equals(status)) keys.add(MlKitSpeech.key(source));
-            keys.addAll(models.vosk.availableModelKeys(source));
-            defaultPicker(speech, Task.TRANSCRIPT, keys);
-            defaultPicker(playback, Task.SPEECH, keys);
-        });
-    }
-
-    private List<String> enhancementKeys() {
+    List<String> enhancementKeys() {
         List<String> keys = new ArrayList<>(List.of(""));
         if (improvementModelUnavailable() == null) {
             if (work.models.contextModel(true).installed()) keys.add(ModelPreferences.LIGHT);
@@ -5132,7 +5086,7 @@ public final class MainActivity extends ComponentActivity {
         return keys;
     }
 
-    private String defaultLabel(String key) {
+    String defaultLabel(String key) {
         if (key.isEmpty()) return ui("common.auto");
         if (MlKitSpeech.isKey(key) || ModelPreferences.ML.equals(key)) return ModelPreferences.ML;
         if (key.equals(work.models.m2m.id)) return work.models.m2m.name;
@@ -5140,30 +5094,6 @@ public final class MainActivity extends ComponentActivity {
         if (key.equals(ModelPreferences.LIGHT)) return work.models.contextModel(true).name;
         if (key.equals(ModelPreferences.STANDARD)) return work.models.contextModel(false).name;
         return VoskModelStore.modelName(key) + " · " + languageName(VoskModelStore.speechLanguage(key));
-    }
-
-    private void defaultPicker(LinearLayout parent, Task task, List<String> keys) {
-        List<String> labels = new ArrayList<>();
-        for (String key : keys) labels.add(defaultLabel(key));
-        int initial = keys.indexOf(work.models.defaults.get(task));
-        if (initial < 0) {
-            compactButton(parent, ui(task.label) + " · " + ui("models.default_unavailable") + " ↺", () -> {
-                saveDefault(task, ModelPreferences.AUTO);
-                renderModels();
-            });
-            initial = 0;
-        }
-        final int selected = initial;
-        Spinner picker = selection(parent, ui(task.label), labels, initial);
-        picker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            private int last = selected;
-            @Override public void onItemSelected(AdapterView<?> view, View row, int position, long id) {
-                if (position == last || position < 0) return;
-                last = position;
-                saveDefault(task, keys.get(position));
-            }
-            @Override public void onNothingSelected(AdapterView<?> view) {}
-        });
     }
 
     private void renderModelVoiceSettings() {
@@ -6482,7 +6412,7 @@ public final class MainActivity extends ComponentActivity {
         }
     }
 
-    private void modelText(String label, boolean heading) {
+    void modelText(String label, boolean heading) {
         modelForm.addView(createModelText(label, heading));
     }
 

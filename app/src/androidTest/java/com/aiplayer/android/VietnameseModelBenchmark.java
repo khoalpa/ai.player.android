@@ -36,6 +36,7 @@ public final class VietnameseModelBenchmark extends Instrumentation {
     private boolean chineseTranslation;
     private boolean improvementReview;
     private boolean speechPlayback;
+    private boolean modelDefaults;
 
     @Override
     public void onCreate(Bundle arguments) {
@@ -44,6 +45,7 @@ public final class VietnameseModelBenchmark extends Instrumentation {
         timingOnly = "true".equals(arguments.getString("timingOnly"));
         chineseTranslation = "zh-vi".equals(arguments.getString("translation"));
         improvementReview = "true".equals(arguments.getString("improvementReview"));
+        modelDefaults = "true".equals(arguments.getString("modelDefaults"));
         speechPlayback = "true".equals(arguments.getString("speechPlayback"));
         start();
     }
@@ -52,7 +54,8 @@ public final class VietnameseModelBenchmark extends Instrumentation {
     public void onStart() {
         Bundle result = new Bundle();
         try {
-            JSONObject report = speechPlayback ? checkSpeechPlayback()
+            JSONObject report = modelDefaults ? ModelDefaultsCheck.run(this)
+                    : speechPlayback ? checkSpeechPlayback()
                     : improvementReview ? checkImprovementReview()
                     : chineseTranslation ? benchmarkChineseTranslation() : benchmark();
             result.putString("benchmark", report.toString());
