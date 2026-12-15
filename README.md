@@ -2,7 +2,7 @@
 
 AI Player phát video trên Android, nhận dạng lời thoại bằng Vosk và dịch từng câu bằng M2M100. Bạn có thể xem phụ đề, nghe lời gốc hoặc bản dịch bằng giọng đọc của thiết bị và dùng Qwen3 để rà soát văn bản.
 
-Trong ứng dụng, chạm biểu tượng bánh răng rồi mở **Cài đặt → Hướng dẫn** (**Settings → Help**). Mã nguồn hiện tại dùng phiên bản **0.2.1** (`versionCode = 21`).
+Trong ứng dụng, chạm biểu tượng bánh răng rồi mở **Cài đặt → Hướng dẫn** (**Settings → Help**). Mã nguồn hiện tại dùng phiên bản **0.2.2** (`versionCode = 22`).
 
 [Bắt đầu với transcript](#transcript-bản-dịch-và-phụ-đề) · [Quản lý model](#tải-cài-lại-và-xuất-model) · [Ủng hộ tác giả](#ủng-hộ-tác-giả)
 
