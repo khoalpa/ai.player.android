@@ -1,6 +1,6 @@
 # AI Player for Android
 
-AI Player phát video trên Android, nhận dạng lời thoại bằng ML Kit hoặc Vosk và dịch từng câu bằng ML Kit hoặc M2M100. Bạn có thể xem phụ đề, nghe lời gốc hoặc bản dịch bằng giọng đọc của thiết bị và dùng Qwen3 để rà soát văn bản.
+AI Player phát video trên Android, nhận dạng lời thoại bằng Vosk và dịch từng câu bằng M2M100. Bạn có thể xem phụ đề, nghe lời gốc hoặc bản dịch bằng giọng đọc của thiết bị và dùng Qwen3 để rà soát văn bản.
 
 Trong ứng dụng, chạm biểu tượng bánh răng rồi mở **Cài đặt → Hướng dẫn** (**Settings → Help**). Mã nguồn hiện tại dùng phiên bản **0.2.1** (`versionCode = 21`).
 
@@ -103,8 +103,14 @@ Nếu gặp `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, APK đang cài và APK mới c
 
 Mở video từ thiết bị, URL hoặc Telegram. Nếu đã có tệp phụ đề, chọn **⋮ → Nhập phụ đề (SRT/VTT)** rồi chuyển đến bước 3.
 
+Vào **Cài đặt → Model và giọng đọc → Nhận dạng → Whisper → +** để tải hoặc nhập **Whisper Base** (`ggml-base.bin`, 148 MB) hoặc **Whisper Tiny** (`ggml-tiny.bin`, 77,7 MB). Chọn bản đa ngôn ngữ. Dùng menu **⋮** của gói đã cài để đặt mặc định, xuất tệp hoặc xóa gói.
+
+Chọn **Tự động phát hiện** trong **Ngôn ngữ lời thoại**. Trong tab **Mặc định → Phát hiện ngôn ngữ**, chế độ **Tự động** ưu tiên Base đã cài, sau đó đến Tiny. Nếu chọn Tiny và kết quả chưa đủ tin cậy, ứng dụng kiểm tra lại bằng Base nếu có. Cả hai chạy trên thiết bị. Vosk vẫn tạo transcript theo ngôn ngữ tìm được.
+
+Với video trên thiết bị, kết quả được lưu riêng theo video, luồng âm thanh và model đã chọn. Dùng **⋮ → Phát hiện lại ngôn ngữ** để kiểm tra lại hoặc **⋮ → Ngôn ngữ lời thoại** để chọn thủ công.
+
 1. Vào **Cài đặt → Ngôn ngữ và phụ đề**, chọn ngôn ngữ lời thoại và ngôn ngữ đích. Ví dụ, để xem video tiếng Nhật với phụ đề tiếng Việt, chọn **Tiếng Nhật → Tiếng Việt**.
-2. Chọn **Tạo transcript**, kiểm tra ngôn ngữ lời thoại và chọn luồng âm thanh nếu có nhiều luồng. Dùng **ML Kit** nếu thiết bị hỗ trợ hoặc chọn **Vosk** đã cài cho ngôn ngữ đó. Để tạo lại transcript bằng model khác, chọn **Nhận dạng lại**.
+2. Chọn **Tạo transcript**, kiểm tra ngôn ngữ lời thoại và chọn luồng âm thanh nếu có nhiều luồng. Chọn gói **Vosk** đúng với ngôn ngữ lời thoại. Nếu chưa có gói phù hợp, chọn **Tải gói nhận dạng**. Để tạo lại transcript bằng model khác, chọn **Nhận dạng lại**.
 3. Chọn **Dịch** để dịch theo câu hoặc **Dịch thủ công** để nhập bản dịch có sẵn. Chạm vào một câu trong **Transcript** để tua đến câu đó.
 4. Chạm biểu tượng CC hoặc loa để chuyển qua **Tắt → Gốc → Dịch** cho phụ đề hoặc phát âm. Trong **Cài đặt → Model và giọng đọc → Giọng đọc**, chọn **Ưu tiên giọng đọc** là **Tự động**, **Nam** hoặc **Nữ**. Chọn **Tự chọn theo ưu tiên** trong danh sách giọng của ngôn ngữ cần áp dụng, hoặc chọn một giọng cụ thể. Danh sách phụ thuộc bộ máy đọc văn bản của thiết bị.
 
@@ -124,9 +130,11 @@ Trong thanh công cụ **Transcript**, mở **Dịch thủ công**.
 
 ### Dịch và cải thiện transcript ngoại tuyến
 
-Chọn **Dịch**, rồi chọn **Model dịch** và **Ngôn ngữ đích** trong hộp thoại. **ML Kit** dùng tiếng Anh làm trung gian khi cả hai ngôn ngữ đều khác tiếng Anh. **M2M100 418M INT8** dịch trực tiếp trên Android ARM64 và cần khoảng 1,15 GB. Có thể chọn **M2M100 1.2B INT8** (khoảng 1,53 GB) cho từng lượt dịch khi cả nguồn và đích được M2M100 hỗ trợ. Bản 1.2B tải, nhập và xuất riêng. Model 1.2B của Meta dùng giấy phép MIT, với bản ONNX INT8 từ [gói NoBuds tại commit 3efcf0e](https://huggingface.co/burakaydinofficial/AudioProcessing/commit/3efcf0e77392fc4e8c44af0add8f5b6762c96607).
+Chọn **Dịch**, rồi chọn **Model dịch** và **Ngôn ngữ đích** trong hộp thoại. **M2M100 418M INT8** là model mặc định và dịch trực tiếp trên Android ARM64 và cần khoảng 1,15 GB. Có thể chọn **M2M100 1.2B INT8** (khoảng 1,53 GB) cho từng lượt dịch khi cả nguồn và đích được M2M100 hỗ trợ. Bản 1.2B tải, nhập và xuất riêng. Model 1.2B của Meta dùng giấy phép MIT, với bản ONNX INT8 từ [gói NoBuds tại commit 3efcf0e](https://huggingface.co/burakaydinofficial/AudioProcessing/commit/3efcf0e77392fc4e8c44af0add8f5b6762c96607).
 
-Trong thanh công cụ **Transcript**, chạm biểu tượng **Cải thiện bản gốc** để chuẩn hóa trình bày và rà soát từ lặp, hoặc **Cải thiện bản dịch** để rà soát số liệu, đơn vị, thuật ngữ và chữ nguồn có thể bị sót. Có thể lưu quy ước cho từng video và ngôn ngữ theo mẫu `cách viết cũ = cách viết chuẩn`.
+Trong thanh công cụ **Transcript**, chọn **Cải thiện bản gốc** hoặc **Cải thiện bản dịch**. Cả hai tác vụ cần một gói Qwen3 đã cài. Ứng dụng kết hợp quy tắc với Qwen3 để rà soát từng câu hợp lệ, kể cả câu chưa có cảnh báo. Model nhận thêm ngữ cảnh từ tối đa 5 câu trước và 3 câu sau. Có thể lưu quy ước cho từng video và ngôn ngữ theo mẫu `cách viết cũ = cách viết chuẩn`.
+
+Khi Qwen3 đang chạy, chọn **Tạm dừng** để lưu tiến độ. Mở lại tác vụ trên cùng video và chọn **Tiếp tục**. Nếu thiết bị quá nóng, đợi máy nguội trước khi tiếp tục. Nếu đã chỉnh sửa nội dung, hãy bắt đầu lượt rà soát mới. Với các câu còn lỗi sau lần thử lại tự động, chọn **Thử lại câu lỗi**.
 
 Mở **Xem kết quả**, xem trước và chọn các câu cần áp dụng. Ứng dụng giữ mốc tua của từng câu và bỏ qua câu đã sửa tay. Chọn **Hoàn tác** trong màn rà soát ngay sau khi áp dụng nếu cần khôi phục.
 
@@ -164,24 +172,22 @@ Mở **Cài đặt → Model và giọng đọc**. Nếu chưa thấy model cầ
 
 | Tab | Nhóm model | Cách chọn gói |
 | --- | --- | --- |
-| **Nhận dạng** | ML Kit, Vosk | Chọn gói đúng với ngôn ngữ lời thoại. |
-| **Dịch offline** | ML Kit, M2M100 | Kiểm tra cặp ngôn ngữ ở đầu tab. Với ML Kit, chọn **Tải gói dịch offline** để bổ sung các gói còn thiếu. |
-| **Cải thiện văn bản** | Qwen3 | Chọn model để rà soát lời gốc hoặc bản dịch. |
+| **Nhận dạng** | Vosk | Chọn gói đúng với ngôn ngữ lời thoại. |
+| **Dịch** | M2M100 | Kiểm tra cặp ngôn ngữ ở đầu tab. Nhấn **+** cạnh M2M100 để tải hoặc nhập model. |
+| **Cải thiện** | Qwen3 | Chọn model để rà soát lời gốc hoặc bản dịch. |
 
-Trong tab **Mặc định**, chọn model riêng cho từng tác vụ video, nhận dạng và dịch khi phát, hoặc dịch bài viết Telegram. Ví dụ, bạn có thể dùng M2M100 cho bản dịch transcript và ML Kit cho phụ đề khi phát. Chọn **Tự động** để ứng dụng tự chọn. Đổi mặc định không làm thay đổi transcript đã lưu.
-
-Với gói dịch ML Kit, dấu **≈** biểu thị dung lượng ước tính trước khi tải. **Chưa rõ dung lượng** có nghĩa là ứng dụng chưa đo được kích thước gói. Xem trạng thái **Sẵn sàng** để biết gói đã dùng được hay chưa.
+Trong tab **Mặc định**, chọn model riêng cho từng tác vụ video, nhận dạng và dịch khi phát, hoặc dịch bài viết Telegram. Nếu chưa có model, chọn **Tải gói dịch offline** và xác nhận tải hoặc nhập tệp model. Sau khi cài, có thể dịch transcript, phụ đề khi phát và bài Telegram đã tải khi tắt mạng. Chọn **Tự động** để ứng dụng tự chọn. Đổi mặc định không làm thay đổi transcript đã lưu.
 
 Trong danh mục, mở **⋮** bên phải model để tải hoặc nhập tệp. Với model đã cài, mở cùng menu để xem các thao tác có sẵn.
 
 | Model      | Cài lần đầu từ tệp                                                                            | Menu **⋮** sau khi đã cài                     |
 | ---------- | --------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | **Vosk**   | Trong **Nhận dạng**, chọn **⋮ → Nhập tệp model** tại dòng ngôn ngữ tương ứng và chọn gói ZIP. | **Cài lại từ tệp** hoặc **Xuất model** (ZIP). |
-| **M2M100** | Trong **Dịch offline**, chọn **⋮ → Nhập tệp model** và chọn ZIP đã xuất hoặc các tệp rời.     | **Cài lại từ tệp** hoặc **Xuất model** (ZIP). |
+| **M2M100** | Trong **Dịch**, chọn **⋮ → Nhập tệp model** và chọn ZIP đã xuất hoặc các tệp rời.     | **Cài lại từ tệp** hoặc **Xuất model** (ZIP). |
 
 Để cài model Vosk ngoài danh sách ban đầu, chọn **Nhận dạng → Vosk → +**. Có thể chọn từ danh mục, nhập URL HTTPS trực tiếp đến gói ZIP hoặc nhập tệp ZIP. Model bổ sung đã cài xuất hiện trong **Model đã thêm**.
 
-Sau khi chọn **Xuất model**, chọn nơi lưu tệp. Dùng tệp đã xuất để cài trên thiết bị khác hoặc cài lại trên thiết bị hiện tại. Gói ML Kit được tải qua ứng dụng.
+Sau khi chọn **Xuất model**, chọn nơi lưu tệp. Dùng tệp đã xuất để cài trên thiết bị khác hoặc cài lại trên thiết bị hiện tại.
 
 Với Vosk, chọn đúng gói ZIP cho ngôn ngữ và dòng **Small** hoặc **Large**. Cần đủ dung lượng cho các tệp sau giải nén. Khi tải hoặc nhập, ứng dụng giới hạn kích thước ZIP, dung lượng giải nén và số mục trong gói. Nếu cài lại thất bại, AI Player giữ model cũ. Nếu gặp lỗi, kiểm tra dung lượng trống và thử tải lại gói tương ứng trong ứng dụng.
 

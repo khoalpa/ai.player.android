@@ -44,6 +44,7 @@ final class VideoDownloadFlow {
     private Consumer<File> openVideo;
     private Runnable onTransferChanged;
     private AlertDialog dialog;
+    private MainActivity.TaskPage progressPage;
     private OpenSourceSheet inputSheet;
     private String address = "";
     private Transfer active;
@@ -733,7 +734,6 @@ final class VideoDownloadFlow {
         if (active != transfer) return;
         if (transfer.checking) {
             transfer.checking = false;
-            if (dialog != null && dialog.isShowing()) dialog.setTitle(ui("player.downloading_video"));
         }
         transfer.percent = total > 0 ? (int) Math.min(100, 100.0 * bytes / total) : -1;
         String size = android.text.format.Formatter.formatShortFileSize(context, bytes);
@@ -742,13 +742,18 @@ final class VideoDownloadFlow {
     }
 
     private void showProgress() {
-        display(new PlayerAppearance.DialogBuilder(activity, settings)
-                .setTitle(active.searching ? ui("player.searching_page")
-                        : active.checking ? ui("player.checking_link") : ui("player.downloading_video"))
-                .setMessage(progressMessage(active.status))
-                .setPositiveButton(active.searching ? ui("player.cancel_search") : ui("player.cancel_download"), (d, w) -> cancel())
-                .setNegativeButton(ui("player.close_progress"), null).create());
-        PlayerAppearance.styleDialogTaskCancel(dialog.getButton(AlertDialog.BUTTON_POSITIVE));
+        dismiss();
+        Transfer transfer = active;
+        progressPage = activity.new TaskPage(activeLabel(), activeTitle());
+        progressPage.action(ui("player.close_progress"), progressPage::dismiss);
+        progressPage.stop(ui(transfer.searching ? "player.cancel_search" : "player.cancel_download"), () -> {
+            if (active == transfer) {
+                dismiss();
+                cancel();
+            }
+        });
+        progressPage.update(progressMessage(transfer.status), transfer.percent, null);
+        progressPage.show();
     }
 
     private String progressMessage(String status) {
@@ -761,7 +766,11 @@ final class VideoDownloadFlow {
         if (transfer.releaseBackground != null) {
             VideoDownloadBackground.update(context, backgroundNotification(transfer.token));
         }
-        if (dialog != null && dialog.isShowing()) dialog.setMessage(progressMessage(status));
+        if (progressPage != null && progressPage.isShowing()) {
+            progressPage.title.setText(activeLabel());
+            progressPage.info.setText(activeTitle());
+            progressPage.update(progressMessage(status), transfer.percent, null);
+        }
         notifyTransferChanged();
     }
 
@@ -870,7 +879,7 @@ final class VideoDownloadFlow {
     }
 
     private boolean visible() {
-        return (dialog != null && dialog.isShowing()) || (inputSheet != null && inputSheet.isShowing());
+        return (progressPage != null && progressPage.isShowing()) || (dialog != null && dialog.isShowing()) || (inputSheet != null && inputSheet.isShowing());
     }
 
     private void display(AlertDialog next) {
@@ -880,13 +889,17 @@ final class VideoDownloadFlow {
     }
 
     private void dismiss() {
+        if (progressPage != null) progressPage.dismiss();
+        progressPage = null;
         if (inputSheet != null) inputSheet.dismiss();
         inputSheet = null;
         if (dialog != null) dialog.dismiss();
         dialog = null;
     }
 
-    private void cancel() {
+    int activePercent() { return active == null ? -1 : active.percent; }
+
+    void cancel() {
         Transfer transfer = active;
         active = null;
         if (transfer == null) return;

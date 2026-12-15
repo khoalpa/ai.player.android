@@ -4,7 +4,7 @@ Cập nhật ngày 30/11/2026. Chính sách này áp dụng cho AI Player trên 
 
 ## Video, transcript và bản dịch
 
-AI Player đọc các video mà bạn chọn hoặc chia sẻ vào ứng dụng. Ứng dụng dùng Vosk để nhận dạng âm thanh và Google ML Kit để nhận diện ngôn ngữ và dịch văn bản trên thiết bị. Khi các mô hình cần thiết đã được tải, các bước xử lý này có thể chạy ngoại tuyến. AI Player không gửi tệp video cục bộ, âm thanh của tệp hoặc văn bản transcript đến máy chủ của nhà phát triển để nhận dạng hoặc dịch.
+AI Player đọc các video mà bạn chọn hoặc chia sẻ vào ứng dụng. Ứng dụng dùng Vosk để nhận dạng âm thanh và Google ML Kit để nhận diện ngôn ngữ và M2M100 để dịch văn bản trên thiết bị. Khi các mô hình cần thiết đã được tải, các bước xử lý này có thể chạy ngoại tuyến. AI Player không gửi tệp video cục bộ, âm thanh của tệp hoặc văn bản transcript đến máy chủ của nhà phát triển để nhận dạng hoặc dịch.
 
 Video đã lưu, bản sao lưu đệm, lịch sử mở video, vị trí phát, transcript, bản dịch và cài đặt có thể được lưu trên thiết bị để bạn tiếp tục sử dụng. Khi bạn xuất hoặc chia sẻ tệp, Android chuyển nội dung tới nơi lưu hoặc ứng dụng nhận mà bạn chọn. Khi bạn chọn phát âm, văn bản được chuyển cho công cụ đọc đã chọn trên thiết bị. Nếu bạn dùng giọng đọc qua mạng, công cụ đó có thể gửi văn bản tới dịch vụ của nhà cung cấp giọng đọc.
 
@@ -13,7 +13,7 @@ M2M100 dịch theo câu và có thể tạo đề xuất bản dịch trên thi�
 ## Kết nối mạng và dịch vụ bên thứ ba
 
 - Khi bạn mở liên kết hoặc tải video trực tuyến, AI Player kết nối với trang hoặc máy chủ lưu nội dung. Máy chủ đích có thể nhận địa chỉ IP, yêu cầu truy cập, thông tin trình duyệt và cookie phù hợp với phiên truy cập.
-- AI Player tải mô hình nhận dạng từ Alpha Cephei và mô hình dịch từ Google. Google ML Kit có thể gửi tới Google dữ liệu kỹ thuật như thông tin thiết bị, phiên bản ứng dụng, mã định danh cài đặt, số liệu hiệu năng, ngôn ngữ nhận diện và ngôn ngữ dịch đã chọn để chẩn đoán và phân tích sử dụng. Google công bố rằng dữ liệu này được mã hóa bằng HTTPS khi truyền. Xem [thông tin dữ liệu của Google ML Kit](https://developers.google.com/ml-kit/android-data-disclosure).
+- AI Player tải mô hình nhận dạng từ Alpha Cephei và mô hình dịch M2M100 từ các kho gói trên Hugging Face. Google ML Kit có thể gửi tới Google dữ liệu kỹ thuật như thông tin thiết bị, phiên bản ứng dụng, mã định danh cài đặt, số liệu hiệu năng, ngôn ngữ nhận diện để chẩn đoán và phân tích sử dụng. Google công bố rằng dữ liệu này được mã hóa bằng HTTPS khi truyền. Xem [thông tin dữ liệu của Google ML Kit](https://developers.google.com/ml-kit/android-data-disclosure).
 - Khi bạn mở bài công khai trên Telegram hoặc đăng nhập tài khoản Telegram có sẵn qua TDLib, ứng dụng kết nối với Telegram. Thông tin xác thực bạn nhập được dùng để xác thực với Telegram. TDLib lưu dữ liệu phiên trên thiết bị để duy trì đăng nhập. AI Player dùng phiên đó để đọc hoặc tải nội dung theo yêu cầu của bạn và theo phạm vi truy cập của tài khoản. Xem [chính sách quyền riêng tư của Telegram](https://telegram.org/privacy).
 - Nếu bạn gửi email hỗ trợ, nhà phát triển nhận địa chỉ email và thông tin bạn chủ động gửi để phản hồi và xử lý yêu cầu.
 

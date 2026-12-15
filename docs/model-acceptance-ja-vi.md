@@ -4,9 +4,9 @@ Thực hiện trên Redmi Turbo 4 Pro với APK debug. Ghi mã build trong **Cà
 
 ## Quản lý model và dịch ngoại tuyến
 
-1. Mở **Cài đặt → Model và giọng đọc → Dịch offline**. Trong **Dịch đa ngôn ngữ**, mở **ML Kit** để kiểm tra các gói ngôn ngữ. Cài **M2M100 418M INT8** trong **Dịch trực tiếp**. Nếu thiết bị còn tệp Qwen từ bản cũ, kiểm tra mục **Model từ phiên bản trước** hiển thị tên, dung lượng và thao tác xóa. Khi kiểm thử xóa, dùng thiết bị thử nghiệm và xác nhận mục này biến mất sau khi xóa hết model cũ.
+1. Mở **Cài đặt → Model và giọng đọc → Dịch offline**, nhấn **+** cạnh M2M100 và cài **M2M100 418M INT8**.
 2. Sau khi cài đủ model, bật chế độ máy bay. Mở video đủ dài cho mẫu, chọn **⋮ → Nhập phụ đề (SRT/VTT)**, đặt ngôn ngữ nguồn tương ứng và đích là tiếng Việt.
-3. Mở **Dịch transcript**, chọn **ML Kit** và xuất bản dịch SRT. Lặp lại với **M2M100** trên một bản sao video thử có cùng SRT nguồn và chưa có bản dịch. So sánh số mục, thời điểm bắt đầu và kết thúc của từng mục với SRT nguồn.
+3. Dùng M2M100 để dịch transcript từ Nhật, Hàn, Trung và Anh sang Việt. Xuất SRT và đối chiếu số mục cùng mốc thời gian với SRT nguồn. Với cùng các cặp, thử tạo phụ đề khi phát và dịch bài Telegram đã mở trước khi tắt mạng.
 4. Ghi thời gian từ lúc bấm **Dịch** đến khi có kết quả. Đo **TOTAL PSS** trước và trong lúc dịch bằng `adb shell dumpsys meminfo com.aiplayer.android`. Ghi giá trị cao nhất quan sát được và thử lại trên video dài hơn để đánh giá khả năng sử dụng trình phát khi tác vụ đang chạy.
 | Nguồn | SRT | Chi tiết cần đối chiếu |
 | --- | --- | --- |

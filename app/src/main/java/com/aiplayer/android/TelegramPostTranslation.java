@@ -5,22 +5,13 @@ import android.content.SharedPreferences;
 
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
-import com.google.mlkit.common.model.DownloadConditions;
-import com.google.mlkit.common.model.RemoteModelManager;
 import com.google.mlkit.nl.languageid.LanguageIdentification;
 import com.google.mlkit.nl.languageid.LanguageIdentifier;
-import com.google.mlkit.nl.translate.TranslateLanguage;
-import com.google.mlkit.nl.translate.TranslateRemoteModel;
-import com.google.mlkit.nl.translate.Translation;
-import com.google.mlkit.nl.translate.Translator;
-import com.google.mlkit.nl.translate.TranslatorOptions;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -34,8 +25,7 @@ final class TelegramPostTranslation {
             + "\\x{E0020}-\\x{E007F}]+");
 
     private final SharedPreferences cache;
-    private final Set<Translator> active = new HashSet<>();
-    private final Map<String, Task<Void>> modelDownloads = new HashMap<>();
+    private final Set<M2mTranslation> active = new HashSet<>();
     private LanguageIdentifier identifier;
     private boolean closed;
 
@@ -57,39 +47,18 @@ final class TelegramPostTranslation {
     }
 
     static String supportedCode(String language) {
-        return language == null ? null : TranslateLanguage.fromLanguageTag(language);
+        String code = LanguageUtils.normalizeLanguage(language, null);
+        return "auto".equals(code) ? null : code;
     }
 
-    private M2mModelStore selected(String source, String target) {
+    M2mModelStore selected(String source, String target) {
         return offline.defaults.translation(ModelPreferences.Task.TELEGRAM, offline, source, target);
     }
 
     Task<Boolean> modelsReady(String source, String target) {
-        if (selected(source, target) != null) return Tasks.forResult(true);
-        return RemoteModelManager.getInstance().getDownloadedModels(TranslateRemoteModel.class)
-                .onSuccessTask(models -> Tasks.forResult((!OfflineModels.needsTranslationModel(target) || models.contains(model(target)))
-                        && (!OfflineModels.needsTranslationModel(source) || models.contains(model(source)))));
+        return Tasks.forResult(ContextModelStore.supported() && M2mModelStore.supportsPair(source, target)
+                && offline.readyForTranslation(selected(source, target)));
     }
-
-    private static TranslateRemoteModel model(String language) {
-        return new TranslateRemoteModel.Builder(language).build();
-    }
-
-    Task<Void> downloadModels(String source, String target) {
-        return Tasks.whenAll(downloadModel(source), downloadModel(target));
-    }
-
-    private Task<Void> downloadModel(String language) {
-        if (!OfflineModels.needsTranslationModel(language)) return Tasks.forResult(null);
-        Task<Void> pending = modelDownloads.get(language);
-        if (pending != null && !pending.isComplete()) return pending;
-        Task<Void> download = RemoteModelManager.getInstance().download(model(language),
-                new DownloadConditions.Builder().build());
-        modelDownloads.put(language, download);
-        download.addOnCompleteListener(result -> modelDownloads.remove(language, download));
-        return download;
-    }
-
     String selectedSource(String url, String text) {
         return supportedCode(cachedValue("source:" + url, text));
     }
@@ -109,9 +78,13 @@ final class TelegramPostTranslation {
     String cached(String url, String text, String source, String target) {
         M2mModelStore model = selected(source, target);
         String key = translationKey(url, source, target);
-        if (model != null) return cachedValue(model.id + ":" + key, text);
+        String current = cachedValue(model.id + ":" + key, text);
+        if (current != null) return current;
+        M2mModelStore other = model.large ? offline.m2m : offline.m2mLarge;
+        current = cachedValue(other.id + ":" + key, text);
+        if (current != null) return current;
         String translation = cachedValue(key, text);
-        if (translation == null && TranslateLanguage.VIETNAMESE.equals(target)) {
+        if (translation == null && "vi".equals(target)) {
             return cachedValue(source + ":" + url, text);
         }
         return translation;
@@ -130,29 +103,22 @@ final class TelegramPostTranslation {
     Task<String> translate(String url, String text, String source, String target) {
         if (closed) return Tasks.forCanceled();
         M2mModelStore model = selected(source, target);
-        if (model != null) {
-            M2mTranslation engine = new M2mTranslation(model);
-            return translateText(part -> engine.translate(source, target, part), text).addOnCompleteListener(result -> {
-                engine.close();
-                if (!closed && result.isSuccessful()) {
-                    cache.edit().putString(model.id + ":" + translationKey(url, source, target),
-                            fingerprint(text) + "\n" + result.getResult()).apply();
-                }
-            });
+        if (!ContextModelStore.supported() || !M2mModelStore.supportsPair(source, target)
+                || !offline.readyForTranslation(model)) {
+            return Tasks.forException(new IllegalStateException("M2M100 unavailable"));
         }
-        Translator translator = Translation.getClient(new TranslatorOptions.Builder()
-                .setSourceLanguage(source).setTargetLanguage(target).build());
-        active.add(translator);
-        return translateText(translator::translate, text).addOnCompleteListener(result -> {
-            if (active.remove(translator)) translator.close();
+        M2mTranslation engine = new M2mTranslation(model);
+        active.add(engine);
+        Task<String> translation = engine.prepare().onSuccessTask(ignored ->
+                translateText(part -> engine.translate(source, target, part), text));
+        return translation.addOnCompleteListener(result -> {
+            if (active.remove(engine)) engine.close();
             if (!closed && result.isSuccessful()) {
-                cache.edit().putString(translationKey(url, source, target),
-                                fingerprint(text) + "\n" + result.getResult())
-                        .remove(url).apply();
+                cache.edit().putString(model.id + ":" + translationKey(url, source, target),
+                        fingerprint(text) + "\n" + result.getResult()).apply();
             }
         });
     }
-
     private interface Engine { Task<String> translate(String text); }
 
     private Task<String> translateText(Engine translator, String text) {
@@ -198,7 +164,7 @@ final class TelegramPostTranslation {
     void close() {
         closed = true;
         if (identifier != null) identifier.close();
-        for (Translator translator : active) translator.close();
+        for (M2mTranslation translator : active) translator.close();
         active.clear();
     }
 }

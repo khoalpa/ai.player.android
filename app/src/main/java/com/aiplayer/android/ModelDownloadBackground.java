@@ -123,6 +123,8 @@ public final class ModelDownloadBackground {
                 && (!wifiOnly || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI));
     }
 
+    String taskToken() { return request.getString(TOKEN, ""); }
+
     String model() { return request.getString(MODEL, null); }
 
     boolean active() {

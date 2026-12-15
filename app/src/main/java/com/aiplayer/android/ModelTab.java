@@ -5,7 +5,7 @@ enum ModelTab {
 
     static ModelTab forDownload(String model) {
         if (model == null) return null;
-        if (model.startsWith("vosk:")) return RECOGNITION;
+        if (WhisperModel.from(model) != null || model.startsWith("vosk:")) return RECOGNITION;
         if (model.startsWith("context:")) return IMPROVEMENT;
         if ("m2m100".equals(model) || "m2m100-1.2b".equals(model)) return TRANSLATION;
         return null;

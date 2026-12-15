@@ -17,6 +17,8 @@ final class ImprovementReview {
     final String language;
     final String rules;
     final Map<Integer, Entry> entries = new LinkedHashMap<>();
+    final java.util.Set<Integer> remaining = new java.util.LinkedHashSet<>();
+    String snapshotId = "";
     Stage stage = Stage.QUEUED;
     String modelSource = "";
     String modelLabel = "";
@@ -121,6 +123,7 @@ final class ImprovementReview {
                     .put("pending", entry.pending).put("error", entry.error));
         }
         return new JSONObject().put("video", video).put("identity", identity).put("name", name)
+                .put("remaining", new JSONArray(remaining)).put("snapshotId", snapshotId)
                 .put("translation", translation).put("language", language).put("rules", rules)
                 .put("stage", running() ? Stage.STOPPED.name() : stage.name())
                 .put("modelSource", modelSource).put("modelLabel", modelLabel).put("backendUsed", backendUsed)
@@ -138,6 +141,11 @@ final class ImprovementReview {
                     data.optString("name"), data.getBoolean("translation"), data.optString("language"),
                     data.optString("rules"), data.getInt("total"));
             result.stage = Stage.valueOf(data.getString("stage"));
+            result.snapshotId = data.optString("snapshotId");
+            JSONArray remaining = data.optJSONArray("remaining");
+            if (remaining != null) {
+                for (int i = 0; i < remaining.length(); i++) result.remaining.add(remaining.getInt(i));
+            }
             result.modelSource = data.optString("modelSource");
             result.modelLabel = data.optString("modelLabel");
             result.backendUsed = data.optString("backendUsed");

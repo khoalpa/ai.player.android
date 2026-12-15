@@ -7,7 +7,6 @@ final class AppSettings {
     private static final String PREFS = "ai_player_settings";
     private static final String SOURCE_LANGUAGE = "sourceLanguage";
     private static final String TARGET_LANGUAGE = "targetLanguage";
-    private static final String JAPANESE_DEFAULT_MIGRATED = "japaneseDefaultMigrated";
     static final int DEFAULT_SOURCE_VOLUME = 70;
     static final int DEFAULT_DUBBING_VOLUME = 100;
     static final String DEFAULT_TARGET_LANGUAGE = "en";
@@ -106,7 +105,7 @@ final class AppSettings {
 
     private void applyDefaults() {
         qwenProcessor = QwenProcessor.AUTO;
-        sourceLanguage = "ja";
+        sourceLanguage = "auto";
         targetLanguage = DEFAULT_TARGET_LANGUAGE;
         sourceVolume = DEFAULT_SOURCE_VOLUME;
         dubbingVolume = DEFAULT_DUBBING_VOLUME;
@@ -184,15 +183,6 @@ final class AppSettings {
         settings.buttonStyle = savedStyle >= BUTTON_FLAT && savedStyle <= BUTTON_RAISED
                 ? savedStyle : previousStyle;
         settings.fontSize = Math.max(0, Math.min(2, prefs.getInt("fontSize", 1)));
-        if (!prefs.getBoolean(JAPANESE_DEFAULT_MIGRATED, false)
-                && "auto".equals(settings.sourceLanguage)
-                && "vi".equals(prefs.getString(TARGET_LANGUAGE, "vi"))) {
-            settings.sourceLanguage = "ja";
-            prefs.edit()
-                    .putString(SOURCE_LANGUAGE, settings.sourceLanguage)
-                    .putBoolean(JAPANESE_DEFAULT_MIGRATED, true)
-                    .apply();
-        }
         return settings;
     }
 
@@ -214,7 +204,6 @@ final class AppSettings {
                 .putInt("colorMode", colorMode)
                 .putInt("buttonStyle", buttonStyle)
                 .putInt("fontSize", fontSize)
-                .putBoolean(JAPANESE_DEFAULT_MIGRATED, true)
                 .apply();
     }
 }

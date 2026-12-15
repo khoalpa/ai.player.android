@@ -96,6 +96,12 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     private CueSpeech speech;
     private String source;
     private String sourceOverride;
+    private boolean probing;
+    private boolean probeBusy;
+    private int probeAttempts;
+    private String probeHint;
+    private String trackId;
+    private LanguageSample sample;
     private android.app.AlertDialog sourceDialog;
     private String model;
     private String modelIssue;
@@ -540,7 +546,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
             return;
         }
         if ((!wholeVideoPreload && preview.isCurrentMediaItemLive()) || noAudio || recognitionFailed || !wantsRecognition()
-                || (model == null && !preview.getCurrentTracks().isEmpty())
+                || (model == null && !probing && !preview.getCurrentTracks().isEmpty())
                 || (progress >= target && !waitingForOutput)
                 || (ended && !waitingForOutput)
                 || (!whole && SystemClock.elapsedRealtime() >= preloadDeadline)) {
@@ -700,7 +706,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     @Override public void pcm(int generation, byte[] mono, int rate, long startUs) {
         if (generation == 0 || closed || generation != capture) return;
         main.post(() -> {
-            if (closed || capture != generation || model == null) return;
+            if (closed || capture != generation || (model == null && !probing)) return;
             long startMs = Math.max(0, startUs / 1000 + periodBaseMs);
             Audio audio = new Audio(generation, mono, rate, startMs);
             queuedThrough = Math.max(queuedThrough, audio.endMs());
@@ -717,7 +723,41 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
             if (preview != null && pending.size() >= MAX_PENDING_AUDIO - 2) preview.pause();
             if (playbackPreview != null && pending.size() >= MAX_PENDING_AUDIO - 2) playbackPreview.pause();
             pending.addLast(audio);
-            recognize();
+            if (probing) probeAudio(audio);
+            else recognize();
+        });
+    }
+
+    private void probeAudio(Audio audio) {
+        if (probeBusy) return;
+        if (sample == null) sample = new LanguageSample();
+        sample.append(audio.pcm, audio.pcm.length, audio.rate);
+        if (pending.size() < 2 && audio.endMs() - audio.startMs >= 1900) return;
+        LanguageSample batch = sample;
+        sample = null;
+        probeBusy = true;
+        String hint = probeHint;
+        SpeechLanguage.worker.execute(() -> {
+            String code = SpeechLanguage.detect(activity, WhisperModel.selected(activity, models.defaults), batch, hint);
+            main.post(() -> {
+                if (closed || capture != audio.generation || !probing) return;
+                probeBusy = false;
+                if (code == null && ++probeAttempts < 3) {
+                    pending.clear();
+                    return;
+                }
+                probing = false;
+                if (code == null) {
+                    recognitionFailed = true;
+                    modelIssue = activity.ui("player.buffer_source_required");
+                    updateCapture();
+                    return;
+                }
+                source = code;
+                languages.setLanguages(source, settings.targetLanguage);
+                refreshModel();
+                recognize();
+            });
         });
     }
 
@@ -762,13 +802,6 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                 main.post(() -> {
                     if (isCancelled()) return;
                     recognitionBusy = false;
-                    String backup = models.defaults.speechBackup(requestedModel, source, models);
-                    if (backup != null) {
-                        model = backup;
-                        pending.addFirst(audio);
-                        recognize();
-                        return;
-                    }
                     recognitionFailed = true;
                     modelIssue = activity.displayFailure(message);
                     pending.clear();
@@ -912,12 +945,26 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                 if (group.getType() != C.TRACK_TYPE_AUDIO || !group.isSelected()) continue;
                 for (int i = 0; i < group.length; i++) {
                     Format format = group.getTrackFormat(i);
-                    if (group.isTrackSelected(i) && format.language != null) {
+                    if (group.isTrackSelected(i)) {
+                        String id = format.id + "/" + i + "/" + format.language;
+                        if (!id.equals(trackId)) {
+                            trackId = id;
+                            probeAttempts = 0;
+                            if (WhisperModel.selected(activity, models.defaults) != null) {
+                                invalidateWork();
+                                clearCues();
+                                source = "auto";
+                                languages.setLanguages(source, settings.targetLanguage);
+                                refreshModel();
+                            }
+                        }
                         detected = activity.captionSourceLanguage(format.language);
+                        probeHint = detected;
                         break;
                     }
                 }
             }
+            if (WhisperModel.selected(activity, models.defaults) != null) return;
             // A replacement source may omit track metadata for the same audio.
             if ("auto".equals(detected) && sourceOverride == null) return;
         }
@@ -934,15 +981,13 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     }
 
     private void refreshModel() {
-        String previous = model;
         model = null;
+        probing = wantsRecognition() && "auto".equals(source) && probeAttempts < 3
+                && WhisperModel.selected(activity, models.defaults) != null;
         if (wantsRecognition()) {
             List<String> installed = "auto".equals(source) ? List.of() : models.vosk.availableModelKeys(source);
             model = models.defaults.playbackSpeech(source, installed);
-            if (previous != null && !MlKitSpeech.isKey(previous) && MlKitSpeech.isKey(model)) {
-                recognition.releaseCachedModel(() -> {});
-            }
-            modelIssue = model != null ? null : activity.ui("auto".equals(source)
+            modelIssue = probing ? activity.ui("lid.running") : model != null ? null : activity.ui("auto".equals(source)
                     ? "player.buffer_source_required" : "player.buffer_asr_missing");
         } else {
             modelIssue = null;
@@ -977,9 +1022,11 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
 
     private void updateCapture() {
         boolean enabled = !closed && !wholeRecognitionComplete
-                && model != null && wantsRecognition() && !recognitionFailed;
+                && (model != null || probing) && wantsRecognition() && !recognitionFailed;
         if (enabled && capture == 0) capture = ++generation;
         if (!enabled && capture != 0) {
+            sample = null;
+            probeBusy = false;
             // Cancelled callbacks return before clearing the busy flag.
             capture = 0;
             pending.clear();
@@ -1004,6 +1051,8 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     }
 
     private void invalidateWork() {
+        sample = null;
+        probeBusy = false;
         capture = 0;
         pending.clear();
         recognitionBusy = false;
@@ -1130,17 +1179,27 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     private void updateStatus(String message) {
         if (!TextUtils.equals(status.getText(), message)) status.setText(message);
         status.setVisibility(message == null ? View.GONE : View.VISIBLE);
-        chooseLanguage.setVisibility(wantsRecognition() && "auto".equals(source) ? View.VISIBLE : View.GONE);
+        chooseLanguage.setVisibility(wantsRecognition() && model == null ? View.VISIBLE : View.GONE);
     }
 
     private void showSourceLanguage() {
         if (closed || sourceDialog != null) return;
         List<String> codes = activity.recognitionLanguages();
+        codes.add(0, "auto");
         String[] labels = codes.stream().map(activity::languageName).toArray(String[]::new);
         sourceDialog = new PlayerAppearance.DialogBuilder(activity, settings)
                 .setTitle(activity.ui("transcript.source_language"))
                 .setItems(labels, (dialog, index) -> {
                     sourceOverride = codes.get(index);
+                    if (index == 0) {
+                        probeAttempts = 0;
+                        trackId = null;
+                        invalidateWork();
+                        clearCues();
+                        source = "auto";
+                        languages.setLanguages(source, settings.targetLanguage);
+                        refreshModel();
+                    }
                     detectLanguage((preview != null ? preview : player).getCurrentTracks());
                     updateStatus(modelIssue);
                 })

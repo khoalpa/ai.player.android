@@ -2509,7 +2509,7 @@ final class TelegramContentScreen {
         private void chooseSource(boolean translate) {
             if (busy || !valid(request)) return;
             List<String> languages = new ArrayList<>(
-                    com.google.mlkit.nl.translate.TranslateLanguage.getAllLanguages());
+                    M2mModelStore.languages());
             languages.sort((a, b) -> activity.languageName(a).compareToIgnoreCase(activity.languageName(b)));
             String[] names = languages.stream().map(activity::languageName).toArray(String[]::new);
             postLanguageDialog = new PlayerAppearance.DialogBuilder(activity, settings)
@@ -2563,9 +2563,20 @@ final class TelegramContentScreen {
                 return;
             }
             showAction(activity.ui("task.translating"), null);
+            if (!ContextModelStore.supported() || !M2mModelStore.supportsPair(source, target)) {
+                showAction(activity.ui(!ContextModelStore.supported()
+                        ? "models.requires_arm64" : "models.m2m_pair_unsupported"), null);
+                return;
+            }
+            M2mModelStore model = postTranslation.selected(source, target);
+            if (!activity.offlineModels().readyForTranslation(model)) {
+                showAction(activity.ui("models.fetch_missing"), this::beginTranslation);
+                activity.showTranslationModelSetup(model);
+                return;
+            }
             requestedTranslations++;
             Task<String> translation = prefetchingPost == this && source.equals(prefetchingSource)
-                    ? prefetchingTranslation : prepareRequestedTranslation(source);
+                    ? prefetchingTranslation : translateRequestedPost(source);
             translation.addOnCompleteListener(result -> {
                 requestedTranslations--;
                 if (isCurrentTranslation()) {
@@ -2573,16 +2584,6 @@ final class TelegramContentScreen {
                     else showTranslationError();
                 }
                 translateNextNearbyPost();
-            });
-        }
-
-        private Task<String> prepareRequestedTranslation(String language) {
-            return postTranslation.modelsReady(language, target).onSuccessTask(ready -> {
-                if (!isCurrentTranslation()) return Tasks.forCanceled();
-                if (ready) return translateRequestedPost(language);
-                showAction(activity.ui("telegram.downloading_translation_model"), null);
-                return postTranslation.downloadModels(language, target)
-                        .onSuccessTask(unused -> translateRequestedPost(language));
             });
         }
 
@@ -2916,10 +2917,6 @@ final class TelegramContentScreen {
         androidx.core.view.ViewCompat.requestApplyInsets(page);
     }
 
-    void clearHistory() {
-        history.edit().clear().apply();
-    }
-
     void saveReadingPosition() {
         if (readingAccount == null || contentScroll == null || pendingPost != null) return;
         int top = contentScroll.getScrollY();
@@ -2994,14 +2991,15 @@ final class TelegramContentScreen {
             iterator.remove();
             if (!url.equals(existing)) {
                 String state = history.getString("state:" + existing, null);
-                history.edit().remove("state:" + existing).putString("state:" + url, state).apply();
+                history.edit().remove("state:" + existing).remove("opened:" + existing).putString("state:" + url, state).apply();
             }
             break;
         }
+        history.edit().putLong("opened:" + url, System.currentTimeMillis()).apply();
         items.add(0, url);
         if (items.size() > HISTORY_LIMIT) {
             String evicted = items.remove(items.size() - 1);
-            history.edit().remove("state:" + evicted).apply();
+            history.edit().remove("state:" + evicted).remove("opened:" + evicted).apply();
         }
         writeHistory(items);
     }
@@ -3054,7 +3052,7 @@ final class TelegramContentScreen {
                 addHistoryLink(entry, url, type, () -> open(link, historyBack.get()), null, () -> {
                     items.remove(url);
                     writeHistory(items);
-                    history.edit().remove("state:" + url).apply();
+                    history.edit().remove("state:" + url).remove("opened:" + url).apply();
                     list.removeView(entry);
                     if (list.getChildCount() == 0) label(list, activity.ui("telegram.no_links"));
                 });

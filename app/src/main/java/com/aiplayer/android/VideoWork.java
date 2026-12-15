@@ -29,6 +29,28 @@ final class VideoWork {
     private Consumer<String> observer;
     private Runnable modelObserver;
     private boolean serviceRequested;
+    ImprovementReview backgroundReview;
+    Runnable pauseReview;
+
+    boolean startReviewService(ImprovementReview review, Runnable pause) {
+        backgroundReview = review;
+        pauseReview = pause;
+        try {
+            context.startForegroundService(new Intent(context, VideoWorkService.class));
+            return true;
+        } catch (RuntimeException unavailable) {
+            backgroundReview = null;
+            pauseReview = null;
+            return false;
+        }
+    }
+
+    void endReviewService(ImprovementReview review) {
+        if (backgroundReview != review) return;
+        backgroundReview = null;
+        pauseReview = null;
+        VideoWorkService.refresh();
+    }
     private long savedVersion = -1;
     private String lastStatus;
     private boolean checkpointPending;
@@ -53,6 +75,7 @@ final class VideoWork {
         final boolean failed;
         final Map<String, Long> timing;
         final String diagnostics;
+        String failureMessage = "";
         String analysisOutcome = "";
         boolean viewed;
         int completed;
@@ -138,6 +161,7 @@ final class VideoWork {
                         item.optLong("finishedAt"), item.optBoolean("stopped"), item.optBoolean("failed"),
                         item.optInt("completed"), item.optInt("total"), readTiming(item),
                         item.optString("diagnostics"));
+                result.failureMessage = item.optString("failure_message");
                 result.viewed = item.optBoolean("viewed");
                 result.analysisOutcome = item.optString("analysis_outcome");
                 if (item.has("translation_saved")) {
@@ -279,6 +303,7 @@ final class VideoWork {
                 }
                 saved.put(new JSONObject().put("timing", timing).put("diagnostics", result.diagnostics)
                         .put("translation_saved", result.translationSaved)
+                        .put("failure_message", result.failureMessage)
                         .put("analysis_outcome", result.analysisOutcome)
                         .put("video", result.video.toString())
                         .put("name", result.name).put("task", result.task.name()).put("identity", result.identity)
@@ -353,6 +378,7 @@ final class VideoWork {
                     incompleteAnalysis ? session.analysisSavedTranslations : 0,
                     incompleteAnalysis ? session.analysisTranslationTotal : 0,
                     session.taskTiming.snapshot(), session.taskDiagnostics(false));
+            result.failureMessage = session.failureMessage();
             if (incompleteAnalysis) result.analysisOutcome = session.analysisOutcome;
             addResult(result);
             session.unsuccessfulTask = null;
@@ -389,6 +415,7 @@ final class VideoWork {
 
     void serviceStopped() {
         serviceRequested = false;
+        if (pauseReview != null) pauseReview.run();
         if (session.busy) {
             stopBackgroundWork("task.background_stopped");
         }
@@ -400,6 +427,10 @@ final class VideoWork {
     }
 
     void stopBackgroundWork(String reasonKey) {
+        if (pauseReview != null) {
+            pauseReview.run();
+            if (!session.busy) return;
+        }
         cancelWork(UiText.label(reasonKey), false);
     }
 

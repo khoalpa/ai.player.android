@@ -8,7 +8,7 @@ import java.util.Objects;
 
 /** Main-thread timing for one model task, independent of the screen showing it. */
 final class ModelTaskTiming {
-    private static final String DRAFT_STAGE = "Dịch theo câu · ML Kit";
+    private static final String DRAFT_STAGE = "Dịch theo câu · M2M100";
     private long draftStartedAt = -1;
     private long draftElapsedMs;
     private final Map<String, Long> completed = new LinkedHashMap<>();
@@ -117,7 +117,7 @@ final class ModelTaskTiming {
 
     static String stageLabel(String stage) {
         switch (stage) {
-            case DRAFT_STAGE: return UiText.label("timing.draft_mlkit");
+            case DRAFT_STAGE: return UiText.label("timing.draft_m2m");
             case "Nạp model Vosk": return UiText.label("timing.load_vosk");
             case "Nhận dạng": return UiText.label("models.recognition");
             case "Xử lý transcript": return UiText.label("timing.transcript");

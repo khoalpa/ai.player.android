@@ -6,13 +6,8 @@ import android.os.SystemClock;
 import android.util.Log;
 
 import com.google.android.gms.tasks.Task;
-import com.google.mlkit.common.model.DownloadConditions;
 import com.google.mlkit.nl.languageid.LanguageIdentification;
 import com.google.mlkit.nl.languageid.LanguageIdentifier;
-import com.google.mlkit.nl.translate.TranslateLanguage;
-import com.google.mlkit.nl.translate.Translation;
-import com.google.mlkit.nl.translate.Translator;
-import com.google.mlkit.nl.translate.TranslatorOptions;
 
 
 import java.util.LinkedHashMap;
@@ -28,7 +23,6 @@ final class TranslationClient {
     private static final long MODEL_SETUP_MS = 180_000;
 
     private enum Engine {
-        ML_KIT("ML Kit", 30_000),
         M2M("M2M100", 60_000),
         QWEN("Qwen", 120_000);
 
@@ -40,7 +34,6 @@ final class TranslationClient {
             this.sentenceTimeoutMs = sentenceTimeoutMs;
         }
     }
-    private static final int MAX_TRANSLATORS = 3;
     private static final int MAX_TRANSLATION_CACHE_ENTRIES = 2000;
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
     private static final Pattern URL_LIKE = Pattern.compile("(?i)^(https?://|www\\.|[\\w.-]+\\.[a-z]{2,})(\\S*)$");
@@ -54,8 +47,6 @@ final class TranslationClient {
 
         default void onModelPreparing(boolean preparing) {}
 
-        default void onModelDownload(boolean downloading) {}
-
         default void onSentence(String engine, int index, int total, long elapsedMs) {}
 
         default void onProgress(int completed, int total, int cached, int skipped) {
@@ -65,16 +56,6 @@ final class TranslationClient {
     }
 
     private final LanguageIdentifier languageIdentifier;
-    private final Map<String, Translator> translators = new LinkedHashMap<String, Translator>(4, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, Translator> eldest) {
-            if (size() <= MAX_TRANSLATORS) {
-                return false;
-            }
-            eldest.getValue().close();
-            return true;
-        }
-    };
     private final Map<String, String> translationCache = new LinkedHashMap<String, String>(256, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
@@ -82,19 +63,12 @@ final class TranslationClient {
         }
     };
     private boolean closed;
-    private boolean usesEnglishPivot;
     private final Handler main = new Handler(Looper.getMainLooper());
     private Runnable timeout;
     private Runnable slowNotice;
     private final ContextTranslationClient contextual;
     private M2mTranslation m2mEngine;
     private M2mModelStore m2mModel;
-    private boolean requireInstalledMlKit;
-
-    void useInstalledMlKit() {
-        requireInstalledMlKit = true;
-    }
-
     TranslationClient(ContextTranslationClient contextual) {
         this.contextual = contextual;
         languageIdentifier = contextual == null ? LanguageIdentification.getClient() : null;
@@ -155,7 +129,7 @@ final class TranslationClient {
                     }
                     String targetLanguage = LanguageUtils.normalizeLanguage(
                             settings.targetLanguage, AppSettings.DEFAULT_TARGET_LANGUAGE);
-                    if (sourceLanguage == null || TranslateLanguage.fromLanguageTag(sourceLanguage) == null) {
+                    if (sourceLanguage == null || "und".equals(sourceLanguage)) {
                         callback.onFinished(0, UiText.label("task.translation_source_unknown"));
                         return;
                     }
@@ -173,78 +147,34 @@ final class TranslationClient {
                         return;
                     }
                     String languagePair = sourceLanguage + ">" + targetLanguage;
-                    if (m2mModel != null) {
-                        if (!M2mModelStore.supportsPair(sourceLanguage, targetLanguage)) {
-                            callback.onFinished(0, UiText.label("models.m2m_pair_unsupported"));
-                            return;
-                        }
-                        if (!ContextModelStore.supported() || !m2mModel.installed()) {
-                            callback.onModelUnavailable();
-                            callback.onFinished(0, UiText.label("task.translation_m2m_setup", "model", m2mModel.name));
-                            return;
-                        }
-                        if (m2mEngine == null) m2mEngine = new M2mTranslation(m2mModel);
-                        M2mTranslation engine = m2mEngine;
-                        callback.onModelPreparing(true);
-                        bounded(engine::prepare, MODEL_SETUP_MS).addOnSuccessListener(ignored -> {
-                            if (closed) return;
-                            callback.onModelPreparing(false);
-                            translateNext(text -> engine.translate(sourceLanguage, targetLanguage, text),
-                                    languagePair, cues, callback, new TranslationState(cues.size(), Engine.M2M));
-                        }).addOnFailureListener(error -> {
-                            if (!closed) callback.onFinished(0, UiText.label("models.open_named_failed",
-                                    "name", m2mModel.name, "detail", error.getMessage()));
-                        });
+                    if (!M2mModelStore.supportsPair(sourceLanguage, targetLanguage)) {
+                        callback.onFinished(0, UiText.label("models.m2m_pair_unsupported"));
                         return;
                     }
-                    usesEnglishPivot = usesEnglishPivot(sourceLanguage, targetLanguage);
-                    Translator translator = translatorFor(sourceLanguage, targetLanguage);
-                    DownloadConditions conditions = new DownloadConditions.Builder().build();
+                    if (!ContextModelStore.supported()) {
+                        callback.onFinished(0, UiText.label("models.requires_arm64"));
+                        return;
+                    }
+                    if (!m2mModel.installed()) {
+                        callback.onModelUnavailable();
+                        callback.onFinished(0, UiText.label("task.translation_m2m_setup", "model", m2mModel.name));
+                        return;
+                    }
+                    if (m2mEngine == null) m2mEngine = new M2mTranslation(m2mModel);
+                    M2mTranslation engine = m2mEngine;
                     callback.onModelPreparing(true);
-                    bounded(() -> requireInstalledMlKit
-                            ? requireMlKitLanguages(sourceLanguage, targetLanguage)
-                            : requireMlKitLanguages(sourceLanguage, targetLanguage).continueWithTask(task -> {
-                                if (closed) return task;
-                                if (!task.isSuccessful()) callback.onModelDownload(true);
-                                return translator.downloadModelIfNeeded(conditions);
-                            }), MODEL_SETUP_MS)
-                            .addOnSuccessListener(v -> {
-                                if (closed) return;
-                                callback.onModelPreparing(false);
-                                callback.onModelDownload(false);
-                                translateNext(translator::translate, languagePair, cues, callback,
-                                        new TranslationState(cues.size(), Engine.ML_KIT));
-                            })
-                            .addOnFailureListener(ex -> {
-                                if (closed) return;
-                                if (ex instanceof java.util.concurrent.TimeoutException) {
-                                    callback.onFinished(0, UiText.label("models.mlkit_prepare_timeout"));
-                                    return;
-                                }
-                                callback.onModelUnavailable();
-                                callback.onFinished(0, UiText.label("task.translation_mlkit_setup",
-                                        "source", sourceLanguage, "target", targetLanguage));
-                            });
+                    bounded(engine::prepare, MODEL_SETUP_MS).addOnSuccessListener(ignored -> {
+                        if (closed) return;
+                        callback.onModelPreparing(false);
+                        translateNext(text -> engine.translate(sourceLanguage, targetLanguage, text),
+                                languagePair, cues, callback, new TranslationState(cues.size(), Engine.M2M));
+                    }).addOnFailureListener(error -> {
+                        if (!closed) callback.onFinished(0, UiText.label("models.open_named_failed",
+                                "name", m2mModel.name, "detail", error.getMessage()));
+                    });
                 })
                 .addOnFailureListener(ex -> {
                     if (!closed) callback.onFinished(0, UiText.label("models.source_detection_failed", "detail", ex.getMessage()));
-                });
-    }
-
-    private Task<Void> requireMlKitLanguages(String source, String target) {
-        return com.google.mlkit.common.model.RemoteModelManager.getInstance()
-                .getDownloadedModels(com.google.mlkit.nl.translate.TranslateRemoteModel.class)
-                .continueWith(task -> {
-                    if (!task.isSuccessful()) throw task.getException();
-                    java.util.Set<String> installed = new java.util.HashSet<>();
-                    for (com.google.mlkit.nl.translate.TranslateRemoteModel model : task.getResult()) {
-                        installed.add(model.getLanguage());
-                    }
-                    if ((!TranslateLanguage.ENGLISH.equals(source) && !installed.contains(source))
-                            || (!TranslateLanguage.ENGLISH.equals(target) && !installed.contains(target))) {
-                        throw new java.io.IOException("Thiếu gói ngôn ngữ ML Kit.");
-                    }
-                    return null;
                 });
     }
 
@@ -290,25 +220,12 @@ final class TranslationClient {
         if (contextual != null) contextual.close();
         if (m2mEngine != null) m2mEngine.close();
         if (languageIdentifier != null) languageIdentifier.close();
-        for (Translator translator : translators.values()) {
-            translator.close();
-        }
-        translators.clear();
         translationCache.clear();
     }
 
-    boolean usesEnglishPivot() {
-        return usesEnglishPivot;
-    }
-
-    static boolean usesEnglishPivot(String source, String target) {
-        return source != null && !"auto".equals(source) && !source.equals(target)
-                && !TranslateLanguage.ENGLISH.equals(source) && !TranslateLanguage.ENGLISH.equals(target);
-    }
-
     private Task<String> resolveSourceLanguage(AppSettings settings, List<TranscriptCue> cues) {
-        String configured = LanguageUtils.normalizeLanguage(settings.sourceLanguage, "auto");
-        if (!"auto".equals(configured) && TranslateLanguage.fromLanguageTag(configured) != null) {
+        String configured = LanguageUtils.recognitionLanguage(settings.sourceLanguage, "auto");
+        if (!"auto".equals(configured)) {
             return com.google.android.gms.tasks.Tasks.forResult(configured);
         }
         StringBuilder sample = new StringBuilder();
@@ -318,22 +235,9 @@ final class TranslationClient {
             }
             sample.append(cue.sourceText).append('\n');
         }
-        return languageIdentifier.identifyLanguage(sample.toString());
-    }
-
-    private Translator translatorFor(String sourceLanguage, String targetLanguage) {
-        String key = sourceLanguage + ">" + targetLanguage;
-        Translator existing = translators.get(key);
-        if (existing != null) {
-            return existing;
-        }
-        TranslatorOptions options = new TranslatorOptions.Builder()
-                .setSourceLanguage(sourceLanguage)
-                .setTargetLanguage(targetLanguage)
-                .build();
-        Translator translator = Translation.getClient(options);
-        translators.put(key, translator);
-        return translator;
+        return languageIdentifier.identifyLanguage(sample.toString())
+                .onSuccessTask(language -> com.google.android.gms.tasks.Tasks.forResult(
+                        LanguageUtils.normalizeLanguage(language, language)));
     }
 
     private void translateNext(

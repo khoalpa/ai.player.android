@@ -69,10 +69,6 @@ final class OriginalAudioCaptionGenerator {
             callback.onFinished(new ArrayList<>(), UiText.label("task.asr_local_video_required"));
             return;
         }
-        if (MlKitSpeech.isKey(sourceLanguage)) {
-            MlKitSpeech.playback(context, this, videoUri, audioTrack, sourceLanguage, startMs, stopMs, null, 0, callback);
-            return;
-        }
         Timing timing = new Timing();
         withModel(sourceLanguage, stopMs == Long.MAX_VALUE, callback, (model, source) ->
                 recognize(videoUri, audioTrack, model, callback, timing, source, startMs, stopMs));
@@ -81,11 +77,6 @@ final class OriginalAudioCaptionGenerator {
     void generatePcm(byte[] mono, int sampleRate, long startMs, String sourceLanguage, Callback callback) {
         if (sampleRate <= 0 || (mono.length & 1) != 0) {
             callback.onFailed(UiText.label("player.buffer_asr_failed"));
-            return;
-        }
-        if (MlKitSpeech.isKey(sourceLanguage)) {
-            MlKitSpeech.playback(context, this, null, 0, sourceLanguage, startMs,
-                    startMs + mono.length / 2L * 1000 / sampleRate, mono, sampleRate, callback);
             return;
         }
         withModel(sourceLanguage, false, callback, (model, source) -> {
@@ -232,15 +223,6 @@ final class OriginalAudioCaptionGenerator {
         }
     }
 
-    long decodeForMlKit(Uri videoUri, int track, Callback callback, long start, long stop, PcmOutput output) throws java.io.IOException {
-        return decode(videoUri, track, new PcmRecognition(output), null, null, callback,
-                new Timing(), start, stop);
-    }
-
-    interface PcmOutput {
-        void write(byte[] pcm, int size, int rate, long timeUs) throws java.io.IOException;
-    }
-
     private void recognize(Uri videoUri, int audioTrack, Model model, Callback callback,
                            Timing timing, String modelSource, long startMs, long stopMs) {
         long started = SystemClock.elapsedRealtimeNanos();
@@ -257,6 +239,10 @@ final class OriginalAudioCaptionGenerator {
                 return;
             }
             started = SystemClock.elapsedRealtimeNanos();
+            if (!recognition.hasPcm && startMs == 0 && stopMs == Long.MAX_VALUE) {
+                callback.onFailed(UiText.label("task.asr_audio_unreadable"));
+                return;
+            }
             if (recognition.recognizer != null) {
                 addResult(sentences, recognition.recognizer.getFinalResult(), endMs, recognition.timestamps);
             }
@@ -280,6 +266,25 @@ final class OriginalAudioCaptionGenerator {
                     + " totalMs=" + (SystemClock.elapsedRealtimeNanos() - timing.start) / 1_000_000L
                     + " audioPositionMs=" + timing.audioMs);
         }
+    }
+
+    String detectLanguage(Uri uri, int track, WhisperModel detector, String hint, java.util.function.BooleanSupplier cancelled)
+            throws java.io.IOException {
+        Callback probe = new Callback() {
+            @Override public boolean isCancelled() { return cancelled.getAsBoolean(); }
+            @Override public void onStatus(String status) {}
+            @Override public void onCues(List<TranscriptCue> cues) {}
+            @Override public void onFinished(List<TranscriptCue> cues, String status) {}
+        };
+        for (long start = 0; start < 90_000 && !probe.isCancelled(); start += 30_000) {
+            PcmRecognition probePcm = new PcmRecognition(null);
+            probePcm.sample = new LanguageSample();
+            long end = decode(uri, track, probePcm, null, null, probe, new Timing(), start, start + 30_000);
+            if (probe.isCancelled()) return null;
+            String result = SpeechLanguage.detect(context, detector, probePcm.sample, hint);
+            if (result != null || end <= start) return result;
+        }
+        return null;
     }
 
     private long decode(Uri videoUri, int audioTrack, PcmRecognition recognition,
@@ -321,6 +326,11 @@ final class OriginalAudioCaptionGenerator {
         }
     }
 
+    static boolean reachedAudioLimit(long sampleTimeUs, long stopMs) {
+        // AAC priming samples can precede time zero. Only readSampleData signals EOF.
+        return sampleTimeUs >= 0 && sampleTimeUs / 1_000L >= stopMs;
+    }
+
     private long decodeAndRecognize(
             MediaExtractor extractor,
             MediaCodec decoder,
@@ -349,7 +359,7 @@ final class OriginalAudioCaptionGenerator {
                 ByteBuffer inputBuffer = decoder.getInputBuffer(inputIndex);
                 if (inputBuffer == null) throw new IllegalStateException("Missing audio input buffer");
                 long sampleTimeUs = extractor.getSampleTime();
-                int sampleSize = sampleTimeUs < 0 || sampleTimeUs / 1_000L >= stopMs
+                int sampleSize = reachedAudioLimit(sampleTimeUs, stopMs)
                         ? -1 : extractor.readSampleData(inputBuffer, 0);
                 if (sampleSize < 0) {
                     decoder.queueInputBuffer(inputIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
@@ -393,10 +403,10 @@ final class OriginalAudioCaptionGenerator {
 
                     lastTimeMs = Math.max(lastTimeMs, info.presentationTimeUs / 1000L
                             + (pcmSize / 2) * 1000L / recognition.sampleRate);
-                    if (recognition.output != null) {
-                        recognition.output.write(pcm, pcmSize, recognition.sampleRate, info.presentationTimeUs);
+                    if (recognition.sample != null) {
+                        boolean complete = recognition.sample.append(pcm, pcmSize, recognition.sampleRate);
                         decoder.releaseOutputBuffer(outputIndex, false);
-                        outputDone = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+                        if (complete || (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break;
                         continue;
                     }
                     if (lastTimeMs - lastStatusMs >= 5000L) {
@@ -409,8 +419,12 @@ final class OriginalAudioCaptionGenerator {
                     }
                     timing.audioMs = lastTimeMs;
                     started = SystemClock.elapsedRealtimeNanos();
+                    recognition.hasPcm |= pcmSize >= 2;
                     recognition.timestamps.append(info.presentationTimeUs, pcmSize / 2, recognition.sampleRate);
-                    if (recognition.recognizer.acceptWaveForm(pcm, pcmSize)) {
+                    byte[] speech = recognition.sampleRate < 16_000
+                            ? upsamplePcm(java.util.Arrays.copyOf(pcm, pcmSize), recognition.sampleRate, 16_000)
+                            : pcm;
+                    if (recognition.recognizer.acceptWaveForm(speech, speech == pcm ? pcmSize : speech.length)) {
                         addResult(sentences, recognition.recognizer.getResult(), lastTimeMs, recognition.timestamps);
                         recordFirstCue(cues, timing);
                     }
@@ -440,19 +454,14 @@ final class OriginalAudioCaptionGenerator {
 
     private static final class PcmRecognition {
         private final Model model;
-        private final PcmOutput output;
         private Recognizer recognizer;
         private int sampleRate;
+        private boolean hasPcm;
+        private LanguageSample sample;
         private final AudioTimestampMap timestamps = new AudioTimestampMap();
 
         PcmRecognition(Model model) {
             this.model = model;
-            this.output = null;
-        }
-
-        PcmRecognition(PcmOutput output) {
-            this.model = null;
-            this.output = output;
         }
 
         void configure(MediaFormat format) throws java.io.IOException {
@@ -468,8 +477,8 @@ final class OriginalAudioCaptionGenerator {
                 throw new java.io.IOException("PCM sample rate changed during recognition");
             }
             sampleRate = rate;
-            if (output == null && recognizer == null) {
-                recognizer = new Recognizer(model, rate);
+            if (sample == null && recognizer == null) {
+                recognizer = new Recognizer(model, Math.max(rate, 16_000));
                 recognizer.setWords(true);
             }
         }
@@ -509,17 +518,29 @@ final class OriginalAudioCaptionGenerator {
         }
     }
 
-    private void downmixToMono16Bit(ByteBuffer input, byte[] mono, int size, int channelCount) {
+    static void downmixToMono16Bit(ByteBuffer input, byte[] mono, int size, int channelCount) {
+        int start = input.position();
+        long leftEnergy = 0, mixedEnergy = 0;
         for (int out = 0; out < size; out += 2) {
             int sum = 0;
             for (int channel = 0; channel < channelCount; channel++) {
                 int low = input.get() & 0xFF;
                 int high = input.get() << 8;
-                sum += (short) (low | high);
+                int sample = (short) (low | high);
+                if (channelCount == 2 && channel == 0) leftEnergy += (long) sample * sample;
+                sum += sample;
             }
             int mixed = sum / channelCount;
+            if (channelCount == 2) mixedEnergy += (long) mixed * mixed;
             mono[out] = (byte) mixed;
             mono[out + 1] = (byte) (mixed >> 8);
+        }
+        // Opposite stereo polarity can cancel the voice almost completely.
+        if (channelCount == 2 && mixedEnergy * 100 < leftEnergy) {
+            for (int out = 0; out < size; out += 2) {
+                mono[out] = input.get(start + out * 2);
+                mono[out + 1] = input.get(start + out * 2 + 1);
+            }
         }
     }
 

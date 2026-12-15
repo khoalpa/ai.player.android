@@ -38,11 +38,11 @@ final class M2mModelStore {
     };
     private static final long[] LIMITS = {300_000_000L, 900_000_000L, 3_000_000L, 5_000_000L, 10_000L};
     // Language tokens supported by the M2M100 checkpoint.
-    private static final java.util.Set<String> LANGUAGES = new java.util.HashSet<>(java.util.Arrays.asList((
+    private static final java.util.Set<String> LANGUAGES = java.util.Set.of((
             "af am ar ast az ba be bg bn br bs ca ceb cs cy da de el en es et fa ff fi fr fy ga gd gl gu "
             + "ha he hi hr ht hu hy id ig ilo is it ja jv ka kk km kn ko lb lg ln lo lt lv mg mk ml mn "
             + "mr ms my ne nl no ns oc or pa pl ps pt ro ru sd si sk sl so sq sr ss su sv sw ta th tl "
-            + "tn tr uk ur uz vi wo xh yi yo zh zu").split(" ")));
+            + "tn tr uk ur uz vi wo xh yi yo zh zu").split(" "));
     static final String LARGE_NAME = "M2M100 1.2B INT8";
     private static final String LARGE_BASE = "https://huggingface.co/burakaydinofficial/AudioProcessing/"
             + "resolve/3efcf0e77392fc4e8c44af0add8f5b6762c96607/m2m100-1.2b-int8/";
@@ -64,6 +64,10 @@ final class M2mModelStore {
     private final String[] hashes;
     private final long[] limits;
     volatile String loadError;
+
+    static java.util.Set<String> languages() {
+        return LANGUAGES;
+    }
 
     static boolean supportsPair(String source, String target) {
         return ("auto".equals(source) || LANGUAGES.contains(source)) && LANGUAGES.contains(target);

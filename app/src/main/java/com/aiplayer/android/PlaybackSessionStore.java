@@ -66,6 +66,8 @@ final class PlaybackSessionStore {
         final Uri uri;
         final String name;
 
+        long opened;
+
         RecentVideo(Uri uri, String name) {
             this.uri = uri;
             this.name = name;
@@ -496,9 +498,9 @@ final class PlaybackSessionStore {
                     .putString("source", state.source).putString("target", state.target)
                     .remove("cues");
             if (updatePosition) {
-                edit.putLong("position", state.position);
+                edit.putLong("position", state.position).putLong("positionAt", System.currentTimeMillis());
             } else if (!state.identity.equals(video.getString("identity", null))) {
-                edit.remove("position");
+                edit.remove("position").remove("positionAt");
             }
             boolean saved = edit.commit();
             RECENT_SUMMARIES.remove(state.uri);
@@ -515,7 +517,7 @@ final class PlaybackSessionStore {
         IO.execute(() -> {
             SharedPreferences video = videoPreferences(uri);
             if (identity != null && identity.equals(video.getString("identity", null))) {
-                video.edit().putLong("position", position).apply();
+                video.edit().putLong("position", position).putLong("positionAt", System.currentTimeMillis()).apply();
             }
         });
     }
@@ -588,7 +590,9 @@ final class PlaybackSessionStore {
                 JSONObject item = array.optJSONObject(index);
                 if (item == null || item.optString("uri").isEmpty()) continue;
                 Uri uri = Uri.parse(item.optString("uri"));
-                recent.add(new RecentVideo(uri, item.optString("name", null)));
+                RecentVideo entry = new RecentVideo(uri, item.optString("name", null));
+                entry.opened = item.optLong("opened");
+                recent.add(entry);
             }
         } catch (org.json.JSONException ex) {
             Log.w("PlaybackSessionStore", "Could not read recent videos", ex);
@@ -620,6 +624,7 @@ final class PlaybackSessionStore {
         List<RecentVideo> recent = recentVideos();
         recent.removeIf(video -> uri.equals(video.uri));
         recent.add(0, new RecentVideo(uri, name));
+        recent.get(0).opened = System.currentTimeMillis();
         writeRecent(recent);
     }
 
@@ -658,24 +663,125 @@ final class PlaybackSessionStore {
         });
     }
 
+    static final class History {
+        final List<Long> recent = new ArrayList<>();
+        final Map<SharedPreferences, Long> positions = new java.util.HashMap<>();
+        final List<Long> links = new ArrayList<>();
+        final List<Long> reading = new ArrayList<>();
+        boolean success = true;
+
+        int[] counts(long since) {
+            return new int[]{count(recent, since), count(positions.values(), since),
+                    count(links, since), count(reading, since)};
+        }
+
+        private static int count(Iterable<Long> times, long since) {
+            int total = 0;
+            for (long time : times) if (time >= since) total++;
+            return total;
+        }
+    }
+
+    void loadHistory(Consumer<History> done) {
+        IO.execute(() -> {
+            History data = new History();
+            for (RecentVideo entry : recentVideos()) data.recent.add(entry.opened);
+            File[] files = videoPreferenceFiles();
+            if (files == null) data.success = false;
+            else for (File file : files) {
+                String name = file.getName();
+                SharedPreferences video = context.getSharedPreferences(
+                        name.substring(0, name.length() - 4), Context.MODE_PRIVATE);
+                if (video.getLong("position", 0) > 0) {
+                    data.positions.put(video, video.getLong("positionAt", 0));
+                }
+            }
+            telegramHistory(data, 0, false, false);
+            main.post(() -> done.accept(data));
+        });
+    }
+
+    boolean includesPosition(History data, Uri uri, long since) {
+        Long time = data.positions.get(videoPreferences(uri));
+        return time != null && time >= since;
+    }
+
+    void clearSelected(History data, long since, boolean[] selected, Consumer<Boolean> done) {
+        IO.execute(() -> {
+            boolean success = true;
+            if (selected[0]) {
+                List<RecentVideo> recent = recentVideos();
+                recent.removeIf(entry -> entry.opened >= since);
+                success = writeRecent(recent, true);
+            }
+            if (selected[1]) {
+                for (Map.Entry<SharedPreferences, Long> entry : data.positions.entrySet()) {
+                    if (entry.getValue() < since) continue;
+                    SharedPreferences video = entry.getKey();
+                    success &= video.getLong("positionAt", 0) == entry.getValue() && clearPosition(video);
+                }
+            }
+            History result = new History();
+            if (selected[2] || selected[3]) telegramHistory(result, since, selected[2], selected[3]);
+            boolean saved = success && result.success;
+            main.post(() -> done.accept(saved));
+        });
+    }
+
+    private void telegramHistory(History data, long since, boolean links, boolean reading) {
+        SharedPreferences prefs = context.getSharedPreferences("telegram_link_history", Context.MODE_PRIVATE);
+        SharedPreferences.Editor edit = prefs.edit();
+        for (String key : prefs.getAll().keySet()) {
+            boolean urls = key.equals("urls");
+            if (!urls && !key.startsWith("reading:")) continue;
+            boolean clear = urls ? links : reading;
+            try {
+                JSONArray entries = new JSONArray(prefs.getString(key, "[]"));
+                JSONArray kept = new JSONArray();
+                for (int i = 0; i < entries.length(); i++) {
+                    String url = urls ? entries.getString(i) : null;
+                    long time = urls ? prefs.getLong("opened:" + url, 0)
+                            : entries.getJSONObject(i).optLong("savedAt");
+                    (urls ? data.links : data.reading).add(time);
+                    if (!clear || time < since) kept.put(entries.get(i));
+                    else if (urls) edit.remove("state:" + url).remove("opened:" + url);
+                }
+                if (clear && kept.length() == 0) edit.remove(key);
+                else if (clear) edit.putString(key, kept.toString());
+            } catch (org.json.JSONException malformed) {
+                data.success = false;
+            }
+        }
+        if (links || reading) data.success &= edit.commit();
+    }
+
     private File[] videoPreferenceFiles() {
         return new File(context.getApplicationInfo().dataDir, "shared_prefs")
                 .listFiles(file -> file.getName().matches("playback_video_[a-f0-9-]+[.]xml"));
     }
 
     private static boolean clearPosition(SharedPreferences video) {
-        return video.edit().remove("position").commit();
+        return video.edit().remove("position").remove("positionAt").commit();
     }
 
     private void writeRecent(List<RecentVideo> recent) {
+        writeRecent(recent, false);
+    }
+
+    private boolean writeRecent(List<RecentVideo> recent, boolean sync) {
         try {
             JSONArray array = new JSONArray();
             for (RecentVideo video : recent) {
-                array.put(new JSONObject().put("uri", video.uri.toString()).put("name", video.name));
+                array.put(new JSONObject().put("uri", video.uri.toString()).put("name", video.name)
+                        .put("opened", video.opened));
             }
-            preferences.edit().remove("video").putString("recent_videos", array.toString()).apply();
+            SharedPreferences.Editor edit = preferences.edit().remove("video").putString("recent_videos", array.toString());
+            if (sync) return edit.commit();
+            edit.apply();
+            return true;
         } catch (org.json.JSONException ex) {
             Log.w("PlaybackSessionStore", "Could not save recent videos", ex);
+            return false;
         }
     }
 }

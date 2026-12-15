@@ -1098,7 +1098,14 @@ final class ContextTranslationClient implements AutoCloseable {
             System.loadLibrary("aiplayer_context");
             if (modelHandle() == 0) loadModel();
             String grammar = "root ::= \"{\\\"text\\\":\" string \",\\\"reason\\\":\" string \"}\"\n" + STRING_RULE;
-            return request(instructions, input, grammar, 384, SystemClock.elapsedRealtime() + 60_000);
+            JSONArray nearby = input.optJSONArray("nearby");
+            while (nearby != null && nearby.length() > 0
+                    && countTokens(modelHandle(), prompt(instructions, input)) > 4096) {
+                int last = nearby.length() - 1;
+                nearby.remove(Math.abs(nearby.getJSONObject(0).getInt("offset"))
+                        >= Math.abs(nearby.getJSONObject(last).getInt("offset")) ? 0 : last);
+            }
+            return request(instructions, input, grammar, 768, SystemClock.elapsedRealtime() + 60_000);
         });
     }
 

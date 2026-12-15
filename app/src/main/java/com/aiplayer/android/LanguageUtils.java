@@ -1,7 +1,5 @@
 package com.aiplayer.android;
 
-import com.google.mlkit.nl.translate.TranslateLanguage;
-
 import java.util.Locale;
 
 final class LanguageUtils {
@@ -34,7 +32,7 @@ final class LanguageUtils {
         if ("auto".equals(language)) {
             return "auto";
         }
-        String supported = TranslateLanguage.fromLanguageTag(language);
-        return supported == null ? fallback : supported;
+        String code = Locale.forLanguageTag(language).getLanguage();
+        return M2mModelStore.languages().contains(code) ? code : fallback;
     }
 }

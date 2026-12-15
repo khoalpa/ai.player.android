@@ -23,9 +23,10 @@ public class ModelPreferencesTest {
         assertEquals(-1, ModelPreferences.resolve("ja", List.of(), -1));
     }
 
-    @Test public void sevenTasksHaveDistinctLabels() {
+    @Test public void detectionAndExistingTasksHaveDistinctLabels() {
         HashSet<String> labels = new HashSet<>();
         for (ModelPreferences.Task task : ModelPreferences.Task.values()) assertTrue(labels.add(task.label));
-        assertEquals(7, labels.size());
+        assertTrue(labels.contains("lid.task"));
+        assertEquals(8, labels.size());
     }
 }

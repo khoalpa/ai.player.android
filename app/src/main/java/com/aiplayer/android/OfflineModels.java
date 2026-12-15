@@ -3,20 +3,12 @@ package com.aiplayer.android;
 import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.Network;
-import android.net.NetworkCapabilities;
 import android.os.Handler;
 import android.os.Looper;
 
-import com.google.mlkit.common.model.DownloadConditions;
-import com.google.mlkit.common.model.RemoteModelManager;
-import com.google.mlkit.nl.translate.TranslateLanguage;
-import com.google.mlkit.nl.translate.TranslateRemoteModel;
-
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /** Main-thread state for model management, shared with the playback session. */
 final class OfflineModels {
@@ -54,21 +46,20 @@ final class OfflineModels {
     private volatile boolean recognitionCancelled;
     String contextError;
     final Map<String, Operation> recognition = new HashMap<>();
-    final Map<String, Operation> translation = new HashMap<>();
-    final Set<String> downloadedTranslations = new HashSet<>();
-    boolean translationsLoaded;
-    boolean translationQueryFailed;
     int recognitionPercent = -1;
     final Map<String, String> recognitionErrors = new HashMap<>();
 
+    private final Context app;
+    private volatile boolean whisperCancelled;
+    private int whisperPercent;
     private final ConnectivityManager connectivity;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable changed;
-    private int translationQuery;
 
     final ModelPreferences defaults;
 
     OfflineModels(Context context, Runnable changed) {
+        app = context.getApplicationContext();
         defaults = new ModelPreferences(context);
         vosk = new VoskModelStore(context);
         standardModel = new ContextModelStore(context, false);
@@ -89,7 +80,7 @@ final class OfflineModels {
         return operations.containsValue(Operation.DOWNLOADING) || operations.containsValue(Operation.DELETING);
     }
 
-    boolean pending() { return downloads.active() || pending(recognition) || pending(translation) || contextPending() || standardInstall.active || largeInstall.active; }
+    boolean pending() { return downloads.active() || pending(recognition) || contextPending() || standardInstall.active || largeInstall.active; }
 
     M2mInstall m2mInstall(M2mModelStore model) {
         return model.large ? largeInstall : standardInstall;
@@ -326,38 +317,6 @@ final class OfflineModels {
         changed.run();
     }
 
-    boolean hasTranslationPair(String source, String target) {
-        return source != null && target != null && !source.equals(target)
-                && ("auto".equals(source) || "en".equals(source) || downloadedTranslations.contains(source))
-                && ("en".equals(target) || downloadedTranslations.contains(target));
-    }
-
-    void refreshTranslations() {
-        if (pending(translation)) return;
-        int query = ++translationQuery;
-        translationQueryFailed = false;
-        RemoteModelManager.getInstance().getDownloadedModels(TranslateRemoteModel.class)
-                .addOnSuccessListener(models -> {
-                    if (query != translationQuery) return;
-                    downloadedTranslations.clear();
-                    for (TranslateRemoteModel model : models) {
-                        String language = model.getLanguage();
-                        downloadedTranslations.add(language);
-                        Operation previous = translation.get(language);
-                        if (previous == Operation.DOWNLOAD_FAILED) {
-                            translation.remove(language);
-                        }
-                    }
-                    translationsLoaded = true;
-                    changed.run();
-                })
-                .addOnFailureListener(error -> {
-                    if (query != translationQuery) return;
-                    translationQueryFailed = true;
-                    changed.run();
-                });
-    }
-
     void downloadRecognition(String language) {
         if (!pending(recognition)) downloads.enqueue("vosk:" + language);
     }
@@ -414,55 +373,6 @@ final class OfflineModels {
         }));
     }
 
-    void downloadTranslations(List<String> languages) {
-        if (languages.isEmpty() || pending(translation)) return;
-        if (!downloads.wifiOnly() && !hasInternetConnection()) {
-            for (String language : languages) translation.put(language, Operation.DOWNLOAD_FAILED);
-            changed.run();
-            return;
-        }
-        translationQuery++;
-        for (String language : languages) translation.put(language, Operation.DOWNLOADING);
-        changed.run();
-        DownloadConditions.Builder conditions = new DownloadConditions.Builder();
-        if (downloads.wifiOnly()) conditions.requireWifi();
-        RemoteModelManager manager = RemoteModelManager.getInstance();
-        for (String language : languages) {
-            manager.download(new TranslateRemoteModel.Builder(language).build(), conditions.build())
-                    .addOnSuccessListener(result -> {
-                        downloadedTranslations.add(language);
-                        finish(translation, language, null);
-                    })
-                    .addOnFailureListener(error -> finish(translation, language, Operation.DOWNLOAD_FAILED));
-        }
-    }
-
-    void deleteTranslation(String language) {
-        if (pending(translation)) return;
-        translationQuery++;
-        translation.put(language, Operation.DELETING);
-        changed.run();
-        RemoteModelManager.getInstance().deleteDownloadedModel(new TranslateRemoteModel.Builder(language).build())
-                .addOnSuccessListener(result -> {
-                    downloadedTranslations.remove(language);
-                    if (downloadedTranslations.isEmpty()) defaults.deleted(ModelPreferences.ML);
-                    finish(translation, language, null);
-                })
-                .addOnFailureListener(error -> finish(translation, language, Operation.DELETE_FAILED));
-    }
-
-    static boolean needsTranslationModel(String language) {
-        // ML Kit uses English as its pivot and ships no standalone English download.
-        return TranslateLanguage.fromLanguageTag(language) != null && !TranslateLanguage.ENGLISH.equals(language);
-    }
-
-    boolean hasInternetConnection() {
-        Network network = connectivity.getActiveNetwork();
-        if (network == null) return false;
-        NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(network);
-        return capabilities != null && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
-    }
-
     void downloadChanged() { changed.run(); }
 
     private M2mModelStore m2mDownload(String key) {
@@ -474,12 +384,14 @@ final class OfflineModels {
     }
 
     boolean transferring(String key) {
+        if (WhisperModel.from(key) != null) return SpeechLanguage.installing != null;
         if (key.startsWith("vosk:")) return pending(recognition);
         if (key.startsWith("context:")) return contextPending();
         return m2mInstall(m2mDownload(key)).active;
     }
 
     boolean downloaded(String key) {
+        if (WhisperModel.from(key) != null) return WhisperModel.from(key).installed(app);
         if (key.startsWith("vosk:")) {
             String language = key.substring(5);
             return vosk.isDownloaded(language) && vosk.loadError(language) == null;
@@ -489,12 +401,14 @@ final class OfflineModels {
     }
 
     String downloadName(String key) {
+        if (WhisperModel.from(key) != null) return WhisperModel.from(key).title;
         if (key.startsWith("vosk:")) return VoskModelStore.modelName(key.substring(5));
         if (key.startsWith("context:")) return contextDownload(key).name;
         return m2mDownload(key).name;
     }
 
     int downloadPercent(String key) {
+        if (WhisperModel.from(key) != null) return whisperPercent;
         if (key.startsWith("vosk:")) return voskImportStage == null ? recognitionPercent : -1;
         if (key.startsWith("context:") && contextTotal > 0 && contextBytes < contextTotal) {
             return (int) (100 * contextBytes / contextTotal);
@@ -515,6 +429,28 @@ final class OfflineModels {
     }
 
     void startBackgroundDownload(String key, Network network) {
+        if (WhisperModel.from(key) != null) {
+            WhisperModel detector = WhisperModel.from(key);
+            SpeechLanguage.installing = detector;
+            whisperCancelled = false;
+            whisperPercent = 0;
+            SpeechLanguage.worker.execute(() -> {
+                try {
+                    SpeechLanguage.install(app, detector, null, network, () -> whisperCancelled, percent -> main.post(() -> {
+                        whisperPercent = percent;
+                        changed.run();
+                    }));
+                } catch (Exception failure) {
+                    android.util.Log.w("SpeechLanguage", "Download failed", failure);
+                } finally {
+                    main.post(() -> {
+                        SpeechLanguage.installing = null;
+                        changed.run();
+                    });
+                }
+            });
+            return;
+        }
         if (key.startsWith("vosk:")) startRecognitionDownload(key.substring(5), network);
         else if (key.startsWith("context:")) startContextInstall(contextDownload(key), null, null, network);
         else {
@@ -524,6 +460,10 @@ final class OfflineModels {
     }
 
     void cancelBackgroundDownload(String key) {
+        if (WhisperModel.from(key) != null) {
+            whisperCancelled = true;
+            return;
+        }
         if (key.startsWith("vosk:")) {
             recognitionCancelled = true;
             vosk.cancel();

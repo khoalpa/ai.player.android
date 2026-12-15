@@ -8,17 +8,14 @@ import org.junit.Test;
 
 public class LanguageUtilsTest {
     @Test
-    public void mlKitUsesEnglishPivotForDistinctNonEnglishLanguages() {
-        assertTrue(TranslationClient.usesEnglishPivot("zh", "vi"));
-        assertTrue(TranslationClient.usesEnglishPivot("ja", "vi"));
-        assertTrue(TranslationClient.usesEnglishPivot("ko", "vi"));
-        assertTrue(TranslationClient.usesEnglishPivot("vi", "ja"));
-        assertFalse(TranslationClient.usesEnglishPivot("en", "vi"));
-        assertFalse(TranslationClient.usesEnglishPivot("vi", "en"));
-        assertFalse(TranslationClient.usesEnglishPivot("vi", "vi"));
-        assertFalse(TranslationClient.usesEnglishPivot("auto", "vi"));
+    public void supportsDirectTranslationPairs() {
+        assertTrue(M2mModelStore.supportsPair("zh", "vi"));
+        assertTrue(M2mModelStore.supportsPair("ja", "vi"));
+        assertTrue(M2mModelStore.supportsPair("ko", "vi"));
+        assertTrue(M2mModelStore.supportsPair("en", "vi"));
+        assertTrue(M2mModelStore.supportsPair("auto", "vi"));
+        assertFalse(M2mModelStore.supportsPair("yue", "vi"));
     }
-
     @Test
     public void normalizeLanguageMapsAliasesAndAuto() {
         assertEquals("auto", LanguageUtils.normalizeLanguage("auto", "en"));

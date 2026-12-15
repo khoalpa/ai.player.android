@@ -4,6 +4,27 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 
 public class AudioTimestampMapTest {
+    @Test public void oppositeStereoPolarityPreservesVoice() {
+        java.nio.ByteBuffer input = java.nio.ByteBuffer.wrap(new byte[]{0, 0, 0, 12, 0, -12, 0, -9, 0, 9});
+        input.position(2);
+        byte[] mono = new byte[4];
+        OriginalAudioCaptionGenerator.downmixToMono16Bit(input, mono, 4, 2);
+        org.junit.Assert.assertArrayEquals(new byte[]{0, 12, 0, -9}, mono);
+        assertEquals(10, input.position());
+    }
+
+    @Test public void ordinaryStereoKeepsBothChannels() {
+        byte[] mono = new byte[2];
+        OriginalAudioCaptionGenerator.downmixToMono16Bit(
+                java.nio.ByteBuffer.wrap(new byte[]{0, 12, 0, 4}), mono, 2, 2);
+        org.junit.Assert.assertArrayEquals(new byte[]{0, 8}, mono);
+    }
+
+    @Test public void narrowbandAudioKeepsDurationAtRecognitionRate() {
+        byte[] speech = OriginalAudioCaptionGenerator.upsamplePcm(new byte[]{0, 2, 0, 6}, 8000, 16000);
+        org.junit.Assert.assertArrayEquals(new byte[]{0, 2, 0, 4, 0, 6, 0, 6}, speech);
+    }
+
     @Test public void preservesInitialOffsetAndForwardGap() {
         AudioTimestampMap map = new AudioTimestampMap();
         map.append(2_000_000, 16000, 16000);

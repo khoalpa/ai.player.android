@@ -164,8 +164,7 @@ final class PlaybackCaptionBuffer {
         }
         target = requestedTarget;
         long horizon = Math.min(duration, position + aheadMs);
-        if (needsTranslation && activeTranslation == null && now >= translationRetry
-                && !OfflineModels.pending(models.translation)) {
+        if (needsTranslation && activeTranslation == null && now >= translationRetry) {
             translate(position, horizon, target);
         } else if (!needsTranslation) {
             stopTranslation();
@@ -203,9 +202,8 @@ final class PlaybackCaptionBuffer {
             return;
         }
         if (recognitionIssueWindow == start) recognitionIssue = null;
-        if (voskInUse && MlKitSpeech.isKey(selected)) generator.releaseCachedModel(() -> {});
-        voskInUse = !MlKitSpeech.isKey(selected);
-        Recognition request = new Recognition(start, end, source, selected, duration);
+        voskInUse = true;
+        Recognition request = new Recognition(start, end, source, selected);
         activeRecognition = request;
         generator.generate(session.videoUri(), audioTrack, selected,
                 Math.max(0, start - CONTEXT_MS), Math.min(duration, end + CONTEXT_MS), request);
@@ -215,12 +213,10 @@ final class PlaybackCaptionBuffer {
         private final long start;
         private final long end;
         private final String language;
-        private String modelKey;
-        private final long duration;
+        private final String modelKey;
         private volatile boolean cancelled;
 
-        Recognition(long start, long end, String language, String modelKey, long duration) {
-            this.duration = duration;
+        Recognition(long start, long end, String language, String modelKey) {
             this.start = start;
             this.end = end;
             this.language = language;
@@ -248,14 +244,6 @@ final class PlaybackCaptionBuffer {
         @Override public void onFailed(String message) {
             main.post(() -> {
                 if (activeRecognition != this) return;
-                String backup = models.defaults.speechBackup(modelKey, language, models);
-                if (backup != null) {
-                    voskInUse = true;
-                    modelKey = backup;
-                    generator.generate(session.videoUri(), audioTrack, backup,
-                            Math.max(0, start - CONTEXT_MS), Math.min(duration, end + CONTEXT_MS), this);
-                    return;
-                }
                 activeRecognition = null;
                 recognitionRetry = SystemClock.elapsedRealtime() + RETRY_MS;
                 recognitionIssueWindow = start;
@@ -293,6 +281,15 @@ final class PlaybackCaptionBuffer {
             input.add(cue.copy());
         }
         if (input.isEmpty()) return;
+
+        if (!language.equals(source) && (!ContextModelStore.supported()
+                || !M2mModelStore.supportsPair(source == null ? "auto" : source, language))) {
+            failedTranslations = original;
+            translationIssue = ContextModelStore.supported()
+                    ? "models.m2m_pair_unsupported" : "models.requires_arm64";
+            translationRetry = SystemClock.elapsedRealtime() + RETRY_MS;
+            return;
+        }
 
         AppSettings config = new AppSettings();
         config.sourceLanguage = source;
@@ -336,13 +333,13 @@ final class PlaybackCaptionBuffer {
 
     static TranslationClient offlineTranslator(OfflineModels models, String source, String language) {
         TranslationClient client = new TranslationClient(null);
-        client.useInstalledMlKit();
         M2mModelStore model = playbackM2mModel(models, source, language);
-        if (model != null) client.useM2m(model);
+        client.useM2m(model);
         return client;
     }
 
     static M2mModelStore playbackM2mModel(OfflineModels models, String source, String language) {
-        return models.defaults.translation(ModelPreferences.Task.CAPTIONS, models, source, language);
+        return models.defaults.translation(ModelPreferences.Task.CAPTIONS, models,
+                source == null ? "auto" : source, language);
     }
 }

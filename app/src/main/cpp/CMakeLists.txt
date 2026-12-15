@@ -85,3 +85,16 @@ add_library(aiplayer_m2m SHARED m2m_tokenizer.cpp)
 target_compile_features(aiplayer_m2m PRIVATE cxx_std_17)
 target_include_directories(aiplayer_m2m PRIVATE ${sentencepiece_SOURCE_DIR}/src)
 target_link_libraries(aiplayer_m2m PRIVATE sentencepiece-static)
+
+# Keep Whisper's bundled GGML private to avoid collisions with llama.cpp.
+FetchContent_Declare(whisper_src
+    URL https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.5.4
+    TLS_VERIFY TRUE TIMEOUT 120 SOURCE_SUBDIR aiplayer_unused)
+FetchContent_MakeAvailable(whisper_src)
+file(GLOB whisper_cpu "${whisper_src_SOURCE_DIR}/ggml*.c")
+add_library(aiplayer_whisper SHARED speech_language.cpp
+    ${whisper_src_SOURCE_DIR}/whisper.cpp ${whisper_cpu})
+target_include_directories(aiplayer_whisper PRIVATE ${whisper_src_SOURCE_DIR})
+target_compile_features(aiplayer_whisper PRIVATE cxx_std_17)
+set_target_properties(aiplayer_whisper PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden)
+target_link_libraries(aiplayer_whisper PRIVATE log)

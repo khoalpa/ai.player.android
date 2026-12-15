@@ -19,6 +19,7 @@ final class TelegramReadingHistory {
         final boolean translated;
         final String speechKey;
         final int sentence;
+        private long savedAt = System.currentTimeMillis();
 
         Position(String channel, String post, int offset, boolean expanded, boolean translated,
                  String speechKey, int sentence) {
@@ -32,15 +33,17 @@ final class TelegramReadingHistory {
         }
 
         static Position read(JSONObject item) throws JSONException {
-            return new Position(item.getString("channel"), item.getString("post"),
+            Position result = new Position(item.getString("channel"), item.getString("post"),
                     item.optInt("offset"), item.optBoolean("expanded"), item.optBoolean("translated"),
                     item.optString("speechKey"), item.optInt("sentence"));
+            result.savedAt = item.optLong("savedAt");
+            return result;
         }
 
         JSONObject json() throws JSONException {
             return new JSONObject().put("channel", channel).put("post", post).put("offset", offset)
                     .put("expanded", expanded).put("translated", translated)
-                    .put("speechKey", speechKey).put("sentence", sentence);
+                    .put("speechKey", speechKey).put("sentence", sentence).put("savedAt", savedAt);
         }
     }
 

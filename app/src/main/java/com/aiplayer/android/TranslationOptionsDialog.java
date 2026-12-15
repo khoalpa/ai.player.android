@@ -4,7 +4,6 @@ import android.app.AlertDialog;
 import android.net.Uri;
 import android.view.View;
 import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
@@ -38,13 +37,13 @@ final class TranslationOptionsDialog {
         if (retry && !codes.contains(retryTarget)) return;
         Spinner target = activity.languages(sentenceFields, activity.ui("transcript.target_language"), codes, settings.targetLanguage);
         boolean m2mSupported = ContextModelStore.supported();
-        String source = LanguageUtils.normalizeLanguage(session.sourceLanguage, "auto");
+        String source = LanguageUtils.recognitionLanguage(session.sourceLanguage, "auto");
         String initialTarget = retry ? retryTarget : settings.targetLanguage;
         M2mModelStore chosen = models.defaults.translation(ModelPreferences.Task.SENTENCE, models, source, initialTarget);
         List<String> engines = availableEngines(models, m2mSupported, source, initialTarget);
-        Spinner sentenceEngine = activity.selection(sentenceFields, activity.ui("transcript.translation_model"), engines,
-                chosen == null ? 0 : Math.max(0, engines.indexOf(chosen.name)));
-        ArrayAdapter<?> engineAdapter = (ArrayAdapter<?>) sentenceEngine.getAdapter();
+        MainActivity.ModelPicker sentenceEngine = activity.new ModelPicker(sentenceFields,
+                activity.ui("transcript.translation_model"), ModelPreferences.Task.SENTENCE, engines,
+                Math.max(0, engines.indexOf(chosen.id)));
         TextView sentenceModelStatus = activity.processingLabel(sentenceFields, "");
         if (retry) {
             target.setSelection(codes.indexOf(retryTarget));
@@ -59,6 +58,7 @@ final class TranslationOptionsDialog {
 
         AlertDialog dialog = activity.sheet(retry ? activity.ui("transcript.continue_translation") : activity.ui("transcript.translate_transcript"), form)
                 .setNegativeButton(activity.ui("common.close"), null).setPositiveButton(activity.ui("transcript.translate"), null).create();
+        sentenceEngine.manageFrom(dialog, () -> show(retry, session, models, settings, video));
         activity.showSheet(dialog);
         Button submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         String[] lastTarget = {initialTarget};
@@ -77,28 +77,28 @@ final class TranslationOptionsDialog {
                 if (changedTarget) {
                     M2mModelStore preferred = models.defaults.translation(
                             ModelPreferences.Task.SENTENCE, models, source, destination);
-                    selected = preferred == null ? ModelPreferences.ML : preferred.name;
+                    selected = preferred.id;
                 }
                 engines.clear();
                 engines.addAll(available);
-                engineAdapter.notifyDataSetChanged();
                 sentenceEngine.setSelection(Math.max(0, engines.indexOf(selected)));
             }
             M2mModelStore model = selectedModel(sentenceEngine, models);
             String pair = ("auto".equals(source) ? activity.ui("common.auto") : activity.languageName(source))
                     + " → " + activity.languageName(destination);
-            String route;
-            if (source.equals(destination)) {
-                route = activity.ui("models.same_language");
-            } else if (model != null || (!"auto".equals(source) && !TranslationClient.usesEnglishPivot(source, destination))
-                    || "en".equals(destination)) {
-                route = activity.ui("models.direct");
-            } else {
-                route = "auto".equals(source) ? activity.ui("models.maybe_via_english") : activity.ui("models.via_english");
-            }
+            boolean sameLanguage = source.equals(destination);
+            boolean supportedPair = M2mModelStore.supportsPair(source, destination);
+            String route = sameLanguage ? activity.ui("models.same_language")
+                    : !m2mSupported ? activity.ui("models.requires_arm64")
+                    : !supportedPair ? activity.ui("models.m2m_pair_unsupported") : activity.ui("models.direct");
+            boolean selectable = !sameLanguage && !engines.isEmpty();
+            sentenceEngine.setEnabled(selectable);
+            remember.setVisibility(selectable ? View.VISIBLE : View.GONE);
+            boolean needsModel = !sameLanguage && m2mSupported && supportedPair && !models.readyForTranslation(model);
             sentenceModelStatus.setText(pair + " · " + route
-                    + (model == null ? "" : "\n" + activity.m2mStatus(models, model)));
-            submit.setEnabled(!session.busy);
+                    + (!sameLanguage && m2mSupported && supportedPair ? "\n" + activity.m2mStatus(models, model) : ""));
+            submit.setText(activity.ui(needsModel ? "models.fetch_missing" : "transcript.translate"));
+            submit.setEnabled(!session.busy && (sameLanguage || (m2mSupported && supportedPair)));
         };
         AdapterView.OnItemSelectedListener refreshSelection = new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
@@ -108,7 +108,7 @@ final class TranslationOptionsDialog {
             @Override public void onNothingSelected(AdapterView<?> parent) {}
         };
         target.setOnItemSelectedListener(refreshSelection);
-        sentenceEngine.setOnItemSelectedListener(refreshSelection);
+        sentenceEngine.onSelection(refresh);
         translationModelFeedback = refresh;
         dialog.setOnDismissListener(window -> {
             if (translationModelFeedback == refresh) translationModelFeedback = null;
@@ -117,16 +117,18 @@ final class TranslationOptionsDialog {
         submit.setOnClickListener(view -> {
             int targetPosition = target.getSelectedItemPosition();
             if (targetPosition == AdapterView.INVALID_POSITION || session.busy || session.cues.isEmpty()
-                    || !activity.isCurrentTranslationVideo(video)) return;
+                    || activity.isVideoInactive(video)) return;
             String destination = codes.get(targetPosition);
             M2mModelStore model = selectedModel(sentenceEngine, models);
-            List<String> available = availableEngines(models, m2mSupported, source, destination);
-            if (model != null && !available.contains(model.name)) {
-                refresh.run();
-                return;
+            if (!source.equals(destination)) {
+                if (!m2mSupported || !M2mModelStore.supportsPair(source, destination)) return;
+                if (!models.readyForTranslation(model)) {
+                    activity.showAddM2mModel(models, model);
+                    return;
+                }
             }
-            if (remember.isChecked()) {
-                models.defaults.set(ModelPreferences.Task.SENTENCE, model == null ? ModelPreferences.ML : model.id);
+            if (remember.isChecked() && !engines.isEmpty() && !source.equals(destination)) {
+                models.defaults.set(ModelPreferences.Task.SENTENCE, model.id);
             }
             settings.targetLanguage = destination;
             settings.save(activity);
@@ -134,28 +136,24 @@ final class TranslationOptionsDialog {
             activity.showCueTranscript();
             if (retry) {
                 session.retrySentenceTranslation(retryTarget, model);
-            } else if (model != null) {
-                session.translateWithM2m(destination, session.sourceLanguage, replaceSentences.isChecked(), model);
             } else {
-                session.retranslate(settings.targetLanguage, session.sourceLanguage, replaceSentences.isChecked());
+                session.translateWithM2m(destination, session.sourceLanguage, replaceSentences.isChecked(), model);
             }
         });
     }
 
     private static List<String> availableEngines(OfflineModels models, boolean supported, String source, String target) {
         List<String> engines = new ArrayList<>();
-        engines.add("ML Kit");
         if (supported && M2mModelStore.supportsPair(source, target)) {
-            if (models.readyForTranslation(models.m2m)) engines.add(M2mModelStore.NAME);
-            if (models.readyForTranslation(models.m2mLarge)) engines.add(M2mModelStore.LARGE_NAME);
+            if (models.readyForTranslation(models.m2m)) engines.add(models.m2m.id);
+            if (models.readyForTranslation(models.m2mLarge)) engines.add(models.m2mLarge.id);
         }
         return engines;
     }
 
-    private static M2mModelStore selectedModel(Spinner engine, OfflineModels models) {
+    private static M2mModelStore selectedModel(MainActivity.ModelPicker engine, OfflineModels models) {
         Object selected = engine.getSelectedItem();
-        if (M2mModelStore.NAME.equals(selected)) return models.m2m;
-        if (M2mModelStore.LARGE_NAME.equals(selected)) return models.m2mLarge;
-        return null;
+        if (models.m2mLarge.id.equals(selected)) return models.m2mLarge;
+        return models.m2m;
     }
 }

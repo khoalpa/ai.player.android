@@ -54,6 +54,11 @@ final class TranscriptImprovements {
         void checked(int index, boolean skipped, Suggestion suggestion);
     }
 
+    static boolean eligible(TranscriptCue cue, boolean translation) {
+        return translation ? cue.hasTranslation() && cue.translationOrigin == TranscriptCue.TranslationOrigin.AUTOMATIC
+                : !cue.sourceEdited && !cue.sourceText.trim().isEmpty();
+    }
+
     static void scan(List<TranscriptCue> cues, boolean translation, String language,
                      String rules, String glossary, ScanProgress progress) {
         List<String> replacements = new ArrayList<>();
@@ -61,9 +66,7 @@ final class TranscriptImprovements {
         for (int i = 0; i < cues.size() && !Thread.currentThread().isInterrupted(); i++) {
             progress.checking(i);
             TranscriptCue cue = cues.get(i);
-            if (translation ? !cue.hasTranslation()
-                    || cue.translationOrigin != TranscriptCue.TranslationOrigin.AUTOMATIC
-                    : cue.sourceEdited) {
+            if (!eligible(cue, translation)) {
                 progress.checked(i, true, null);
                 continue;
             }
