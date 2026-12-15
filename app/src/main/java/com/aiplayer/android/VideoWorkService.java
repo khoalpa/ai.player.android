@@ -113,6 +113,10 @@ public final class VideoWorkService extends Service {
         if (review != null) {
             builder.addAction(new Notification.Action.Builder(null, notificationLanguages.text("player.stream_pause"), cancel).build());
         } else if (work != null && work.session.busy) {
+            String details = TaskDetails.withModel(message, work.session.runningModel());
+            String remaining = UiText.render(work.session.remainingTaskTime(), notificationLanguages::text);
+            if (remaining != null) details += "\n" + remaining;
+            builder.setStyle(new Notification.BigTextStyle().bigText(details));
             builder.addAction(new Notification.Action.Builder(null, notificationLanguages.text("common.cancel"), cancel).build());
         }
         return builder.build();

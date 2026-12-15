@@ -23,6 +23,9 @@ final class PlaybackCaptionBuffer {
     private final Set<Long> recognized = new HashSet<>();
     private Recognition activeRecognition;
     private TranslationClient activeTranslation;
+    private TranslationClient idleTranslation;
+    private static final long TRANSLATOR_IDLE_MS = 15_000;
+    private final Runnable expireTranslator = this::releaseIdleTranslation;
     private long nextPoll;
     private long recognitionRetry;
     private long translationRetry;
@@ -122,7 +125,15 @@ final class PlaybackCaptionBuffer {
         nextPoll = 0;
     }
 
+    void releaseIdleTranslation() {
+        if (idleTranslation == null) return;
+        main.removeCallbacks(expireTranslator);
+        idleTranslation.close();
+        idleTranslation = null;
+    }
+
     private void stopTranslation() {
+        releaseIdleTranslation();
         TranslationClient previous = activeTranslation;
         activeTranslation = null;
         translating = List.of();
@@ -294,14 +305,19 @@ final class PlaybackCaptionBuffer {
         AppSettings config = new AppSettings();
         config.sourceLanguage = source;
         config.targetLanguage = language;
-        TranslationClient client = offlineTranslator(models, source, language);
+        TranslationClient client = idleTranslation == null ? new TranslationClient(null) : idleTranslation;
+        if (idleTranslation != null) {
+            main.removeCallbacks(expireTranslator);
+            idleTranslation = null;
+        }
+        client.useM2m(playbackM2mModel(models, source, language));
         activeTranslation = client;
         translating = original;
         failedTranslations = List.of();
         translationIssue = null;
         client.translateCues(config, input, input, new TranslationClient.Callback() {
             @Override public void onTranslated(int index, String text) {
-                if (activeTranslation != client || session.busy || text == null || TextChecks.isBlank(text)
+                if (activeTranslation != client || translating != original || session.busy || text == null || TextChecks.isBlank(text)
                         || (session.targetLanguage != null && !language.equals(session.targetLanguage))) return;
                 if (index < 0 || index >= original.size()) return;
                 TranscriptCue cue = original.get(index);
@@ -313,22 +329,36 @@ final class PlaybackCaptionBuffer {
             }
 
             @Override public void onModelUnavailable() {
-                if (activeTranslation == client) {
+                if (activeTranslation == client && translating == original) {
                     failedTranslations = original;
                     translationIssue = "player.buffer_translation_missing";
                 }
             }
 
             @Override public void onFinished(int count, String message) {
-                if (activeTranslation != client) return;
-                stopTranslation();
-                if (original.stream().anyMatch(cue -> session.cues.contains(cue) && !cue.hasTranslation())) {
+                if (activeTranslation != client || translating != original) return;
+                activeTranslation = null;
+                translating = List.of();
+                boolean incomplete = missingTranslation(original, session.cues);
+                if (!incomplete && count == original.size() && translationIssue == null && !language.equals(source)) {
+                    idleTranslation = client;
+                    main.postDelayed(expireTranslator, TRANSLATOR_IDLE_MS);
+                } else client.close();
+                if (incomplete) {
                     translationRetry = SystemClock.elapsedRealtime() + RETRY_MS;
                     failedTranslations = original;
                     if (translationIssue == null) translationIssue = "player.buffer_translation_failed";
                 }
             }
         });
+    }
+
+    static boolean missingTranslation(List<TranscriptCue> batch, List<TranscriptCue> current) {
+        // Completed cues never require a search through the entire video.
+        for (TranscriptCue cue : batch) {
+            if (!cue.hasTranslation() && current.contains(cue)) return true;
+        }
+        return false;
     }
 
     static TranslationClient offlineTranslator(OfflineModels models, String source, String language) {

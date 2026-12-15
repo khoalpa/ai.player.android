@@ -229,6 +229,7 @@ public final class MainActivity extends ComponentActivity {
         if (hasWindowFocus() && work.models.downloads.active()) requestWorkNotifications();
         renderModels();
         translationOptionsDialog.refreshModelStatus();
+        showWhisperImportResult();
         if (!work.models.pending()) refreshVisibleStorage();
     };
     private int openRequest;
@@ -630,7 +631,7 @@ public final class MainActivity extends ComponentActivity {
                     popup.add(ui("lid.retry")).setOnMenuItemClickListener(item -> {
                         if (detector() == null) {
                             showModels(ModelTab.RECOGNITION, null);
-                        } else if (probingTrack == null) {
+                        } else if (!languageProbe.running()) {
                             storageMessage(ui("lid.running"));
                             probe(audio, code -> storageMessage(detectionLabel(code)));
                         }
@@ -1420,6 +1421,7 @@ public final class MainActivity extends ComponentActivity {
             videoStore.forget(file);
             if (current) {
                 player.clearMediaItems();
+                languageProbe.reset();
                 currentVideo = null;
                 work.pendingRecentGrantFlags = -1;
             }
@@ -1582,6 +1584,14 @@ public final class MainActivity extends ComponentActivity {
         scroll.addView(list);
         content.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1));
         AlertDialog dialog = new PlayerAppearance.DialogBuilder(this, settings).setView(content).create();
+        if ("home.task_history".equals(titleKey) && new TaskSelection(0).size() > 0) {
+            iconButton(header, R.drawable.ic_control_delete, ui("task.clear_history"), false,
+                    () -> confirmTasks(() -> {
+                        dialog.dismiss();
+                        new TaskSelection(0).clear();
+                        showTaskHistory();
+                    }));
+        }
         iconButton(header, R.drawable.ic_file_info_close, ui("common.close"), false, dialog::dismiss);
         return dialog;
     }
@@ -1642,8 +1652,7 @@ public final class MainActivity extends ComponentActivity {
     private void updateHomeTask() {
         if (destroyed || hasVideo || home == null) return;
         home.refreshRecentStatuses();
-        boolean hasImprovement = improvementReviews().contains("recent")
-                || improvementReviews().contains("dismissed_recent");
+        boolean hasImprovement = work.taskHistory().isEmpty() && hasVisibleReviews();
         home.bindTaskHistory(work.taskHistory().isEmpty() && !hasImprovement ? null : this::showTaskHistory);
         if (session.runningTask != null) {
             scheduleTaskClock();
@@ -1655,7 +1664,7 @@ public final class MainActivity extends ComponentActivity {
                     : null;
             home.bindTask(ui(audio ? "transcript.create" : "models.offline"),
                     homeTaskName(session.videoUri(), session.videoName), TaskState.RUNNING,
-                    summary, percent, percent < 0 ? 0 : 100,
+                    TaskDetails.withModel(summary, session.runningModel()), percent, percent < 0 ? 0 : 100,
                     canResumeVideo(session.videoUri()) ? this::showRunningVideoTask : null, null, this::cancelVideoTask);
             home.setRemaining(displayFailure(session.remainingTaskTime()));
             return;
@@ -1679,13 +1688,16 @@ public final class MainActivity extends ComponentActivity {
         }
         VideoTaskCheckpoint interrupted = work.interruptedTask();
         if (interrupted != null) {
+            String model = recoveryModelLabel(interrupted);
+            String position = interrupted.audioPosition() > 0 ? TranscriptParser.formatTime(interrupted.audioPosition()) : null;
+            String summary = TaskDetails.withModel(position, model);
             home.bindTask(ui(interrupted.target == null ? "transcript.create" : "models.offline"),
                     homeTaskName(interrupted.video, interrupted.name), TaskState.INTERRUPTED,
-                    interrupted.audioPosition() > 0 ? TranscriptParser.formatTime(interrupted.audioPosition()) : null,
+                    summary,
                     0, 0, () -> new PlayerAppearance.DialogBuilder(this, settings)
                             .setTitle(ui("task.details"))
                             .setMessage(homeTaskName(interrupted.video, interrupted.name) + "\n"
-                                    + ui("task.background_interrupted") + (TextUtils.isEmpty(interrupted.model) ? "" : "\n" + interrupted.model))
+                                    + ui("task.background_interrupted") + "\n" + summary)
                             .setNegativeButton(ui("common.close"), null)
                             .setPositiveButton(ui("task.resume_background"), (dialog, which) -> resumeBackgroundTask(interrupted))
                             .show(), () -> resumeBackgroundTask(interrupted), () -> {
@@ -1708,9 +1720,11 @@ public final class MainActivity extends ComponentActivity {
                         work.markResultViewed(result);
                         updateHomeTask();
                     });
+            home.taskMenu(anchor -> taskMenu(anchor, null, result, null,
+                    () -> showTaskDetails(result, ui("home.open"), () -> openTaskResult(result))));
             return;
         }
-        if (session.failedTask() != null && canResumeVideo(session.videoUri())
+        if (session.failedTask() != null && !hiddenFailure() && canResumeVideo(session.videoUri())
                 && work.taskHistory().stream().noneMatch(result -> result.failed
                 && result.task == session.failedTask() && result.video.equals(session.videoUri()))) {
             VideoSession.Task failed = session.failedTask();
@@ -1721,7 +1735,7 @@ public final class MainActivity extends ComponentActivity {
             return;
         }
         ImprovementReview review = savedImprovement(improvementReviews().getString("recent", null));
-        if (review != null && canResumeVideo(Uri.parse(review.video))) {
+        if (review != null && reviewVisible(review) && canResumeVideo(Uri.parse(review.video))) {
             TaskState state = review.stage == ImprovementReview.Stage.FAILED ? TaskState.FAILED
                     : review.stage == ImprovementReview.Stage.REVIEW ? TaskState.DONE : TaskState.STOPPED;
             home.bindTask(ui(review.titleKey()), review.name, state,
@@ -1732,19 +1746,154 @@ public final class MainActivity extends ComponentActivity {
                         improvementReviews().edit().remove("recent").putBoolean("dismissed_recent", true).apply();
                         updateHomeTask();
                     });
+            home.taskMenu(anchor -> taskMenu(anchor, null, null, review, () -> showImprovementDetails(review)));
             return;
         }
         home.bindTask(null, null, null, null, 0, 0, null, null, null);
+    }
+
+
+    private VideoWork.Result dismissedFailure;
+
+    private boolean hiddenFailure() {
+        return dismissedFailure != null && dismissedFailure.video.equals(session.videoUri())
+                && dismissedFailure.task == session.failedTask();
+    }
+
+    private boolean reviewVisible(ImprovementReview review) {
+        return review.running() || review.stage == ImprovementReview.Stage.REVIEW ||
+                improvementReviews().getLong("hidden:" + improvementKey(review), -1) != review.updatedAt;
+    }
+
+    private Boolean hasReviews;
+
+    private boolean hasVisibleReviews() {
+        if (hasReviews == null) hasReviews = !visibleReviews().isEmpty();
+        return hasReviews;
+    }
+
+    private List<ImprovementReview> visibleReviews() {
+        List<ImprovementReview> reviews = new ArrayList<>();
+        for (String key : improvementReviews().getAll().keySet()) {
+            if (!key.startsWith("source:") && !key.startsWith("translation:")) continue;
+            ImprovementReview review = savedImprovement(key);
+            if (review != null && reviewVisible(review)) reviews.add(review);
+        }
+        return reviews;
+    }
+
+    private boolean removable(ImprovementReview review) {
+        return review.stage == ImprovementReview.Stage.FAILED || review.stage == ImprovementReview.Stage.STOPPED;
+    }
+
+    private final class TaskSelection {
+        final List<VideoWork.Result> results = new ArrayList<>();
+        final List<ImprovementReview> reviews = new ArrayList<>();
+
+        TaskSelection() {}
+
+        TaskSelection(long since) {
+            for (VideoWork.Result result : work.taskHistory())
+                if (result.finishedAt >= since) results.add(result);
+            for (ImprovementReview review : visibleReviews())
+                if (removable(review) && review.updatedAt >= since) reviews.add(review);
+        }
+
+        int size() { return results.size() + reviews.size(); }
+
+        void clear() {
+            hasReviews = null;
+            work.removeHistory(results);
+            android.content.SharedPreferences.Editor editor = improvementReviews().edit();
+            for (VideoWork.Result result : results)
+                if (result.failed && result.video.equals(session.videoUri()) && result.task == session.failedTask())
+                    dismissedFailure = result;
+            for (ImprovementReview review : reviews)
+                if (removable(review)) editor.putLong("hidden:" + improvementKey(review), review.updatedAt);
+            editor.apply();
+            updateHomeTask();
+        }
+    }
+
+    private void confirmTasks(Runnable delete) {
+        new PlayerAppearance.DialogBuilder(this, settings).setTitle(ui("task.clear_history"))
+                .setMessage(ui("task.clear_note")).setNegativeButton(ui("common.cancel"), null)
+                .setPositiveButton(ui("common.delete"), (d, w) -> delete.run()).show();
+    }
+
+    private void taskMenu(View anchor, AlertDialog dialog, VideoWork.Result result,
+                          ImprovementReview review, Runnable details) {
+        PlayerPopupMenu menu = new PlayerPopupMenu(anchor, settings);
+        menu.add(ui("task.details")).setOnMenuItemClickListener(item -> { details.run(); return true; });
+        boolean stopped = result != null ? result.stopped : review.stage == ImprovementReview.Stage.STOPPED;
+        boolean failed = result != null ? result.failed : review.stage == ImprovementReview.Stage.FAILED;
+        if ((stopped || failed) && session.runningTask == null && !videoDownloads.isDownloading()
+                && canResumeVideo(result != null ? result.video : Uri.parse(review.video))) {
+            menu.add(ui(failed ? "common.retry" : "task.resume_background")).setOnMenuItemClickListener(item -> {
+                if (dialog != null) dialog.dismiss();
+                if (result != null) openTaskResult(result, true, false);
+                else openImprovementVideo(review, true);
+                return true;
+            });
+        }
+        if (dialog == null) {
+            menu.add(ui("common.close")).setOnMenuItemClickListener(item -> {
+                if (result != null) work.markResultViewed(result);
+                else improvementReviews().edit().remove("recent").putBoolean("dismissed_recent", true).apply();
+                updateHomeTask();
+                return true;
+            });
+        }
+        if (result != null || removable(review)) {
+            menu.add(1, PlayerAppearance.dangerLabel(this, ui("home.remove_history"))).setOnMenuItemClickListener(item -> {
+                if (dialog != null) dialog.dismiss();
+                TaskSelection selection = new TaskSelection();
+                if (result != null) selection.results.add(result);
+                else selection.reviews.add(review);
+                if (dialog == taskDialog) taskDialog = null;
+                selection.clear();
+                if (dialog != null) showTaskHistory();
+                showTaskUndo(() -> {
+                    hasReviews = null;
+                    if (result != null) {
+                        if (dismissedFailure == result) dismissedFailure = null;
+                        work.restoreHistory(result);
+                    }
+                    else improvementReviews().edit().remove("hidden:" + improvementKey(review)).apply();
+                    updateHomeTask();
+                    if (dialog != null && taskDialog != null && taskDialog.isShowing()) {
+                        taskDialog.dismiss();
+                        showTaskHistory();
+                    } else if (dialog != null && !hasVideo) showTaskHistory();
+                });
+                return true;
+            });
+        }
+        menu.show();
+    }
+
+    private AlertDialog taskDialog;
+    private android.widget.PopupWindow undoPopup;
+
+    private void showTaskUndo(Runnable undo) {
+        if (undoPopup != null) undoPopup.dismiss();
+        Button button = new Button(this);
+        button.setText(ui("task.undo_message", "message", ui("task.removed"), "action", ui("transcript.undo")));
+        android.widget.PopupWindow popup = new android.widget.PopupWindow(button, -2, -2);
+        undoPopup = popup;
+        button.setOnClickListener(v -> { popup.dismiss(); undo.run(); });
+        android.view.Window window = taskDialog != null && taskDialog.isShowing() ? taskDialog.getWindow() : null;
+        View root = (window != null ? window : getWindow()).getDecorView();
+        popup.setOnDismissListener(() -> { if (undoPopup == popup) undoPopup = null; });
+        popup.showAtLocation(root, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, dp(48));
+        main.postDelayed(popup::dismiss, 6000);
     }
 
     private void showTaskHistory() {
         LinearLayout list = form();
         AlertDialog dialog = historyDialog("home.task_history", list);
         List<HistoryRow> rows = new ArrayList<>();
-        for (String key : improvementReviews().getAll().keySet()) {
-            if (!key.startsWith("source:") && !key.startsWith("translation:")) continue;
-            ImprovementReview review = savedImprovement(key);
-            if (review == null) continue;
+        for (ImprovementReview review : visibleReviews()) {
             LinearLayout row = historyRow();
             LinearLayout details = historyRowDetails(row, () -> {
                 dialog.dismiss();
@@ -1767,6 +1916,8 @@ public final class MainActivity extends ComponentActivity {
                     icon = PlayerAppearance.StatusIcon.WORKING;
             }
             historyStatus(details, historyStateAndTime(improvementSummary(review), review.updatedAt), icon);
+            iconButton(row, R.drawable.ic_control_more, ui("common.options"), false, null)
+                    .setOnClickListener(anchor -> taskMenu(anchor, dialog, null, review, details::performClick));
             rows.add(new HistoryRow(row, review.updatedAt));
         }
         for (VideoWork.Result result : work.taskHistory()) {
@@ -1799,11 +1950,20 @@ public final class MainActivity extends ComponentActivity {
             PlayerAppearance.StatusIcon icon = result.failed ? PlayerAppearance.StatusIcon.ERROR
                     : result.stopped ? PlayerAppearance.StatusIcon.WARNING : PlayerAppearance.StatusIcon.SUCCESS;
             historyStatus(details, historyStateAndTime(state, result.finishedAt), icon);
+            iconButton(row, R.drawable.ic_control_more, ui("common.options"), false, null)
+                    .setOnClickListener(anchor -> taskMenu(anchor, dialog, result, null, details::performClick));
             rows.add(new HistoryRow(row, result.finishedAt));
         }
         if (rows.isEmpty()) return;
         rows.sort((first, second) -> Long.compare(second.timestamp, first.timestamp));
         for (HistoryRow entry : rows) list.addView(entry.view);
+        taskDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (taskDialog == dialog) {
+                taskDialog = null;
+                if (undoPopup != null) undoPopup.dismiss();
+            }
+        });
         showSheet(dialog);
     }
 
@@ -1846,6 +2006,15 @@ public final class MainActivity extends ComponentActivity {
         });
     }
 
+    private String recoveryModelLabel(VideoTaskCheckpoint task) {
+        if (task.target != null) {
+            M2mModelStore model = task.translationModel(work.models);
+            return model == null ? ui("common.auto") : model.name;
+        }
+        if (TextUtils.isEmpty(task.model) || ModelPreferences.isLegacySpeech(task.model)) return ui("common.auto");
+        return "Vosk · " + defaultLabel(task.model);
+    }
+
     private void resumeBackgroundTask(VideoTaskCheckpoint task) {
         if (work.interruptedTask() != task || videoDownloads.isDownloading()) return;
         if (!canResumeVideo(task.video)) {
@@ -1860,6 +2029,16 @@ public final class MainActivity extends ComponentActivity {
             if (restored == null || !task.identity.equals(restored.identity)
                     || (task.target != null && restored.cues.isEmpty())) {
                 showStatus(ui("task.saved_result_unavailable"));
+                return;
+            }
+            if (!task.modelAvailable(work.models)) {
+                ModelTab tab = task.target == null ? ModelTab.RECOGNITION : ModelTab.TRANSLATION;
+                new PlayerAppearance.DialogBuilder(this, settings)
+                        .setTitle(ui("task.resume_background"))
+                        .setMessage(ui("task.resume_model_required", "model", recoveryModelLabel(task)))
+                        .setNegativeButton(ui("common.close"), null)
+                        .setPositiveButton(ui("models.manage"), (dialog, which) -> showModels(tab, null))
+                        .show();
                 return;
             }
             openVideo(task.video, restored);
@@ -2488,8 +2667,7 @@ public final class MainActivity extends ComponentActivity {
         activeRow = -1;
         selectedTranscriptRow = -1;
         setTranscriptVisible(false);
-        probeVersion.incrementAndGet();
-        probingTrack = failedTrack = null;
+        languageProbe.reset();
         currentVideo = uri;
         currentVideoIdentity = restored == null ? null : restored.identity;
         currentDurationRevision = restored == null ? null : restored.durationRevision;
@@ -2900,70 +3078,57 @@ public final class MainActivity extends ComponentActivity {
                 : ui("lid.status", "language", languageName(code), "status", ui("common.auto"));
     }
 
-    private String probingTrack;
-    private String failedTrack;
-    private final java.util.concurrent.atomic.AtomicInteger probeVersion = new java.util.concurrent.atomic.AtomicInteger();
+    private final LanguageProbe languageProbe = new LanguageProbe(main);
 
     private String trackKey(VideoSession.AudioTrack track) {
-        return SpeechLanguage.key(currentVideo, track.index, detector());
+        return SpeechLanguage.key(currentVideo, track.index, detector(), currentVideoIdentity);
     }
 
-    private android.content.SharedPreferences detectedLanguages() {
-        return SpeechLanguage.cache(this);
+    private String detectedLanguage(String key) {
+        return currentVideoIdentity == null ? languageProbe.cached(key) : SpeechLanguage.cache(this).getString(key, null);
     }
 
     private void probe(VideoSession.AudioTrack track, java.util.function.Consumer<String> done) {
         WhisperModel detector = detector();
-        String key = SpeechLanguage.key(currentVideo, track.index, detector);
-        probingTrack = key;
-        failedTrack = null;
-        int version = probeVersion.incrementAndGet();
         Uri video = currentVideo;
+        String key = SpeechLanguage.key(video, track.index, detector, currentVideoIdentity);
         String hint = captionSourceLanguageTag(track.language);
-        SpeechLanguage.worker.execute(() -> {
-            String code = null;
+        session.captionBuffer.releaseIdleTranslation();
+        session.captionBuffer.releaseIdleRecognition();
+        languageProbe.start(key, currentVideoIdentity == null, cancelled -> {
             try {
-                code = session.generator.detectLanguage(video, track.index, detector, hint, () -> version != probeVersion.get());
+                return session.generator.detectLanguage(video, track.index, detector, hint, cancelled);
             } catch (Exception failure) {
                 android.util.Log.w("SpeechLanguage", "Cannot decode sample", failure);
+                return null;
             }
-            String result = code;
-            runOnUiThread(() -> {
-                if (version != probeVersion.get() || isVideoInactive(video)) return;
-                probingTrack = null;
-                if (result == null) {
-                    failedTrack = key;
-                    detectedLanguages().edit().remove(key).apply();
-                } else detectedLanguages().edit().putString(key, result).apply();
-                updatePlaybackLanguages();
-                done.accept(result);
-            });
+        }, result -> {
+            if (isVideoInactive(video)) return;
+            if (currentVideoIdentity != null) {
+                android.content.SharedPreferences.Editor cache = SpeechLanguage.cache(this).edit();
+                if (result == null) cache.remove(key);
+                else cache.putString(key, result);
+                cache.apply();
+            }
+            updatePlaybackLanguages();
+            done.accept(result);
         });
     }
 
     private void installWhisper(WhisperModel model, Uri uri) {
-        if (SpeechLanguage.installing != null || work.models.downloads.active()) return;
-        SpeechLanguage.cancelImport = false;
-        SpeechLanguage.installing = model;
-        renderModels();
-        SpeechLanguage.worker.execute(() -> {
-            boolean ok = false;
-            try {
-                SpeechLanguage.install(getApplicationContext(), model, uri, null, () -> SpeechLanguage.cancelImport, percent -> {});
-                ok = true;
-            } catch (Exception failure) {
-                android.util.Log.w("SpeechLanguage", "Model installation failed", failure);
-            }
-            boolean cancelled = SpeechLanguage.cancelImport;
-            SpeechLanguage.installing = null;
-            boolean installed = ok;
-            runOnUiThread(() -> {
-                if (destroyed) return;
-                failedTrack = null;
-                if (!cancelled || installed) storageMessage(ui(installed ? "models.added_ready" : "lid.failed"));
-                renderModels();
-            });
-        });
+        if (work.models.whisper.active() != null || work.models.downloads.active()) return;
+        session.captionBuffer.releaseIdleTranslation();
+        session.captionBuffer.releaseIdleRecognition();
+        work.models.importWhisper(model, uri);
+    }
+
+    private void showWhisperImportResult() {
+        if (!started || destroyed) return;
+        WhisperTransfer.Result result = work.models.whisper.takeImportResult();
+        if (result == null) return;
+        boolean installed = result == WhisperTransfer.Result.INSTALLED;
+        if (installed) languageProbe.clearFailure();
+        storageMessage(ui(installed ? "models.added_ready" : "lid.failed"));
     }
 
     private WhisperModel detector() {
@@ -2995,7 +3160,7 @@ public final class MainActivity extends ComponentActivity {
             catalogRow(list, dialog, model.title, model.size, model == WhisperModel.TINY, false, () ->
                     showSheet(new PlayerAppearance.DialogBuilder(this, settings).setTitle(model.title)
                             .setItems(new String[]{ui("models.download"), ui("models.import")}, (window, index) -> {
-                                if (session.busy || SpeechLanguage.installing != null || work.models.downloads.active()) return;
+                                if (session.busy || work.models.whisper.active() != null || work.models.downloads.active()) return;
                                 if (index == 0) work.models.downloads.enqueue(model.id);
                                 else {
                                     pendingWhisperImport = model.id;
@@ -3040,10 +3205,10 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void renderWhisper(boolean enabled) {
-        boolean available = enabled && SpeechLanguage.installing == null;
+        boolean available = enabled && work.models.whisper.active() == null;
         List<WhisperModel> entries = new ArrayList<>(java.util.Arrays.asList(WhisperModel.values()));
         ModelDownloadBackground downloads = work.models.downloads;
-        WhisperModel active = SpeechLanguage.installing != null ? SpeechLanguage.installing
+        WhisperModel active = work.models.whisper.active() != null ? work.models.whisper.active()
                 : downloads.active() ? WhisperModel.from(downloads.model()) : null;
         modelHeader("Whisper", available && entries.stream().anyMatch(model -> !model.installed(this)), this::whisperCatalog);
         entries.removeIf(model -> !model.installed(this) && model != active);
@@ -3058,13 +3223,14 @@ public final class MainActivity extends ComponentActivity {
                     busy ? PlayerAppearance.StatusIcon.WORKING : PlayerAppearance.StatusIcon.SUCCESS,
                     "Whisper", model.filename, false);
             if (busy) {
-                row.progress(downloading ? work.models.downloadPercent(model.id) : -1);
+                row.progress(work.models.whisper.percent());
                 ImageButton cancel = PlayerAppearance.taskCancelButton(this);
+                cancel.setEnabled(!work.models.whisper.cancelling());
                 cancel.setContentDescription(ui(downloading ? "models.cancel_download" : "models.cancel_import",
                         "name", model.title));
                 cancel.setOnClickListener(view -> {
                     if (downloading && model.id.equals(downloads.model())) downloads.cancel();
-                    else if (!downloading && SpeechLanguage.installing == model) SpeechLanguage.cancelImport = true;
+                    else if (!downloading) work.models.whisper.cancel(model);
                     view.setEnabled(false);
                 });
                 row.addView(cancel, new LinearLayout.LayoutParams(dp(48), dp(48)));
@@ -3115,7 +3281,7 @@ public final class MainActivity extends ComponentActivity {
                 modelOptions.removeAllViews();
                 VideoSession.AudioTrack audio = tracks.get(track.getSelectedItemPosition());
                 String key = trackKey(audio);
-                String cached = detectedLanguages().getString(key, null);
+                String cached = detectedLanguage(key);
                 WhisperModel selectedDetector = detector();
                 boolean ready = selectedDetector != null;
                 generate.setEnabled(ready);
@@ -3156,13 +3322,18 @@ public final class MainActivity extends ComponentActivity {
                     storageMessage(languageName(code) + " · " + ui("common.auto"));
                     session.generate(audio, code, keys.get(work.models.defaults.index(Task.TRANSCRIPT, keys, 0)));
                 };
+                Button retry = compactButton(modelOptions, ui("lid.retry"), null);
+                retry.setVisibility(cached == null ? View.GONE : View.VISIBLE);
                 java.util.function.Consumer<Boolean> detect = generateAfter -> {
                     if (!generate.isEnabled()) return;
+                    retry.setEnabled(false);
                     generate.setEnabled(false);
                     track.setEnabled(false);
                     language.setEnabled(false);
                     status.setText(ui("lid.running"));
                     probe(audio, code -> {
+                        retry.setEnabled(true);
+                        retry.setVisibility(View.VISIBLE);
                         track.setEnabled(true);
                         language.setEnabled(true);
                         generate.setEnabled(true);
@@ -3170,11 +3341,9 @@ public final class MainActivity extends ComponentActivity {
                         else status.setText(detectionLabel(code));
                     });
                 };
-                if (cached != null) {
-                    compactButton(modelOptions, ui("lid.retry"), () -> detect.accept(false));
-                }
+                retry.setOnClickListener(view -> detect.accept(false));
                 generate.setOnClickListener(view -> {
-                    String result = detectedLanguages().getString(key, null);
+                    String result = detectedLanguage(key);
                     if (result != null) start.accept(result);
                     else detect.accept(true);
                 });
@@ -4254,7 +4423,7 @@ public final class MainActivity extends ComponentActivity {
         View page = settingsPage(ui("settings.storage"), form, true);
         storagePage = page;
         settingsEntry(form, R.drawable.ic_control_delete, ui("storage.clear_history"),
-                ui("home.recent") + " · " + ui("storage.history_telegram"), this::showClearActivityHistory);
+                ui("home.recent") + " · " + ui("home.recent_tasks") + " · " + ui("storage.history_telegram"), this::showClearActivityHistory);
         LinearLayout content = column();
         LinearLayout measurementRow = new LinearLayout(this);
         measurementRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -4318,7 +4487,7 @@ public final class MainActivity extends ComponentActivity {
                 ui("storage.anytime"), ui("storage.hour"), ui("storage.day"),
                 ui("storage.week"), ui("storage.month")), 0);
         String[] labels = {ui("home.recent"), ui("storage.positions"),
-                ui("storage.history_telegram"), ui("storage.telegram_positions")};
+                ui("storage.history_telegram"), ui("storage.telegram_positions"), ui("home.recent_tasks")};
         android.widget.CheckBox all = historyCheck(content);
         all.setText(ui("storage.select_all"));
         android.widget.CheckBox[] rows = new android.widget.CheckBox[labels.length];
@@ -4336,7 +4505,8 @@ public final class MainActivity extends ComponentActivity {
             void refresh() {
                 int duration = hours[range.getSelectedItemPosition()];
                 since = duration == 0 ? 0 : now - duration * 3600000L;
-                int[] counts = data.counts(since);
+                int[] counts = java.util.Arrays.copyOf(data.counts(since), rows.length);
+                counts[4] = new TaskSelection(since).size();
                 int total = 0;
                 int chosen = 0;
                 for (int i = 0; i < rows.length; i++) {
@@ -4369,16 +4539,27 @@ public final class MainActivity extends ComponentActivity {
         clear.setOnClickListener(v -> {
             boolean[] selected = new boolean[rows.length];
             for (int i = 0; i < rows.length; i++) selected[i] = rows[i].isChecked();
-            if (selected[1] && currentVideo != null &&
-                    sessionStore.includesPosition(data, currentVideo, options.since)) {
-                work.playbackHistoryCleared = true;
-            }
-            dialog.dismiss();
-            sessionStore.clearSelected(data, options.since, selected, success -> {
-                if (destroyed) return;
-                updateResumeVideo();
-                storageMessage(ui(success ? "storage.history_cleared" : "storage.history_partial"));
-            });
+            TaskSelection tasks = new TaskSelection(options.since);
+            Runnable delete = () -> {
+                if (selected[4]) tasks.clear();
+                clearPlaybackHistory(dialog, data, options.since, selected);
+            };
+            if (selected[4]) confirmTasks(delete);
+            else delete.run();
+        });
+    }
+
+    private void clearPlaybackHistory(AlertDialog dialog, PlaybackSessionStore.History data,
+                                      long since, boolean[] selected) {
+        if (selected[1] && currentVideo != null &&
+                sessionStore.includesPosition(data, currentVideo, since)) {
+            work.playbackHistoryCleared = true;
+        }
+        dialog.dismiss();
+        sessionStore.clearSelected(data, since, selected, success -> {
+            if (destroyed) return;
+            updateResumeVideo();
+            storageMessage(ui(success ? "storage.history_cleared" : "storage.history_partial"));
         });
     }
 
@@ -5774,7 +5955,7 @@ public final class MainActivity extends ComponentActivity {
         List<String> visibleAdded = new ArrayList<>(added);
         visibleAdded.removeIf(hidden);
         renderModelOperationStatus();
-        boolean recognitionAvailable = !session.busy && SpeechLanguage.installing == null
+        boolean recognitionAvailable = !session.busy && work.models.whisper.active() == null
                 && !OfflineModels.pending(models.recognition);
         renderWhisper(recognitionAvailable && !models.downloads.active());
         modelHeader("Vosk", recognitionAvailable && !models.downloads.active(), this::showAddVoskModel);
@@ -7923,6 +8104,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void saveImprovement(ImprovementReview review) {
+        hasReviews = null;
         if (review.running()) review.elapsed = android.os.SystemClock.elapsedRealtime() - review.started;
         review.updatedAt = System.currentTimeMillis();
         try {
@@ -10484,8 +10666,8 @@ public final class MainActivity extends ComponentActivity {
         if ((buffering || prebuffer) && !ready && session.sourceLanguage == null && selectedAudio != null
                 && "auto".equals(captionSourceLanguage(selectedAudio)) && detector() != null) {
             String key = trackKey(selectedAudio);
-            if (!key.equals(failedTrack) && (needsSource || needsTranslation)) {
-                if (probingTrack == null) probe(selectedAudio, result -> {});
+            if (!languageProbe.failed(key) && (needsSource || needsTranslation)) {
+                if (!languageProbe.running()) probe(selectedAudio, result -> {});
                 captionPrebufferProgressAt = android.os.SystemClock.elapsedRealtime();
                 renderCaptionBufferNotice(ui("lid.running"), "lid.running");
                 return;
@@ -10767,7 +10949,7 @@ public final class MainActivity extends ComponentActivity {
 
     private String captionSourceLanguage(VideoSession.AudioTrack track) {
         if (track != null && "auto".equals(settings.sourceLanguage)) {
-            String cached = detectedLanguages().getString(trackKey(track), null);
+            String cached = detectedLanguage(trackKey(track));
             if (cached != null) return cached;
             if (detector() != null) return "auto";
         }
@@ -10832,6 +11014,15 @@ public final class MainActivity extends ComponentActivity {
         super.onPause();
     }
 
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (!destroyed && session != null && level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            session.captionBuffer.releaseIdleTranslation();
+            session.captionBuffer.releaseIdleRecognition();
+        }
+    }
+
     private final Runnable releaseIdleRecognition = () -> {
         if (!started && !destroyed) session.captionBuffer.releaseIdleRecognition();
     };
@@ -10841,6 +11032,7 @@ public final class MainActivity extends ComponentActivity {
         super.onStart();
         main.removeCallbacks(releaseIdleRecognition);
         started = true;
+        showWhisperImportResult();
         if (webVideoCaptions != null) webVideoCaptions.setForeground(true);
         if (hasVideo) updateControls(work.status());
         else updateHomeTask();
@@ -10878,7 +11070,8 @@ public final class MainActivity extends ComponentActivity {
 
     @Override
     protected void onDestroy() {
-        probeVersion.incrementAndGet();
+        if (undoPopup != null) undoPopup.dismiss();
+        languageProbe.reset();
         main.removeCallbacks(releaseIdleRecognition);
         if (webVideoCaptions != null) webVideoCaptions.close();
         if (webVideoPlayer != null) webVideoPlayer.dismiss();

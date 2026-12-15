@@ -226,6 +226,10 @@ final class VideoSession {
                 + " · " + translator.processorLabel();
     }
 
+    String runningModel() {
+        return busy && runningTask != null ? activeModel : null;
+    }
+
     String remainingTaskTime() {
         if (translator != null && translator.usesContext()
                 && !taskEstimate.usesProcessor(translator.processorLabel())) return null;
@@ -418,8 +422,9 @@ final class VideoSession {
         }
         if (Thread.currentThread().isInterrupted()) return;
         String lookup = language;
-        if ("auto".equals(language) && result.size() == 1) {
-            lookup = SpeechLanguage.cache(context).getString(SpeechLanguage.key(uri, result.get(0).index, WhisperModel.selected(context, models.defaults)), language);
+        if ("auto".equals(language) && result.size() == 1 && identity != null) {
+            lookup = SpeechLanguage.cache(context).getString(SpeechLanguage.key(uri, result.get(0).index,
+                    WhisperModel.selected(context, models.defaults), identity), language);
         }
         String resolved = lookup;
         TranscriptCache.Entry saved = loadCache
@@ -459,8 +464,7 @@ final class VideoSession {
             }
             return;
         }
-        M2mModelStore model = models.m2mLarge.id.equals(saved.model) ? models.m2mLarge
-                : models.m2m.id.equals(saved.model) ? models.m2m : null;
+        M2mModelStore model = saved.translationModel(models);
         boolean checkpointed = saved.target.equals(failedTarget) && failedTask == Task.TRANSLATION;
         translate(saved.target, saved.source, null, null, saved.replace && !checkpointed,
                 null, null, null, 0, model, saved.retry, checkpointed);
@@ -1239,6 +1243,8 @@ final class VideoSession {
             return;
         }
         cancel();
+        // Drop the idle Vosk cache before loading M2M100 or Qwen.
+        captionBuffer.releaseIdleRecognition();
         int request = revision;
         busy = true;
         AppSettings settings = new AppSettings();

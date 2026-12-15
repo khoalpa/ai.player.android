@@ -9,6 +9,24 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 
 public class CaptionBufferReadinessTest {
+    @Test public void completedBatchDoesNotScanTheWholeTranscript() {
+        TranscriptCue translated = new TranscriptCue(0, 1000, "hello");
+        translated.setTranslation("xin chào", TranscriptCue.TranslationOrigin.AUTOMATIC);
+        List<TranscriptCue> transcript = new java.util.AbstractList<>() {
+            @Override public int size() { return 100_000; }
+            @Override public TranscriptCue get(int index) { throw new AssertionError("Unexpected scan"); }
+        };
+        org.junit.Assert.assertFalse(PlaybackCaptionBuffer.missingTranslation(List.of(translated), transcript));
+    }
+
+    @Test public void retryOnlyMissingCuesStillInTheVideo() {
+        TranscriptCue missing = new TranscriptCue(0, 1000, "hello");
+        TranscriptCue replacement = new TranscriptCue(0, 1000, "changed");
+        List<TranscriptCue> batch = List.of(missing);
+        org.junit.Assert.assertTrue(PlaybackCaptionBuffer.missingTranslation(batch, batch));
+        org.junit.Assert.assertFalse(PlaybackCaptionBuffer.missingTranslation(batch, List.of(replacement)));
+    }
+
     @Test
     public void playbackCanPrepareBeyondTheStartupThreshold() {
         assertEquals(30_000L, CaptionBufferReadiness.timedBufferMs(30));

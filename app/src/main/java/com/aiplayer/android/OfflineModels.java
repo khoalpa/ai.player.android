@@ -50,8 +50,7 @@ final class OfflineModels {
     final Map<String, String> recognitionErrors = new HashMap<>();
 
     private final Context app;
-    private volatile boolean whisperCancelled;
-    private int whisperPercent;
+    final WhisperTransfer whisper;
     private final ConnectivityManager connectivity;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable changed;
@@ -74,13 +73,14 @@ final class OfflineModels {
             downloads.stateChanged();
             changed.run();
         };
+        whisper = new WhisperTransfer(SpeechLanguage.worker, main::post, this.changed);
     }
 
     static boolean pending(Map<String, Operation> operations) {
         return operations.containsValue(Operation.DOWNLOADING) || operations.containsValue(Operation.DELETING);
     }
 
-    boolean pending() { return downloads.active() || pending(recognition) || contextPending() || standardInstall.active || largeInstall.active; }
+    boolean pending() { return whisper.active() != null || downloads.active() || pending(recognition) || contextPending() || standardInstall.active || largeInstall.active; }
 
     M2mInstall m2mInstall(M2mModelStore model) {
         return model.large ? largeInstall : standardInstall;
@@ -384,7 +384,7 @@ final class OfflineModels {
     }
 
     boolean transferring(String key) {
-        if (WhisperModel.from(key) != null) return SpeechLanguage.installing != null;
+        if (WhisperModel.from(key) != null) return whisper.active() != null;
         if (key.startsWith("vosk:")) return pending(recognition);
         if (key.startsWith("context:")) return contextPending();
         return m2mInstall(m2mDownload(key)).active;
@@ -408,7 +408,7 @@ final class OfflineModels {
     }
 
     int downloadPercent(String key) {
-        if (WhisperModel.from(key) != null) return whisperPercent;
+        if (WhisperModel.from(key) != null) return whisper.percent();
         if (key.startsWith("vosk:")) return voskImportStage == null ? recognitionPercent : -1;
         if (key.startsWith("context:") && contextTotal > 0 && contextBytes < contextTotal) {
             return (int) (100 * contextBytes / contextTotal);
@@ -428,27 +428,26 @@ final class OfflineModels {
         return UiText.label("models.downloading");
     }
 
+    void importWhisper(WhisperModel model, android.net.Uri uri) {
+        if (!downloads.active() && uri != null) startWhisper(model, uri, null);
+    }
+
+    private void startWhisper(WhisperModel model, android.net.Uri uri, Network network) {
+        whisper.start(model, uri != null, (cancelled, progress) -> {
+            try {
+                SpeechLanguage.install(app, model, uri, network, cancelled, progress);
+                return true;
+            } catch (Exception failure) {
+                if (!cancelled.getAsBoolean()) android.util.Log.w("SpeechLanguage", "Installation failed", failure);
+                return false;
+            }
+        });
+    }
+
     void startBackgroundDownload(String key, Network network) {
-        if (WhisperModel.from(key) != null) {
-            WhisperModel detector = WhisperModel.from(key);
-            SpeechLanguage.installing = detector;
-            whisperCancelled = false;
-            whisperPercent = 0;
-            SpeechLanguage.worker.execute(() -> {
-                try {
-                    SpeechLanguage.install(app, detector, null, network, () -> whisperCancelled, percent -> main.post(() -> {
-                        whisperPercent = percent;
-                        changed.run();
-                    }));
-                } catch (Exception failure) {
-                    android.util.Log.w("SpeechLanguage", "Download failed", failure);
-                } finally {
-                    main.post(() -> {
-                        SpeechLanguage.installing = null;
-                        changed.run();
-                    });
-                }
-            });
+        WhisperModel detector = WhisperModel.from(key);
+        if (detector != null) {
+            startWhisper(detector, null, network);
             return;
         }
         if (key.startsWith("vosk:")) startRecognitionDownload(key.substring(5), network);
@@ -461,7 +460,7 @@ final class OfflineModels {
 
     void cancelBackgroundDownload(String key) {
         if (WhisperModel.from(key) != null) {
-            whisperCancelled = true;
+            whisper.cancel(WhisperModel.from(key));
             return;
         }
         if (key.startsWith("vosk:")) {

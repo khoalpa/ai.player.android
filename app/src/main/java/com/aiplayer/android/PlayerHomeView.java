@@ -256,6 +256,11 @@ final class PlayerHomeView extends ScrollView {
         ((View) taskCancel.getParent()).setVisibility(onClick == null && cancel == null ? GONE : VISIBLE);
     }
 
+    void taskMenu(java.util.function.Consumer<View> open) {
+        taskCancel.setImageResource(R.drawable.ic_control_more);
+        bindIcon(taskCancel, ui("common.options"), () -> open.accept(taskCancel));
+    }
+
     void bindRecent(List<PlaybackSessionStore.RecentVideo> videos, Runnable openHistory, ToLongFunction<Uri> position,
                     ToLongFunction<Uri> duration,
                     Function<Uri, RecentVideoStatus> savedStatus,

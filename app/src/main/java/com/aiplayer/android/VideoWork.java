@@ -242,6 +242,21 @@ final class VideoWork {
         saveResults();
     }
 
+    void removeHistory(List<Result> results) {
+        if (taskHistory.removeAll(results)) saveResults();
+    }
+
+    void restoreHistory(Result result) {
+        if (taskHistory.contains(result)) return;
+        int index = 0;
+        while (index < taskHistory.size() && taskHistory.get(index).finishedAt > result.finishedAt) index++;
+        if (index < TASK_HISTORY_LIMIT) {
+            taskHistory.add(index, result);
+            if (taskHistory.size() > TASK_HISTORY_LIMIT) taskHistory.remove(TASK_HISTORY_LIMIT);
+            saveResults();
+        }
+    }
+
     void discardResults(Uri video, boolean translationOnly) {
         if (recovery != null && video.equals(recovery.video) && (!translationOnly || recovery.target != null)) {
             clearRecovery(recovery);
@@ -522,6 +537,13 @@ final class VideoWork {
     private void releaseIfIdle() {
         if (instance != this || observer != null || session.busy || serviceRequested
                 || models.pending() || transcriptMutation != null || savingResult()) return;
+        // The last observer can detach between the file commit and the UI callback.
+        WhisperTransfer.Result result = models.whisper.takeImportResult();
+        if (result != null) {
+            String key = result == WhisperTransfer.Result.INSTALLED ? "models.added_ready" : "lid.failed";
+            android.widget.Toast.makeText(context, new InterfaceLanguages(context).text(key),
+                    android.widget.Toast.LENGTH_SHORT).show();
+        }
         main.removeCallbacksAndMessages(null);
         session.close();
         store.close();

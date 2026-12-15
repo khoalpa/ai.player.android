@@ -14,12 +14,13 @@ import java.util.concurrent.Executors;
 
 final class SpeechLanguage {
     static final ExecutorService worker = Executors.newSingleThreadExecutor();
-    static volatile WhisperModel installing;
-    static volatile boolean cancelImport;
-
     static String key(Uri uri, int index, WhisperModel detector) {
-        // Preserve the original Tiny cache keys.
-        String id = uri + "#" + index + (detector == null ? "#none" : detector == WhisperModel.BASE ? "#base" : "");
+        return key(uri, index, detector, null);
+    }
+
+    static String key(Uri uri, int index, WhisperModel detector, String identity) {
+        String id = uri + "#" + index + (detector == null ? "#none" : detector == WhisperModel.BASE ? "#base" : "")
+                + (identity == null ? "" : "\n" + identity);
         return java.util.UUID.nameUUIDFromBytes(id.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
     }
 
@@ -40,10 +41,11 @@ final class SpeechLanguage {
             connection.setReadTimeout(45000);
         }
         try {
+            long size = uri == null ? -1 : importSize(context, uri);
             InputStream source = uri == null ? connection.getInputStream()
                     : context.getContentResolver().openInputStream(uri);
             if (source == null) throw new IOException();
-            try (InputStream input = new ModelDownloadStream(source, connection == null ? -1
+            try (InputStream input = new ModelDownloadStream(source, connection == null ? size
                     : connection.getContentLengthLong(), detector.limit, cancelled, progress);
                  FileOutputStream output = new FileOutputStream(temp)) {
                 byte[] buffer = new byte[65536];
@@ -57,6 +59,17 @@ final class SpeechLanguage {
         } finally {
             if (temp.exists()) temp.delete();
         }
+    }
+
+    private static long importSize(Context context, Uri uri) {
+        String size = android.provider.OpenableColumns.SIZE;
+        try (android.database.Cursor row = context.getContentResolver().query(uri, new String[]{size}, null, null, null)) {
+            int column = row == null ? -1 : row.getColumnIndex(size);
+            if (column >= 0 && row.moveToFirst() && !row.isNull(column)) return row.getLong(column);
+        } catch (RuntimeException ignored) {
+            // Some providers only support streaming.
+        }
+        return -1;
     }
 
     private static native String identify(String path, float[] samples, float[] confidence);

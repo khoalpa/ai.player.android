@@ -33,6 +33,25 @@ final class VideoTaskCheckpoint {
         this.retry = retry;
     }
 
+    M2mModelStore translationModel(OfflineModels models) {
+        if (models.m2mLarge.id.equals(model)) return models.m2mLarge;
+        if (models.m2m.id.equals(model)) return models.m2m;
+        return null;
+    }
+
+    boolean modelAvailable(OfflineModels models) {
+        if (target != null) {
+            M2mModelStore selected = translationModel(models);
+            return selected == null ? models.readyForTranslation(models.m2m) || models.readyForTranslation(models.m2mLarge)
+                    : models.readyForTranslation(selected);
+        }
+        return acceptsSpeechModel(model, models.vosk.availableModelKeys(source));
+    }
+
+    static boolean acceptsSpeechModel(String model, List<String> installed) {
+        return ModelPreferences.isLegacySpeech(model) ? !installed.isEmpty() : model != null && installed.contains(model);
+    }
+
     long audioPosition() {
         return recognized.isEmpty() ? 0 : recognized.get(recognized.size() - 1).endMs;
     }

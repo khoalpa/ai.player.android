@@ -108,6 +108,7 @@ final class TranslationClient {
     }
 
     void useM2m(M2mModelStore model) {
+        if (m2mModel != model) translationCache.clear();
         if (m2mModel != model && m2mEngine != null) {
             m2mEngine.close();
             m2mEngine = null;

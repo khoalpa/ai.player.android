@@ -47,6 +47,14 @@ public class WhisperModelTest {
         assertNull(from(null));
     }
 
+    @Test public void cacheSeparatesReplacedVideosAtSameUri() {
+        String first = SpeechLanguage.key(null, 1, BASE, "video\n100\n200");
+        assertEquals(first, SpeechLanguage.key(null, 1, BASE, "video\n100\n200"));
+        assertNotEquals(first, SpeechLanguage.key(null, 1, BASE, "video\n101\n200"));
+        assertNotEquals(first, SpeechLanguage.key(null, 1, BASE, "video\n100\n201"));
+        assertNotEquals(first, SpeechLanguage.key(null, 1, BASE));
+    }
+
     @Test public void cacheSeparatesTracksAndModels() {
         String key = SpeechLanguage.key(null, 1, BASE);
         assertNotEquals(key, SpeechLanguage.key(null, 2, BASE));

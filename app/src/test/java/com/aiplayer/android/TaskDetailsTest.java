@@ -8,6 +8,22 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class TaskDetailsTest {
+    @Test public void modelLineSupportsTasksWithoutProgress() {
+        assertEquals("M2M100", TaskDetails.withModel(null, "M2M100"));
+        assertEquals("3/9\nM2M100", TaskDetails.withModel("3/9", "M2M100"));
+        assertEquals("3/9", TaskDetails.withModel("3/9", null));
+        assertNull(TaskDetails.withModel(null, null));
+    }
+
+    @Test public void resumeRequiresOriginalVoskModelExceptForLegacySpeechTasks() {
+        List<String> available = List.of("vi");
+        assertTrue(VideoTaskCheckpoint.acceptsSpeechModel("vi", available));
+        assertFalse(VideoTaskCheckpoint.acceptsSpeechModel("vi-large", available));
+        assertFalse(VideoTaskCheckpoint.acceptsSpeechModel(null, available));
+        assertTrue(VideoTaskCheckpoint.acceptsSpeechModel("mlkit-speech:vi", available));
+        assertFalse(VideoTaskCheckpoint.acceptsSpeechModel("mlkit-speech:vi", List.of()));
+    }
+
     @Test public void distinguishesUnknownFromZeroAndBoundsPercent() {
         assertEquals(-1, TaskDetails.percent(0, 0));
         assertEquals(0, TaskDetails.percent(-1, 7));
