@@ -39,6 +39,21 @@ public class ImprovementReviewTest {
     }
 
     @Test
+    public void sourceRetryKeepsCurrentCueAndRules() throws Exception {
+        java.util.List<TranscriptCue> cues = new java.util.ArrayList<>();
+        for (int i = 0; i < 6; i++) cues.add(new TranscriptCue(i, i + 1, "Tokyo " + i));
+        ImprovementReview review = new ImprovementReview("v", "id", "test", false, "en", "Tokyo", 6);
+        ImprovementReview.Entry entry = new ImprovementReview.Entry(3, cues.get(3), false, null);
+        JSONObject input = ModelImprovement.input(cues, entry, review, "en", "", "Tokyo");
+        assertEquals(2, input.getJSONArray("nearby").length());
+        ModelImprovement.simplifyRetry(input);
+        assertEquals(false, input.has("nearby"));
+        assertEquals(false, input.has("recurring_terms"));
+        assertEquals("Tokyo 3", input.getString("source"));
+        assertEquals("Tokyo", input.getString("preferred_terms"));
+    }
+
+    @Test
     public void contextIncludesNearbyDraftsButExcludesCurrentAndDistantCues() throws Exception {
         java.util.List<TranscriptCue> cues = new java.util.ArrayList<>();
         for (int i = 0; i < 12; i++) {

@@ -8510,6 +8510,8 @@ public final class MainActivity extends ComponentActivity {
         improvementScan = improvementScanWorker.submit(() -> {
             try {
                 String terms = ModelImprovement.recurringTerms(snapshot);
+                int consecutiveErrors = 0;
+                boolean compact = false;
                 android.os.PowerManager power = getSystemService(android.os.PowerManager.class);
                 for (ImprovementReview.Entry entry : queue) {
                     if (Thread.currentThread().isInterrupted()) return;
@@ -8521,7 +8523,7 @@ public final class MainActivity extends ComponentActivity {
                     });
                     long begin = android.os.SystemClock.elapsedRealtime();
                     TranscriptImprovements.Suggestion result = null;
-                    boolean success = false;
+                    Throwable cause = null;
                     for (int attempt = 0; attempt < 2; attempt++) {
                         if (Thread.currentThread().isInterrupted()) return;
                         if (android.os.Build.VERSION.SDK_INT >= 29 && power != null
@@ -8536,15 +8538,24 @@ public final class MainActivity extends ComponentActivity {
                         try {
                             org.json.JSONObject input = ModelImprovement.input(snapshot, entry, review,
                                     sourceLanguage, glossary, terms);
+                            if (compact) ModelImprovement.simplifyRetry(input);
                             result = ModelImprovement.proposal(entry, com.google.android.gms.tasks.Tasks.await(
                                     engine.reviewCue(instructions, input)));
-                            success = true;
+                            cause = null;
                             break;
                         } catch (java.util.concurrent.ExecutionException | org.json.JSONException failure) {
+                            cause = failure.getCause() == null ? failure : failure.getCause();
                             android.util.Log.w("AIPlayer", "Review failed at cue " + entry.index, failure);
+                            if (review.translation) continue;
+                            if (compact || !(cause instanceof java.net.SocketTimeoutException
+                                    || cause instanceof org.json.JSONException)) break;
+                            compact = true;
                         }
                     }
-                    boolean failed = !success;
+                    Throwable problem = cause;
+                    boolean failed = problem != null;
+                    consecutiveErrors = failed ? consecutiveErrors + 1 : 0;
+                    boolean stopEarly = !review.translation && consecutiveErrors >= 2;
                     TranscriptImprovements.Suggestion suggestion = result;
                     long duration = android.os.SystemClock.elapsedRealtime() - begin;
                     main.post(() -> {
@@ -8560,7 +8571,10 @@ public final class MainActivity extends ComponentActivity {
                             return;
                         }
                         if (failed) {
-                            entry.error = ui("review.interrupted_sentence", "number", Integer.toString(entry.index + 1));
+                            entry.error = problem instanceof java.net.SocketTimeoutException
+                                    ? ui("review.model_timeout")
+                                    : ui("review.failure_at", "number", Integer.toString(entry.index + 1),
+                                            "error", problem.getClass().getSimpleName());
                             review.entries.put(entry.index, entry);
                         } else {
                             review.remaining.remove(entry.index);
@@ -8570,12 +8584,18 @@ public final class MainActivity extends ComponentActivity {
                             review.entries.put(entry.index, new ImprovementReview.Entry(entry.index,
                                     snapshot.get(entry.index), review.translation, suggestion));
                         }
+                        if (stopEarly) {
+                            review.error = entry.error;
+                            finishImprovement(review, ImprovementReview.Stage.FAILED);
+                            return;
+                        }
                         if (review.completed % 5 == 0 || review.completed == 1) saveImprovement(review);
                         watchImprovement(review, () -> {
                             review.error = ui("review.model_timeout");
                             finishImprovement(review, ImprovementReview.Stage.FAILED);
                         });
                     });
+                    if (stopEarly) return;
                 }
                 main.post(() -> {
                     if (improvementModel == engine) {
