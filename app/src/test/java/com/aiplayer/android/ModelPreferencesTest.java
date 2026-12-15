@@ -27,6 +27,7 @@ public class ModelPreferencesTest {
         HashSet<String> labels = new HashSet<>();
         for (ModelPreferences.Task task : ModelPreferences.Task.values()) assertTrue(labels.add(task.label));
         assertTrue(labels.contains("lid.task"));
-        assertEquals(8, labels.size());
+        assertTrue(labels.contains("telegram.asr_task"));
+        assertEquals(9, labels.size());
     }
 }

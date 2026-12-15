@@ -73,6 +73,8 @@ final class M2mModelStore {
         return ("auto".equals(source) || LANGUAGES.contains(source)) && LANGUAGES.contains(target);
     }
 
+    Context app;
+
     M2mModelStore(Context context) {
         this(context, false);
     }
@@ -80,6 +82,7 @@ final class M2mModelStore {
     M2mModelStore(Context context, boolean large) {
         this(new File(context.getNoBackupFilesDir(),
                 large ? "m2m100-1.2b-int8-3efcf0e" : "m2m100-int8-9c374f0"), large);
+        app = context.getApplicationContext();
     }
 
     M2mModelStore(File directory, boolean large) {

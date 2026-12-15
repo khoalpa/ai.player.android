@@ -34,6 +34,15 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     private final MainActivity activity;
     private final AppSettings settings;
     private final OriginalAudioCaptionGenerator recognition;
+    private TelegramRecognition telegram;
+
+    void useTelegramRecognition(TelegramRecognition session) {
+        telegram = session;
+        sourceOverride = session.configured;
+        if (!sourceOverride.equals(session.source)) session.prepareSource(sourceOverride);
+        source = sourceOverride;
+        languages.setLanguages(source, settings.targetLanguage);
+    }
     private final OfflineModels models;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayList<TranscriptCue> cues = new ArrayList<>();
@@ -96,6 +105,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     private CueSpeech speech;
     private String source;
     private String sourceOverride;
+    private String offeredLanguage;
     private boolean probing;
     private boolean probeBusy;
     private int probeAttempts;
@@ -518,8 +528,10 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                 && (ended || recognitionThrough >= target)) {
             wholeRecognitionComplete = true;
             updateCapture();
-            releasingRecognition = true;
-            recognition.releaseCachedModel(() -> main.post(() -> releasingRecognition = false));
+            if (telegram == null) {
+                releasingRecognition = true;
+                recognition.releaseCachedModel(() -> main.post(() -> releasingRecognition = false));
+            }
             preloadProgress = preloadStart;
             preloadProgressAt = SystemClock.elapsedRealtime();
         }
@@ -737,27 +749,29 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         sample = null;
         probeBusy = true;
         String hint = probeHint;
-        SpeechLanguage.worker.execute(() -> {
+        java.util.function.Consumer<String> detected = code -> {
+            if (closed || capture != audio.generation || !probing) return;
+            probeBusy = false;
+            if (code == null && ++probeAttempts < 3) {
+                pending.clear();
+                return;
+            }
+            probing = false;
+            if (code == null) {
+                recognitionFailed = true;
+                modelIssue = activity.ui("player.buffer_source_required");
+                updateCapture();
+                return;
+            }
+            source = code;
+            languages.setLanguages(source, settings.targetLanguage);
+            refreshModel();
+            recognize();
+        };
+        if (telegram != null) telegram.detect(batch, hint, detected);
+        else SpeechLanguage.worker.execute(() -> {
             String code = SpeechLanguage.detect(activity, WhisperModel.selected(activity, models.defaults), batch, hint);
-            main.post(() -> {
-                if (closed || capture != audio.generation || !probing) return;
-                probeBusy = false;
-                if (code == null && ++probeAttempts < 3) {
-                    pending.clear();
-                    return;
-                }
-                probing = false;
-                if (code == null) {
-                    recognitionFailed = true;
-                    modelIssue = activity.ui("player.buffer_source_required");
-                    updateCapture();
-                    return;
-                }
-                source = code;
-                languages.setLanguages(source, settings.targetLanguage);
-                refreshModel();
-                recognize();
-            });
+            main.post(() -> detected.accept(code));
         });
     }
 
@@ -771,7 +785,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         if (audio.generation != capture) return;
         recognitionBusy = true;
         String requestedModel = model;
-        recognition.generatePcm(audio.pcm, audio.rate, audio.startMs, requestedModel, new OriginalAudioCaptionGenerator.Callback() {
+        OriginalAudioCaptionGenerator.Callback callback = new OriginalAudioCaptionGenerator.Callback() {
             @Override public boolean isCancelled() { return closed || audio.generation != capture; }
             @Override public void onStatus(String status) {}
             @Override public void onCues(List<TranscriptCue> cues) {}
@@ -809,7 +823,9 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                     updateCapture();
                 });
             }
-        });
+        };
+        if (telegram != null) telegram.generate(audio.pcm, audio.rate, audio.startMs, source, callback);
+        else recognition.generatePcm(audio.pcm, audio.rate, audio.startMs, requestedModel, callback);
     }
 
     private void markRecognized(long start, long end) {
@@ -853,6 +869,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
             return;
         }
         if (translator == null) translator = PlaybackCaptionBuffer.offlineTranslator(models, source, target);
+        translator.lowMemory = !memoryAllowsTranslation;
         TranslationClient active = translator;
         List<TranscriptCue> input = new ArrayList<>();
         for (TranscriptCue cue : batch) input.add(cue.copy());
@@ -919,7 +936,8 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                 && (preview.getDuration() > 0 || preview.getPlaybackState() != Player.STATE_READY)
                 && !wholeRecognitionComplete) return false;
         if (releasingRecognition && usingM2m) return false;
-        translationWaitingForMemory = !memoryAllowsTranslation;
+        translationWaitingForMemory = !memoryAllowsTranslation
+                && !TranslationFallback.enabled(activity, source, target);
         if (translationWaitingForMemory) closeTranslator();
         return !translationWaitingForMemory;
     }
@@ -986,7 +1004,35 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                 && WhisperModel.selected(activity, models.defaults) != null;
         if (wantsRecognition()) {
             List<String> installed = "auto".equals(source) ? List.of() : models.vosk.availableModelKeys(source);
-            model = models.defaults.playbackSpeech(source, installed);
+            if (telegram == null) model = models.defaults.playbackSpeech(source, installed);
+            else {
+                if (!source.equals(telegram.source) || (!installed.isEmpty() && !installed.contains(telegram.key))
+                        || (installed.contains(telegram.key) && telegram.state == TelegramModelState.MISSING)) {
+                    telegram.prepareSource(source);
+                }
+                if (!probing && installed.contains(telegram.key)) model = telegram.key;
+            }
+            if (model == null && !probing && VoskModelStore.downloadKey(source) != null
+                    && !source.equals(offeredLanguage)) {
+                String language = source;
+                offeredLanguage = language;
+                main.post(() -> activity.requestVosk(language,
+                        () -> !closed && wantsRecognition() && language.equals(source) && model == null,
+                        installedKey -> {
+                            recognitionFailed = false;
+                            refreshModel();
+                            if (preview != null) restartPreloadForLanguageChange();
+                            else if (player != null) seekPlaybackPreview(player.getCurrentPosition());
+                            updateStatus(modelIssue);
+                        }, () -> {
+                            if (telegram != null) telegram.transferChanged();
+                            String key = "vosk:" + VoskModelStore.downloadKey(language);
+                            modelIssue = key.equals(models.downloads.model()) && models.downloads.active()
+                                    ? activity.ui("models.download_progress", "progress", activity.languageName(language))
+                                    : activity.ui("player.buffer_asr_missing");
+                            updateStatus(modelIssue);
+                        }));
+            }
             modelIssue = probing ? activity.ui("lid.running") : model != null ? null : activity.ui("auto".equals(source)
                     ? "player.buffer_source_required" : "player.buffer_asr_missing");
         } else {
@@ -1027,6 +1073,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         if (!enabled && capture != 0) {
             sample = null;
             probeBusy = false;
+            if (telegram != null) telegram.cancelAudio();
             // Cancelled callbacks return before clearing the busy flag.
             capture = 0;
             pending.clear();
@@ -1039,8 +1086,9 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         outputTarget = Long.MIN_VALUE;
         recognitionFailed = false;
         if (!wantsRecognition()) {
+            offeredLanguage = null;
             invalidateWork();
-            recognition.releaseCachedModel(() -> {});
+            if (telegram == null) recognition.releaseCachedModel(() -> {});
         } else if (!needsTranslation()) {
             closeTranslator();
             translationWaitingForMemory = false;
@@ -1051,6 +1099,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     }
 
     private void invalidateWork() {
+        if (telegram != null) telegram.cancelAudio();
         sample = null;
         probeBusy = false;
         capture = 0;
@@ -1190,8 +1239,18 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         sourceDialog = new PlayerAppearance.DialogBuilder(activity, settings)
                 .setTitle(activity.ui("transcript.source_language"))
                 .setItems(labels, (dialog, index) -> {
+                    offeredLanguage = null;
                     sourceOverride = codes.get(index);
-                    if (index == 0) {
+                    if (telegram != null) {
+                        invalidateWork();
+                        clearCues();
+                        telegram.selectLanguage(sourceOverride);
+                        source = sourceOverride;
+                        languages.setLanguages(source, settings.targetLanguage);
+                        probeAttempts = 0;
+                        trackId = null;
+                        refreshModel();
+                    } else if (index == 0) {
                         probeAttempts = 0;
                         trackId = null;
                         invalidateWork();
@@ -1201,6 +1260,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
                         refreshModel();
                     }
                     detectLanguage((preview != null ? preview : player).getCurrentTracks());
+                    refreshModel();
                     updateStatus(modelIssue);
                 })
                 .setNegativeButton(activity.ui("common.cancel"), null).create();
@@ -1289,7 +1349,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         finishPreload(false);
         releasePlaybackPreview();
         invalidateWork();
-        recognition.releaseCachedModel(() -> {});
+        if (telegram == null) recognition.releaseCachedModel(() -> {});
         if (player != null) player.removeListener(this);
         bufferedVoice.close();
         if (speech != null) speech.close();

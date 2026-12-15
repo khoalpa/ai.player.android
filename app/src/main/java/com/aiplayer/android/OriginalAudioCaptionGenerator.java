@@ -70,8 +70,12 @@ final class OriginalAudioCaptionGenerator {
             return;
         }
         Timing timing = new Timing();
-        withModel(sourceLanguage, stopMs == Long.MAX_VALUE, callback, (model, source) ->
+        withModel(sourceLanguage, callback, (model, source) ->
                 recognize(videoUri, audioTrack, model, callback, timing, source, startMs, stopMs));
+    }
+
+    void preload(String key, Callback callback) {
+        withModel(key, callback, (model, source) -> callback.onFinished(List.of(), ""));
     }
 
     void generatePcm(byte[] mono, int sampleRate, long startMs, String sourceLanguage, Callback callback) {
@@ -79,7 +83,7 @@ final class OriginalAudioCaptionGenerator {
             callback.onFailed(UiText.label("player.buffer_asr_failed"));
             return;
         }
-        withModel(sourceLanguage, false, callback, (model, source) -> {
+        withModel(sourceLanguage, callback, (model, source) -> {
             List<TranscriptCue> cues = new ArrayList<>();
             SpokenSentences sentences = new SpokenSentences(cues);
             AudioTimestampMap timestamps = new AudioTimestampMap();
@@ -127,7 +131,7 @@ final class OriginalAudioCaptionGenerator {
         return target.array();
     }
 
-    private synchronized void withModel(String sourceLanguage, boolean allowDownload, Callback callback,
+    private synchronized void withModel(String sourceLanguage, Callback callback,
                            java.util.function.BiConsumer<Model, String> recognize) {
         if (executor.isShutdown()) {
             if (!callback.isCancelled()) callback.onFailed(UiText.label("player.buffer_asr_failed"));
@@ -143,7 +147,7 @@ final class OriginalAudioCaptionGenerator {
                 return;
             }
             releaseModel();
-            modelStore.prepare(sourceLanguage, allowDownload, new VoskModelStore.Callback() {
+            modelStore.prepare(sourceLanguage, false, new VoskModelStore.Callback() {
                 @Override
                 public boolean isCancelled() {
                     return callback.isCancelled();

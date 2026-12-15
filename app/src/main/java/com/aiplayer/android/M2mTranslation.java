@@ -29,7 +29,8 @@ final class M2mTranslation {
     private static final int UNKNOWN = 3;
     private static final int MAX_OUTPUT_TOKENS = 256;
     private final M2mModelStore store;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService worker;
+    private final boolean ownsWorker;
     private final Map<String, Integer> vocabulary = new HashMap<>();
     private final Map<Integer, String> outputPieces = new HashMap<>();
     private final Map<String, Integer> languages = new HashMap<>();
@@ -42,7 +43,13 @@ final class M2mTranslation {
     private volatile boolean sentenceCancelled;
 
     M2mTranslation(M2mModelStore store) {
+        this(store, null);
+    }
+
+    M2mTranslation(M2mModelStore store, ExecutorService sharedWorker) {
         this.store = store;
+        ownsWorker = sharedWorker == null;
+        worker = ownsWorker ? Executors.newSingleThreadExecutor() : sharedWorker;
     }
 
     Task<Void> prepare() {
@@ -331,7 +338,7 @@ final class M2mTranslation {
             }
         }
         worker.execute(this::releaseResources);
-        worker.shutdown();
+        if (ownsWorker) worker.shutdown();
     }
 
     private void releaseResources() {

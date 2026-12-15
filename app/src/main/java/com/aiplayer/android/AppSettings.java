@@ -4,12 +4,12 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 final class AppSettings {
-    private static final String PREFS = "ai_player_settings";
+    static final String PREFS = "ai_player_settings";
     private static final String SOURCE_LANGUAGE = "sourceLanguage";
     private static final String TARGET_LANGUAGE = "targetLanguage";
     static final int DEFAULT_SOURCE_VOLUME = 70;
     static final int DEFAULT_DUBBING_VOLUME = 100;
-    static final String DEFAULT_TARGET_LANGUAGE = "en";
+    static final String DEFAULT_TARGET_LANGUAGE = "vi";
     static final int SUBTITLE_OPACITY_STEP = 5;
     static final int DEFAULT_SUBTITLE_OPACITY = 75;
 
@@ -105,20 +105,20 @@ final class AppSettings {
 
     private void applyDefaults() {
         qwenProcessor = QwenProcessor.AUTO;
-        sourceLanguage = "auto";
+        sourceLanguage = "zh";
         targetLanguage = DEFAULT_TARGET_LANGUAGE;
         sourceVolume = DEFAULT_SOURCE_VOLUME;
         dubbingVolume = DEFAULT_DUBBING_VOLUME;
-        automaticCaptionBuffer = false;
-        captionPrebufferSeconds = 0;
-        conserveStreamingMemory = true;
-        subtitleSize = 16;
-        subtitleColor = SubtitleColor.WHITE;
+        automaticCaptionBuffer = true;
+        captionPrebufferSeconds = 20;
+        conserveStreamingMemory = false;
+        subtitleSize = 12;
+        subtitleColor = SubtitleColor.YELLOW;
         subtitleBackground = SubtitleBackground.BLACK;
         subtitleOpacity = DEFAULT_SUBTITLE_OPACITY;
-        colorMode = 0;
+        colorMode = 2;
         buttonStyle = BUTTON_RAISED;
-        fontSize = 1;
+        fontSize = 0;
     }
 
     void restoreDefaults(Context context) {
@@ -166,23 +166,23 @@ final class AppSettings {
         settings.targetLanguage = prefs.getString(TARGET_LANGUAGE, settings.targetLanguage);
         settings.sourceVolume = prefs.getInt("sourceVolume", settings.sourceVolume);
         settings.dubbingVolume = prefs.getInt("dubbingVolume", settings.dubbingVolume);
-        settings.automaticCaptionBuffer = prefs.getBoolean("automaticCaptionBuffer", false);
+        settings.automaticCaptionBuffer = prefs.getBoolean("automaticCaptionBuffer", settings.automaticCaptionBuffer);
         settings.captionPrebufferSeconds = CaptionBufferReadiness.prebufferSeconds(
-                prefs.getInt("captionPrebufferSeconds", 0));
-        settings.conserveStreamingMemory = prefs.getBoolean("conserveStreamingMemory", true);
+                prefs.getInt("captionPrebufferSeconds", settings.captionPrebufferSeconds));
+        settings.conserveStreamingMemory = prefs.getBoolean("conserveStreamingMemory", settings.conserveStreamingMemory);
         settings.subtitleSize = prefs.getInt("subtitleSize", settings.subtitleSize);
-        settings.subtitleColor = SubtitleColor.fromArgb(prefs.getInt("subtitleColor", SubtitleColor.WHITE.argb));
+        settings.subtitleColor = SubtitleColor.fromArgb(prefs.getInt("subtitleColor", settings.subtitleColor.argb));
         settings.subtitleBackground = SubtitleBackground.fromArgb(
                 prefs.getInt("subtitleBackground", SubtitleBackground.BLACK.argb));
         int opacity = prefs.getInt("subtitleOpacity", DEFAULT_SUBTITLE_OPACITY);
         settings.subtitleOpacity = Math.round(Math.max(0, Math.min(100, opacity))
                 / (float) SUBTITLE_OPACITY_STEP) * SUBTITLE_OPACITY_STEP;
-        settings.colorMode = Math.max(0, Math.min(2, prefs.getInt("colorMode", 0)));
+        settings.colorMode = Math.max(0, Math.min(2, prefs.getInt("colorMode", settings.colorMode)));
         int previousStyle = prefs.getBoolean("raisedControls", true) ? BUTTON_RAISED : BUTTON_FLAT;
         int savedStyle = prefs.getInt("buttonStyle", previousStyle);
         settings.buttonStyle = savedStyle >= BUTTON_FLAT && savedStyle <= BUTTON_RAISED
                 ? savedStyle : previousStyle;
-        settings.fontSize = Math.max(0, Math.min(2, prefs.getInt("fontSize", 1)));
+        settings.fontSize = Math.max(0, Math.min(2, prefs.getInt("fontSize", settings.fontSize)));
         return settings;
     }
 

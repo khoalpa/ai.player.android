@@ -94,7 +94,7 @@ final class TranslationOptionsDialog {
             boolean selectable = !sameLanguage && !engines.isEmpty();
             sentenceEngine.setEnabled(selectable);
             remember.setVisibility(selectable ? View.VISIBLE : View.GONE);
-            boolean needsModel = !sameLanguage && m2mSupported && supportedPair && !models.readyForTranslation(model);
+            boolean needsModel = !TranslationFallback.enabled(activity, source, destination) && !sameLanguage && m2mSupported && supportedPair && !models.readyForTranslation(model);
             sentenceModelStatus.setText(pair + " · " + route
                     + (!sameLanguage && m2mSupported && supportedPair ? "\n" + activity.m2mStatus(models, model) : ""));
             submit.setText(activity.ui(needsModel ? "models.fetch_missing" : "transcript.translate"));
@@ -122,7 +122,7 @@ final class TranslationOptionsDialog {
             M2mModelStore model = selectedModel(sentenceEngine, models);
             if (!source.equals(destination)) {
                 if (!m2mSupported || !M2mModelStore.supportsPair(source, destination)) return;
-                if (!models.readyForTranslation(model)) {
+                if (!models.readyForTranslation(model) && !TranslationFallback.enabled(activity, source, destination)) {
                     activity.showAddM2mModel(models, model);
                     return;
                 }

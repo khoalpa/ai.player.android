@@ -1358,7 +1358,7 @@ final class VideoSession {
             public void onTranslated(int index, String text) {
                 if (request != revision || text == null || text.trim().isEmpty()) return;
                 batch.accept(index, text);
-                input.get(index).translatedDirectly = true;
+                input.get(index).translatedDirectly = translator == null || !translator.usedBackup();
                 targetLanguage = target;
                 transcriptVersion++;
             }

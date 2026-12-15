@@ -35,6 +35,7 @@ final class InterfaceLanguages {
     private static final Pattern ID = Pattern.compile("[a-z]{2,8}(?:-[a-z0-9]{2,8}){0,4}");
     private static final Pattern KEY = Pattern.compile("[a-z][a-z0-9_]*(?:\\.[a-z0-9_]+)*");
     private static final Pattern VARIABLE = Pattern.compile("\\{[a-z][a-z0-9_]*\\}");
+    private static final String DEFAULT_ID = "vi";
     private static final String SELECTED = "selected";
     private static final String[] BUILT_IN_IDS = {"ja", "en", "vi", "ko", "zh-hans"};
 
@@ -84,8 +85,8 @@ final class InterfaceLanguages {
                 }
             }
         }
-        String id = preferences.getString(SELECTED, english.id);
-        selected = packs.getOrDefault(id, english);
+        String id = preferences.getString(SELECTED, DEFAULT_ID);
+        selected = packs.getOrDefault(id, packs.get(DEFAULT_ID));
     }
 
     private Pack builtIn(Context context, String id) {
@@ -118,7 +119,7 @@ final class InterfaceLanguages {
     }
 
     void restoreDefault() {
-        selected = english;
+        selected = packs.get(DEFAULT_ID);
         preferences.edit().remove(SELECTED).apply();
     }
 

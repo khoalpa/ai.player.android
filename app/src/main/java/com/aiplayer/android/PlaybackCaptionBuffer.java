@@ -347,7 +347,8 @@ final class PlaybackCaptionBuffer {
                 if (incomplete) {
                     translationRetry = SystemClock.elapsedRealtime() + RETRY_MS;
                     failedTranslations = original;
-                    if (translationIssue == null) translationIssue = "player.buffer_translation_failed";
+                    if (translationIssue == null) translationIssue = client.missingBackup()
+                            ? "ml.missing" : "player.buffer_translation_failed";
                 }
             }
         });

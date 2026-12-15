@@ -105,7 +105,9 @@ Mở video từ thiết bị, URL hoặc Telegram. Nếu đã có tệp phụ đ
 
 Vào **Cài đặt → Model và giọng đọc → Nhận dạng → Whisper → +** để tải hoặc nhập **Whisper Base** (`ggml-base.bin`, 148 MB) hoặc **Whisper Tiny** (`ggml-tiny.bin`, 77,7 MB). Chọn bản đa ngôn ngữ. Dùng menu **⋮** của gói đã cài để đặt mặc định, xuất tệp hoặc xóa gói.
 
-Chọn **Tự động phát hiện** trong **Ngôn ngữ lời thoại**. Trong tab **Mặc định → Phát hiện ngôn ngữ**, chế độ **Tự động** ưu tiên Base đã cài, sau đó đến Tiny. Nếu chọn Tiny và kết quả chưa đủ tin cậy, ứng dụng kiểm tra lại bằng Base nếu có. Cả hai chạy trên thiết bị. Vosk vẫn tạo transcript theo ngôn ngữ tìm được.
+Chọn **Tự động phát hiện** trong **Ngôn ngữ lời thoại**. Trong tab **Mặc định → Phát hiện ngôn ngữ**, chế độ **Tự động** ưu tiên Base đã cài, sau đó đến Tiny. Nếu chọn Tiny và kết quả chưa đủ tin cậy, ứng dụng kiểm tra lại bằng Base nếu có. Cả hai chạy trên thiết bị. Whisper chỉ phát hiện ngôn ngữ. Vosk tạo transcript.
+
+Với video trên thiết bị, video URL và video phát trực tiếp trong Telegram, nếu bạn đã chọn ngôn ngữ lời thoại, ứng dụng bỏ qua Whisper. Khi thiếu gói Vosk phù hợp, ứng dụng đề xuất bản Large nếu có và hỏi trước khi tải. Giữ video và rãnh âm thanh hiện tại để ứng dụng tiếp tục tạo transcript sau khi cài xong. Nếu ngôn ngữ chưa có trong danh mục, hãy nhập gói Vosk tương thích trong phần **Nhận dạng**.
 
 Với video trên thiết bị, kết quả được lưu riêng theo video, luồng âm thanh và model đã chọn. Dùng **⋮ → Phát hiện lại ngôn ngữ** để kiểm tra lại hoặc **⋮ → Ngôn ngữ lời thoại** để chọn thủ công.
 
@@ -148,7 +150,7 @@ Có thể đóng gói model nhận dạng Vosk vào APK theo [hướng dẫn mod
 
 ## Ngôn ngữ giao diện
 
-Mở **Cài đặt → Ngôn ngữ giao diện** (**Settings → Interface language**). Giao diện mặc định là tiếng Anh. Có thể chuyển sang tiếng Việt, tiếng Nhật, tiếng Hàn, tiếng Trung giản thể hoặc ngôn ngữ đã thêm. AI Player lưu lựa chọn cho lần mở sau. Ngôn ngữ nhận dạng lời thoại, ngôn ngữ dịch và giọng đọc được thiết lập riêng.
+Mở **Cài đặt → Ngôn ngữ giao diện** (**Settings → Interface language**). Giao diện mặc định là tiếng Việt. Có thể chuyển sang tiếng Anh, tiếng Nhật, tiếng Hàn, tiếng Trung giản thể hoặc ngôn ngữ đã thêm. AI Player lưu lựa chọn cho lần mở sau. Ngôn ngữ nhận dạng lời thoại, ngôn ngữ dịch và giọng đọc được thiết lập riêng.
 
 | Thao tác | Cách thực hiện                                                                                                                                                                                                      |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -164,7 +166,7 @@ Mỗi ngôn ngữ dùng một tệp JSON UTF-8. Khi chỉnh tệp bên ngoài AI
 
 Trong **Cài đặt → Dữ liệu và bộ nhớ**, xem dung lượng còn trống, RAM khả dụng và thông tin lượt chạy Qwen gần nhất trong phiên nếu có.
 
-**Cài đặt → Khôi phục cài đặt gốc** đặt lại tùy chọn. Giao diện và ngôn ngữ đích về tiếng Anh, ngôn ngữ lời thoại về tiếng Nhật. Video, lịch sử, phụ đề đã lưu, model đã cài và phiên Telegram được giữ lại.
+**Cài đặt → Khôi phục cài đặt gốc** đặt lại tùy chọn. Giao diện và ngôn ngữ đích về tiếng Việt, ngôn ngữ lời thoại về tiếng Trung. Ứng dụng dùng chủ đề hệ thống, giao diện nhỏ và phụ đề vàng nhạt 12 sp. Khi phát, ứng dụng tự tạo và dịch phụ đề, đệm trước 20 giây và ưu tiên chất lượng khi phát trực tuyến. Video, lịch sử, phụ đề đã lưu, model đã cài và phiên Telegram được giữ lại.
 
 ## Tải, cài lại và xuất model
 

@@ -144,6 +144,12 @@ final class VoskModelStore {
         return LARGE_MODELS.keySet();
     }
 
+    static String downloadKey(String language) {
+        if (language == null || !CATALOG_LANGUAGES.contains(language)) return null;
+        String large = largeModelKey(language);
+        return large == null ? language : large;
+    }
+
     static String largeModelKey(String language) {
         String key = language + "-large";
         return LARGE_MODELS.containsKey(key) ? key : null;

@@ -11,8 +11,8 @@ import com.google.mlkit.nl.languageid.LanguageIdentifier;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.ArrayDeque;
+import com.google.android.gms.tasks.TaskCompletionSource;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -25,7 +25,46 @@ final class TelegramPostTranslation {
             + "\\x{E0020}-\\x{E007F}]+");
 
     private final SharedPreferences cache;
-    private final Set<M2mTranslation> active = new HashSet<>();
+    // Queue state is confined to the main thread. Native release and prepare share one worker.
+    private final java.util.concurrent.ExecutorService worker =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    private Task<Void> preparation;
+    private Runnable changed = () -> {};
+    private M2mModelStore failed;
+    private final ArrayDeque<Job> pending = new ArrayDeque<>();
+    private Job running;
+    private M2mTranslation engine;
+    private M2mModelStore loaded;
+
+    static final class Job {
+        final TaskCompletionSource<String> result = new TaskCompletionSource<>();
+        final String url, text, source, target;
+        final M2mModelStore model;
+        boolean cancelled, partial, succeeded;
+        boolean batchEnabled = true;
+        TranslationFallback fallback;
+        int done, total, offset, retries;
+        String preview = "";
+        Runnable update = () -> {};
+        final long created = android.os.SystemClock.elapsedRealtime();
+
+        void log(String stage, long start) {
+            android.util.Log.d("TelegramTranslation", stage + " " + done + "/" + total
+                    + " ms=" + (android.os.SystemClock.elapsedRealtime() - start) + " retries=" + retries);
+        }
+        Exception failure;
+
+        Job(String url, String text, String source, String target, M2mModelStore model) {
+            this.url = url;
+            this.text = text;
+            this.source = source;
+            this.target = target;
+            this.model = model;
+        }
+
+        Task<String> task() { return result.getTask(); }
+    }
+
     private LanguageIdentifier identifier;
     private boolean closed;
 
@@ -55,10 +94,6 @@ final class TelegramPostTranslation {
         return offline.defaults.translation(ModelPreferences.Task.TELEGRAM, offline, source, target);
     }
 
-    Task<Boolean> modelsReady(String source, String target) {
-        return Tasks.forResult(ContextModelStore.supported() && M2mModelStore.supportsPair(source, target)
-                && offline.readyForTranslation(selected(source, target)));
-    }
     String selectedSource(String url, String text) {
         return supportedCode(cachedValue("source:" + url, text));
     }
@@ -75,23 +110,44 @@ final class TelegramPostTranslation {
         cache.edit().putString("speech:" + url, fingerprint(text) + "\n" + language).apply();
     }
 
-    String cached(String url, String text, String source, String target) {
-        M2mModelStore model = selected(source, target);
-        String key = translationKey(url, source, target);
-        String current = cachedValue(model.id + ":" + key, text);
-        if (current != null) return current;
-        M2mModelStore other = model.large ? offline.m2m : offline.m2mLarge;
-        current = cachedValue(other.id + ":" + key, text);
-        if (current != null) return current;
-        String translation = cachedValue(key, text);
-        if (translation == null && "vi".equals(target)) {
-            return cachedValue(source + ":" + url, text);
-        }
-        return translation;
+    String cached(String url, String text, String source, String target, M2mModelStore model) {
+        String direct = cachedValue(key(model.id, url, source, target), text);
+        if (direct != null || !TranslationFallback.enabled(model.app, source, target)) return direct;
+        return cachedValue(key("mlkit", url, source, target), text);
     }
 
-    private static String translationKey(String url, String source, String target) {
-        return "translation:" + target + ":" + source + ":" + url;
+    static String key(String modelId, String url, String source, String target) {
+        return modelId + ":translation:" + target + ":" + source + ":" + url;
+    }
+
+    void delete(String url) {
+        SharedPreferences.Editor editor = cache.edit();
+        for (String k : cache.getAll().keySet()) {
+            if (k.endsWith(":" + url) && !k.startsWith("source:") && !k.startsWith("speech:")) editor.remove(k);
+        }
+        editor.apply();
+    }
+
+    private void save(Job job, String value) {
+        String k = key(job.fallback != null && job.fallback.used ? "mlkit" : job.model.id, job.url, job.source, job.target);
+        String entry = fingerprint(job.text) + "\n" + value;
+        SharedPreferences.Editor editor = cache.edit();
+        java.util.Map<String, ?> entries = cache.getAll();
+        java.util.List<String> keys = new java.util.ArrayList<>();
+        for (String old : entries.keySet()) {
+            if (old.startsWith("time/") || old.startsWith("speech:") || old.startsWith("source:") || old.equals(k)) continue;
+            if (old.contains(":translation:")) keys.add(old);
+            else editor.remove(old);
+        }
+        keys.sort(java.util.Comparator.comparingLong(old -> -cache.getLong("time/" + old, 0)));
+        final int maxChars = 500_000;
+        int chars = k.length() + entry.length();
+        for (String old : keys) {
+            chars += old.length() + entries.get(old).toString().length();
+            if (chars > maxChars) editor.remove(old).remove("time/" + old);
+        }
+        if (entry.length() + k.length() <= maxChars) editor.putString(k, entry).putLong("time/" + k, System.currentTimeMillis());
+        editor.apply();
     }
 
     private String cachedValue(String key, String text) {
@@ -100,56 +156,250 @@ final class TelegramPostTranslation {
         return stored.startsWith(prefix) ? stored.substring(prefix.length()) : null;
     }
 
-    Task<String> translate(String url, String text, String source, String target) {
-        if (closed) return Tasks.forCanceled();
-        M2mModelStore model = selected(source, target);
-        if (!ContextModelStore.supported() || !M2mModelStore.supportsPair(source, target)
-                || !offline.readyForTranslation(model)) {
-            return Tasks.forException(new IllegalStateException("M2M100 unavailable"));
+    Job translate(String url, String text, String source, String target, M2mModelStore model) {
+        Job job = new Job(url, text, source, target, model);
+        if (closed) job.result.setException(new java.util.concurrent.CancellationException());
+        else {
+            pending.addLast(job);
+            pump();
         }
-        M2mTranslation engine = new M2mTranslation(model);
-        active.add(engine);
-        Task<String> translation = engine.prepare().onSuccessTask(ignored ->
-                translateText(part -> engine.translate(source, target, part), text));
-        return translation.addOnCompleteListener(result -> {
-            if (active.remove(engine)) engine.close();
-            if (!closed && result.isSuccessful()) {
-                cache.edit().putString(model.id + ":" + translationKey(url, source, target),
-                        fingerprint(text) + "\n" + result.getResult()).apply();
-            }
-        });
+        return job;
     }
+
+    void observe(Runnable observer) { changed = observer; }
+
+    M2mModelStore current() { return loaded != null ? loaded : failed; }
+
+    boolean translating() { return running != null; }
+
+    boolean ready() { return preparation != null && preparation.isSuccessful(); }
+
+    boolean failed() { return failed != null; }
+
+    void retryModel(M2mModelStore model) {
+        if (failed == model) failed = null;
+    }
+
+    void preload(M2mModelStore model) {
+        if (!closed && running == null && ContextModelStore.supported() && offline.readyForTranslation(model)) {
+            prepare(model);
+        }
+    }
+
+    private Task<Void> prepare(M2mModelStore model) {
+        if (loaded != model) {
+            release();
+            loaded = model;
+            engine = new M2mTranslation(loaded, worker);
+            preparation = engine.prepare();
+            preparation.addOnCompleteListener(done -> {
+                if (done != preparation) return;
+                if (!done.isSuccessful()) {
+                    release();
+                    failed = model;
+                }
+                changed.run();
+            });
+        }
+        changed.run();
+        return preparation;
+    }
+
+    private void pump() {
+        if (closed || running != null) return;
+        Job job = pending.pollFirst();
+        if (job == null) {
+            changed.run();
+            return;
+        }
+        running = job;
+        job.log("queue", job.created);
+        long preparing = android.os.SystemClock.elapsedRealtime();
+        if (TranslationFallback.enabled(job.model.app, job.source, job.target)) {
+            TranslationFallback route = new TranslationFallback(job.model.app, job.source, job.target);
+            job.fallback = route;
+            route.changed = () -> job.update.run();
+            boolean available = offline.readyForTranslation(job.model) && failed != job.model;
+            Task<Void> load = available ? route.limit(prepare(job.model), 60_000) : Tasks.forResult(null);
+            M2mTranslation primary = engine;
+            load.continueWithTask(done -> {
+                if (job.cancelled || done.isCanceled()) return Tasks.<String>forCanceled();
+                route.skipPrimary = !available || !done.isSuccessful();
+                if (available && !done.isSuccessful() && engine == primary) release();
+                return translateText(job, part -> route.translate(part,
+                        () -> primary.translate(job.source, job.target, part), this::release), job.text);
+            }).addOnCompleteListener(result -> finish(job, result));
+            return;
+        }
+        if (!offline.readyForTranslation(job.model)) {
+            finish(job, Tasks.forException(new IllegalStateException("Model unavailable")));
+            return;
+        }
+        Task<Void> ready = prepare(job.model);
+        M2mTranslation session = engine;
+        ready.addOnCompleteListener(done -> job.log("prepare", preparing));
+        ready.onSuccessTask(ignored -> job.cancelled ? Tasks.<String>forCanceled()
+                : translateText(job, part -> session.translate(job.source, job.target, part), job.text))
+                .addOnCompleteListener(result -> finish(job, result));
+    }
+
+    private void finish(Job job, Task<String> result) {
+        if (running != job) return;
+        if (job.fallback != null) job.fallback.close();
+        job.log("total", job.created);
+        running = null;
+        if (result.isSuccessful() && job.succeeded) {
+            if (!job.partial) save(job, result.getResult());
+            job.result.setResult(result.getResult());
+        } else {
+            if (!ready() && offline.readyForTranslation(job.model)) {
+                release();
+                failed = job.model;
+            } else if (TelegramTranslationText.memoryError(result.getException())) release();
+            Exception error = result.getException() == null ? job.failure : result.getException();
+            job.result.setException(error == null ? new IllegalStateException("Translation failed") : error);
+        }
+        pump();
+    }
+
+    void cancel(Job job) {
+        if (job == null || job.cancelled || job.task().isComplete()) return;
+        job.cancelled = true;
+        if (job.fallback != null) job.fallback.close();
+        if (running == job) {
+            // Reset termination on the same worker before the next inference.
+            if (ready() && job.total > 0) engine.recoverAfterTimeout();
+            running = null;
+        } else pending.remove(job);
+        job.result.trySetException(new java.util.concurrent.CancellationException());
+        pump();
+    }
+
+    private void release() {
+        if (engine != null) engine.close();
+        engine = null;
+        loaded = null;
+        preparation = null;
+        failed = null;
+    }
+
+    void reset(boolean keepModel) {
+        while (!pending.isEmpty()) cancel(pending.getLast());
+        cancel(running);
+        if (!keepModel) release();
+        changed.run();
+    }
+
     private interface Engine { Task<String> translate(String text); }
 
-    private Task<String> translateText(Engine translator, String text) {
-        Matcher matcher = PROTECTED.matcher(text);
-        Task<StringBuilder> result = Tasks.forResult(new StringBuilder());
-        int start = 0;
-        while (matcher.find()) {
-            result = appendTranslation(result, translator, text.substring(start, matcher.start()), matcher.group());
-            start = matcher.end();
-        }
-        return appendTranslation(result, translator, text.substring(start), "")
-                .onSuccessTask(builder -> Tasks.forResult(builder.toString()));
+    private static void plan(java.util.List<int[]> spans, String text, int start, int end) {
+        while (start < end && text.charAt(start) <= ' ') start++;
+        while (end > start && text.charAt(end - 1) <= ' ') end--;
+        String part = text.substring(start, end);
+        if (part.codePoints().noneMatch(Character::isLetter)) return;
+        if (part.length() > 240) {
+            int mid = start + TelegramTranslationText.boundary(part, 0);
+            plan(spans, text, start, mid);
+            plan(spans, text, mid, end);
+        } else spans.add(new int[]{start, end});
     }
 
-    private Task<StringBuilder> appendTranslation(Task<StringBuilder> previous, Engine translator,
-                                                  String text, String suffix) {
-        return previous.onSuccessTask(builder -> {
-            if (closed) return Tasks.forCanceled();
-            String content = text.trim();
-            if (content.codePoints().noneMatch(Character::isLetter)) {
-                return Tasks.forResult(builder.append(text).append(suffix));
-            }
-            int start = text.indexOf(content);
-            return translator.translate(content).onSuccessTask(translated -> {
-                if (translated.trim().isEmpty()) {
-                    return Tasks.forException(new IllegalStateException("Empty translation"));
-                }
-                return Tasks.forResult(builder.append(text, 0, start).append(translated)
-                        .append(text, start + content.length(), text.length()).append(suffix));
+    private Task<String> translateText(Job job, Engine translator, String text) {
+        Matcher matcher = PROTECTED.matcher(text);
+        java.util.List<int[]> spans = new java.util.ArrayList<>();
+        int start = 0;
+        while (matcher.find()) {
+            plan(spans, text, start, matcher.start());
+            start = matcher.end();
+        }
+        plan(spans, text, start, text.length());
+        job.total = spans.size();
+        job.update.run();
+        StringBuilder output = new StringBuilder();
+        Task<Void> chain = Tasks.forResult(null);
+        int cursor = 0;
+        for (int i = 0; i < spans.size(); i++) {
+            int[] span = spans.get(i);
+            String prefix = text.substring(cursor, span[0]);
+            String first = text.substring(span[0], span[1]);
+            int[] next = i + 1 < spans.size() ? spans.get(i + 1) : null;
+            String gap = next == null ? "" : text.substring(span[1], next[0]);
+            String second = next == null ? "" : text.substring(next[0], next[1]);
+            boolean pair = TelegramTranslationText.pair(first, gap, second);
+            if (pair) i++;
+            cursor = pair ? next[1] : span[1];
+            int end = cursor;
+            chain = chain.onSuccessTask(ignored -> {
+                if (job.cancelled) return Tasks.forCanceled();
+                long began = android.os.SystemClock.elapsedRealtime();
+                Task<String> task = pair && job.batchEnabled
+                        ? translatePair(job, translator, first, gap, second)
+                        : translateSeparate(job, translator, first, gap, pair ? second : "");
+                return task.onSuccessTask(value -> {
+                    if (job.cancelled) return Tasks.forCanceled();
+                    output.append(prefix).append(value);
+                    job.done += pair ? 2 : 1;
+                    job.preview = output.toString();
+                    job.offset = end;
+                    job.log("segment", began);
+                    job.update.run();
+                    return Tasks.<Void>forResult(null);
+                });
             });
+        }
+        String tail = text.substring(cursor);
+        return chain.onSuccessTask(ignored -> Tasks.forResult(output.append(tail).toString()));
+    }
+
+    private Task<String> translatePair(Job job, Engine translator, String first, String gap, String second) {
+        return translator.translate(first + " " + second).continueWithTask(result -> {
+            if (job.cancelled) return Tasks.forCanceled();
+            if (TelegramTranslationText.memoryError(result.getException())) return Tasks.forException(result.getException());
+            String value = result.isSuccessful() ? TelegramTranslationText.restorePair(result.getResult(), gap) : null;
+            if (value != null) {
+                job.succeeded = true;
+                return Tasks.forResult(value);
+            }
+            job.batchEnabled = false;
+            return translateSeparate(job, translator, first, gap, second);
         });
+    }
+
+    private Task<String> translateSeparate(Job job, Engine translator, String first, String gap, String second) {
+        Task<String> left = fragment(job, translator, first, 0);
+        if (second.isEmpty()) return left;
+        return left.onSuccessTask(a -> fragment(job, translator, second, 0)
+                .onSuccessTask(b -> Tasks.forResult(a + gap + b)));
+    }
+
+    private Task<String> fragment(Job job, Engine translator, String text, int depth) {
+        if (job.cancelled) return Tasks.forCanceled();
+        int boundary = TelegramTranslationText.boundary(text, depth);
+        if (text.length() > 240 && boundary > 0) return split(job, translator, text, boundary, depth);
+        return translator.translate(text).continueWithTask(result -> {
+            if (job.cancelled) return Tasks.forCanceled();
+            if (result.isSuccessful() && !result.getResult().trim().isEmpty()) {
+                job.succeeded = true;
+                return Tasks.forResult(result.getResult());
+            }
+            job.failure = result.getException();
+            if (job.fallback != null && job.fallback.skipPrimary && job.fallback.missing) return Tasks.forException(job.failure);
+            if (TelegramTranslationText.memoryError(job.failure)) return Tasks.forException(job.failure);
+            if (boundary > 0 && depth == 0 && job.retries < 1) {
+                job.retries++;
+                return split(job, translator, text, boundary, depth);
+            }
+            job.partial = true;
+            return Tasks.forResult(text);
+        });
+    }
+
+    private Task<String> split(Job job, Engine translator, String text, int at, int depth) {
+        String left = text.substring(0, at).trim();
+        String right = text.substring(at).trim();
+        return fragment(job, translator, left, depth + 1).onSuccessTask(first ->
+                fragment(job, translator, right, depth + 1).onSuccessTask(second ->
+                        Tasks.forResult(first + " " + second)));
     }
 
     static String fingerprint(String text) {
@@ -164,7 +414,7 @@ final class TelegramPostTranslation {
     void close() {
         closed = true;
         if (identifier != null) identifier.close();
-        for (M2mTranslation translator : active) translator.close();
-        active.clear();
+        reset(false);
+        worker.shutdown();
     }
 }

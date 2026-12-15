@@ -2583,7 +2583,12 @@ public final class MainActivity extends ComponentActivity {
             return;
         }
         if (request == DocumentRequest.IMPORT_M2M_MODEL || request == DocumentRequest.IMPORT_M2M_LARGE_MODEL) {
-            if (result != RESULT_OK || data == null || session.busy) return;
+            M2mModelStore model = request == DocumentRequest.IMPORT_M2M_LARGE_MODEL
+                    ? work.models.m2mLarge : work.models.m2m;
+            if (result != RESULT_OK || data == null || session.busy) {
+                if (!work.models.m2mInstall(model).active) work.models.m2mInstall(model).publish();
+                return;
+            }
             List<Uri> files = new ArrayList<>();
             android.content.ClipData clip = data.getClipData();
             if (clip != null) {
@@ -2594,8 +2599,7 @@ public final class MainActivity extends ComponentActivity {
             } else if (data.getData() != null) {
                 files.add(data.getData());
             }
-            M2mModelStore model = request == DocumentRequest.IMPORT_M2M_LARGE_MODEL
-                    ? work.models.m2mLarge : work.models.m2m;
+            if (files.isEmpty() && !work.models.m2mInstall(model).active) work.models.m2mInstall(model).publish();
             work.models.importM2mFiles(model, getContentResolver(), files);
             return;
         }
@@ -2983,7 +2987,9 @@ public final class MainActivity extends ComponentActivity {
             original.setError(ui("review.different_languages"));
             return;
         }
-        if (!work.models.m2m.installed() || work.models.m2mInstall(work.models.m2m).active) {
+        boolean available = work.models.readyForTranslation(work.models.m2m);
+        boolean allowBackup = TranslationFallback.enabled(this, sourceCode, session.targetLanguage);
+        if (!available && !allowBackup) {
             original.setError(ui("review.m2m_requirements"));
             return;
         }
@@ -3000,34 +3006,39 @@ public final class MainActivity extends ComponentActivity {
                 .setTitle(ui("transcript.make_suggestion")).setMessage(ui("transcript.m2m_translating"))
                 .setNegativeButton(ui("common.stop"), null).create();
         long startedAt = android.os.SystemClock.elapsedRealtime();
+        TranslationFallback backup = allowBackup ? new TranslationFallback(this, sourceCode, target) : null;
         boolean[] ready = {false};
         Runnable clock = new Runnable() {
             @Override public void run() {
                 if (!progress.isShowing() || destroyed) return;
                 long elapsed = android.os.SystemClock.elapsedRealtime() - startedAt;
-                if (elapsed >= 120_000) {
+                if (elapsed >= (allowBackup ? 280_000 : 120_000)) {
                     progress.dismiss();
                     translation.setError(ui("review.m2m_timeout"));
                     return;
                 }
-                progress.setMessage((ready[0] ? ui("review.generating_one") : ui("models.opening"))
-                        + "\nM2M100 INT8 · " + TranscriptParser.formatTime(cue.startMs)
+                progress.setMessage((backup != null && backup.lastMl ? ui("ml.running")
+                        : (ready[0] ? ui("review.generating_one") : ui("models.opening")) + "\nM2M100 INT8") + " · " + TranscriptParser.formatTime(cue.startMs)
                         + "\n" + ui("review.run_elapsed", "time", improvementDuration(elapsed)));
                 main.postDelayed(this, 1000);
             }
         };
         progress.setOnDismissListener(window -> {
             main.removeCallbacks(clock);
+            if (backup != null) backup.close();
             engine.close();
             if (inlineImprovementDialog == progress) inlineImprovementDialog = null;
         });
         inlineImprovementDialog = progress;
         showSheet(progress);
         clock.run();
-        engine.prepare().onSuccessTask(ignored -> {
+        java.util.function.Supplier<com.google.android.gms.tasks.Task<String>> generate =
+                () -> engine.prepare().onSuccessTask(ignored -> {
                     ready[0] = true;
                     return engine.translate(sourceCode, target, input);
-                })
+                });
+        if (backup != null) backup.skipPrimary = !available;
+        (backup == null ? generate.get() : backup.translate(input, generate, engine::close))
                 .addOnCompleteListener(task -> {
                     if (!progress.isShowing()) return;
                     progress.dismiss();
@@ -3035,7 +3046,7 @@ public final class MainActivity extends ComponentActivity {
                             || version != session.transcriptVersion()) return;
                     String result = task.isSuccessful() ? task.getResult() : null;
                     if (result == null || result.trim().isEmpty()) {
-                        translation.setError(ui("review.no_m2m_suggestion"));
+                        translation.setError(ui(backup != null && backup.missing ? "ml.missing" : "review.no_m2m_suggestion"));
                         return;
                     }
                     String proposed = TranscriptImprovements.improveText(result, target, rules);
@@ -3173,14 +3184,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void whisperMenu(View anchor, ModelListRow row, WhisperModel model) {
         PlayerPopupMenu popup = new PlayerPopupMenu(anchor, settings);
-        if (!preferredModel(model.id)) {
-            addModelMenuItem(popup, ui("models.set_default"), android.R.drawable.ic_menu_set_as,
-                    PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
-                saveDefault(Task.DETECTION, model.id);
-                renderModels();
-                return true;
-            });
-        }
+        defaultMenu(popup, model.id, Task.DETECTION);
         modelInfo(popup, row);
         addModelMenuItem(popup, ui("models.export"), android.R.drawable.ic_menu_save,
                 PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
@@ -3240,6 +3244,65 @@ public final class MainActivity extends ComponentActivity {
                 menu.setOnClickListener(anchor -> whisperMenu(anchor, row, model));
             }
         }
+    }
+
+    // Keep the request scoped to its original video, track and language while the system downloads.
+    void requestVosk(String language, java.util.function.BooleanSupplier current,
+                     java.util.function.Consumer<String> ready) {
+        requestVosk(language, current, ready, () -> {});
+    }
+
+    void requestVosk(String language, java.util.function.BooleanSupplier current,
+                     java.util.function.Consumer<String> ready, Runnable transferChanged) {
+        if (destroyed || isFinishing() || !current.getAsBoolean()) return;
+        OfflineModels models = work.models;
+        List<String> installed = models.vosk.availableModelKeys(language);
+        if (!installed.isEmpty()) {
+            ready.accept(installed.get(0));
+            return;
+        }
+        String key = VoskModelStore.downloadKey(language);
+        if (key == null) {
+            Toast.makeText(this, ui("models.recognition_missing"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        String transfer = "vosk:" + key;
+        Runnable follow = new Runnable() {
+            @Override public void run() {
+                if (destroyed || isFinishing() || !current.getAsBoolean()) return;
+                if (key.equals(models.voskDownloadLanguage)
+                        || (transfer.equals(models.downloads.model()) && models.downloads.active())) {
+                    main.postDelayed(this, 750);
+                    return;
+                }
+                if (models.vosk.availableModelKeys(language).contains(key) && models.vosk.loadError(key) == null) {
+                    ready.accept(key);
+                } else {
+                    transferChanged.run();
+                    Toast.makeText(MainActivity.this, ui("models.download_error"), Toast.LENGTH_LONG).show();
+                }
+            }
+        };
+        if (transfer.equals(models.downloads.model()) && models.downloads.active()) {
+            transferChanged.run();
+            follow.run();
+            return;
+        }
+        new PlayerAppearance.DialogBuilder(this, settings)
+                .setTitle(ui("models.recognition_download"))
+                .setMessage(ui("telegram.vosk_confirm", "language", languageName(language),
+                        "model", VoskModelStore.downloadPackage(key)))
+                .setNegativeButton(ui("common.cancel"), null)
+                .setPositiveButton(ui("models.download"), (dialog, which) -> {
+                    if (destroyed || !current.getAsBoolean()) return;
+                    if (models.downloads.active() || OfflineModels.pending(models.recognition)) {
+                        Toast.makeText(this, ui("task.asr_model_busy"), Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    models.downloadRecognition(key);
+                    transferChanged.run();
+                    main.post(follow);
+                }).show();
     }
 
     private void chooseTrack() {
@@ -3307,10 +3370,18 @@ public final class MainActivity extends ComponentActivity {
                     if (keys.isEmpty()) {
                         status.setText(ui("lid.status", "language", languageName(code),
                                 "status", ui("models.recognition_missing")));
-                        if (speechLanguages.contains(code)) language.setSelection(speechLanguages.indexOf(code));
-                        else compactButton(modelOptions, ui("models.recognition_download"), () -> {
+                        int request = openRequest;
+                        requestVosk(code, () -> request == openRequest && dialog.isShowing()
+                                && language.getSelectedItemPosition() == 0
+                                && track.getSelectedItemPosition() == tracks.indexOf(audio)
+                                && code.equals(detectedLanguage(key)), installed -> {
+                            if (session.busy) return;
                             dialog.dismiss();
-                            showModels(ModelTab.RECOGNITION, () -> chooseTrack(videoOnly));
+                            if (!videoOnly) {
+                                settings.sourceLanguage = "auto";
+                                settings.save(this);
+                            }
+                            session.generate(audio, code, installed);
                         });
                         return;
                     }
@@ -3355,14 +3426,28 @@ public final class MainActivity extends ComponentActivity {
             generate.setEnabled(!modelKeys.isEmpty());
             if (modelKeys.isEmpty()) {
                 processingLabel(modelOptions, ui("models.recognition_missing"));
-                compactButton(modelOptions, ui("models.recognition_download"), () -> {
-                    dialog.dismiss();
-                    showModels(ModelTab.RECOGNITION, () -> chooseTrack(videoOnly));
-                    if (VoskModelStore.CATALOG_LANGUAGES.contains(selected)) {
-                        confirmVoskInstall(large == null ? selected : large, null, null, -1);
-                    } else {
-                        showAddVoskModel();
-                    }
+                if (VoskModelStore.downloadKey(selected) == null) {
+                    compactButton(modelOptions, ui("models.manage"), () -> {
+                        dialog.dismiss();
+                        showModels(ModelTab.RECOGNITION, () -> chooseTrack(videoOnly));
+                    });
+                    return;
+                }
+                generate.setEnabled(true);
+                generate.setOnClickListener(view -> {
+                    int request = openRequest;
+                    int index = track.getSelectedItemPosition();
+                    requestVosk(selected, () -> request == openRequest && dialog.isShowing()
+                            && index == track.getSelectedItemPosition()
+                            && language.getSelectedItemPosition() == speechLanguages.indexOf(selected), installed -> {
+                        if (session.busy) return;
+                        if (!videoOnly) {
+                            settings.sourceLanguage = selected;
+                            settings.save(this);
+                        }
+                        dialog.dismiss();
+                        session.generate(tracks.get(index), selected, installed);
+                    });
                 });
                 return;
             }
@@ -5414,6 +5499,13 @@ public final class MainActivity extends ComponentActivity {
         }
     }
 
+    void showTelegramModels(boolean recognition, Runnable resume) {
+        showModels(recognition ? ModelTab.RECOGNITION : ModelTab.TRANSLATION, () -> {
+            closeSettings();
+            resume.run();
+        });
+    }
+
     private void showModels() {
         showModels(ModelTab.DEFAULTS, null);
     }
@@ -5594,6 +5686,7 @@ public final class MainActivity extends ComponentActivity {
         switch (task) {
             case DETECTION:
             case TRANSCRIPT:
+            case TELEGRAM_ASR:
             case SPEECH: return ModelTab.RECOGNITION;
             case ORIGINAL:
             case TRANSLATED: return ModelTab.IMPROVEMENT;
@@ -6467,6 +6560,49 @@ public final class MainActivity extends ComponentActivity {
             hasRow = true;
         }
         if (!hasRow) modelText(ui("models.empty_hint"), false);
+        modelHeader("ML Kit", !session.busy, this::showMlPacks);
+        modelText(ui("ml.manage"), false);
+    }
+
+    void showMlPacks() {
+        com.google.mlkit.common.model.RemoteModelManager manager =
+                com.google.mlkit.common.model.RemoteModelManager.getInstance();
+        manager.getDownloadedModels(com.google.mlkit.nl.translate.TranslateRemoteModel.class)
+                .addOnCompleteListener(this, task -> {
+                    if (destroyed) return;
+                    if (!task.isSuccessful()) {
+                        Toast.makeText(this, ui("ml.error"), Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    java.util.Set<String> installed = new java.util.HashSet<>();
+                    for (com.google.mlkit.nl.translate.TranslateRemoteModel model : task.getResult())
+                        installed.add(model.getLanguage());
+                    List<String> codes = new ArrayList<>(com.google.mlkit.nl.translate.TranslateLanguage.getAllLanguages());
+                    codes.remove("en");
+                    codes.sort(java.util.Comparator.comparing((String code) -> !installed.contains(code))
+                            .thenComparing(this::languageName));
+                    String[] labels = codes.stream().map(code -> languageName(code) + " (" + code + ")"
+                            + (installed.contains(code) ? " · " + ui("models.installed") : "")).toArray(String[]::new);
+                    showSheet(new PlayerAppearance.DialogBuilder(this, settings).setTitle("ML Kit")
+                            .setItems(labels, (dialog, index) -> {
+                                String code = codes.get(index);
+                                boolean remove = installed.contains(code);
+                                String action = ui(remove ? "models.delete" : "models.download");
+                                showSheet(new PlayerAppearance.DialogBuilder(this, settings)
+                                        .setTitle(action + " · ML Kit").setMessage(languageName(code))
+                                        .setNegativeButton(ui("common.cancel"), null)
+                                        .setPositiveButton(action, (window, which) -> {
+                                            com.google.mlkit.nl.translate.TranslateRemoteModel pack =
+                                                    new com.google.mlkit.nl.translate.TranslateRemoteModel.Builder(code).build();
+                                            Toast.makeText(this, action + " · " + code, Toast.LENGTH_SHORT).show();
+                                            (remove ? manager.deleteDownloadedModel(pack) : manager.download(pack,
+                                                    new com.google.mlkit.common.model.DownloadConditions.Builder().build()))
+                                                    .addOnCompleteListener(this, done -> Toast.makeText(this,
+                                                            done.isSuccessful() ? "ML Kit · " + code + " ✓" : ui("ml.error"),
+                                                            Toast.LENGTH_LONG).show());
+                                        }));
+                            }).setNegativeButton(ui("common.close"), null));
+                });
     }
 
     private boolean isM2mInstallBlocked(OfflineModels models, M2mModelStore model) {
@@ -6497,6 +6633,10 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void showAddM2mModel(OfflineModels models, M2mModelStore model) {
+        showAddM2mModel(models, model, () -> {});
+    }
+
+    void showAddM2mModel(OfflineModels models, M2mModelStore model, Runnable onInstall) {
         if (model.installed()) {
             confirmM2mReinstall(models, model);
             return;
@@ -6514,9 +6654,15 @@ public final class MainActivity extends ComponentActivity {
                         Toast.makeText(this, ui("models.installed"), Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    if (index == 0) models.toggleM2mDownload(model);
-                    else if (index == 1) pickM2mFiles(models, model);
-                    else confirmPartialModelDelete(partialBytes, () -> models.deleteM2mModel(model, true));
+                    if (index == 0) {
+                        models.toggleM2mDownload(model);
+                        if (model.id.equals(models.downloads.model()) && models.downloads.active()) onInstall.run();
+                        else Toast.makeText(this, ui("models.named_download_failed", "name", model.name),
+                                Toast.LENGTH_LONG).show();
+                    } else if (index == 1) {
+                        onInstall.run();
+                        pickM2mFiles(models, model);
+                    } else confirmPartialModelDelete(partialBytes, () -> models.deleteM2mModel(model, true));
                 })
                 .setNegativeButton(ui("common.cancel"), null).show();
     }
@@ -6780,7 +6926,7 @@ public final class MainActivity extends ComponentActivity {
         menu.setOnClickListener(anchor -> {
             PlayerPopupMenu popup = new PlayerPopupMenu(anchor, settings);
             if (recognition && (downloaded || bundled) && loadError == null)
-                defaultMenu(popup, language, Task.TRANSCRIPT, Task.SPEECH);
+                defaultMenu(popup, language, Task.TRANSCRIPT, Task.SPEECH, Task.TELEGRAM_ASR);
             if (recognition) {
                 addModelMenuItem(popup, ui("models.browse_catalog"), android.R.drawable.ic_menu_search,
                         PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
@@ -7365,6 +7511,17 @@ public final class MainActivity extends ComponentActivity {
         addLabel(form, ui("settings.for_transcript"));
         Spinner target = languages(form, ui("settings.translate_into"), codes, settings.targetLanguage);
         styleLanguagePicker(target);
+        android.content.SharedPreferences ml = TranslationFallback.prefs(this);
+        android.widget.CheckBox backup = new android.widget.CheckBox(this);
+        backup.setText(ui("ml.enable"));
+        backup.setChecked(ml.getBoolean("mlFallback", true));
+        form.addView(backup);
+        android.widget.CheckBox download = new android.widget.CheckBox(this);
+        download.setText(ui("ml.auto"));
+        download.setChecked(ml.getBoolean("mlAutoDownload", false));
+        download.setEnabled(backup.isChecked());
+        backup.setOnCheckedChangeListener((button, checked) -> download.setEnabled(checked));
+        form.addView(download);
 
         settingsHeading(form, ui("player.subtitles"));
         List<String> sizes = Arrays.asList("12 sp", "14 sp", "16 sp", "18 sp", "20 sp", "22 sp", "24 sp");
@@ -7425,6 +7582,8 @@ public final class MainActivity extends ComponentActivity {
 
         Button save = settingsEditor(ui("settings.subtitles"), form, () -> {
             String previousTarget = settings.targetLanguage;
+            ml.edit().putBoolean("mlFallback", backup.isChecked())
+                    .putBoolean("mlAutoDownload", download.isChecked()).apply();
             settings.sourceLanguage = speechLanguages.get(source.getSelectedItemPosition());
             settings.targetLanguage = codes.get(target.getSelectedItemPosition());
             settings.subtitleSize = 12 + 2 * size.getSelectedItemPosition();
@@ -7458,6 +7617,8 @@ public final class MainActivity extends ComponentActivity {
                 || color.getSelectedItemPosition() != settings.subtitleColor.ordinal()
                 || background.getSelectedItemPosition() != settings.subtitleBackground.ordinal()
                 || opacity.getProgress() * opacityStep != settings.subtitleOpacity
+                || backup.isChecked() != ml.getBoolean("mlFallback", true)
+                || download.isChecked() != ml.getBoolean("mlAutoDownload", false)
                 || automatic.isChecked() != settings.automaticCaptionBuffer
                 || (memoryMode.getSelectedItemPosition() == 0) != settings.conserveStreamingMemory
                 || seconds.get(prebuffer.getSelectedItemPosition()) != settings.captionPrebufferSeconds;
@@ -10705,6 +10866,10 @@ public final class MainActivity extends ComponentActivity {
             session.captionBuffer.update(bufferStart, duration, aheadMs, track == null ? -1 : track.index,
                     captionSourceLanguage(track),
                     settings.targetLanguage, needsSource, needsTranslation);
+            if ((buffering || waitingForCaptionBuffer) && (needsSource || needsTranslation)
+                    && "player.buffer_asr_missing".equals(session.captionBuffer.recognitionIssueAt(bufferStart))) {
+                offerPlaybackVosk(false);
+            }
         } else if (preparing || ready) {
             session.captionBuffer.prioritize();
             bufferedSpeech.stopPreparing();
@@ -10922,8 +11087,32 @@ public final class MainActivity extends ComponentActivity {
                 || "player.buffer_translation_missing".equals(captionBufferIssue) || captionBufferVoiceIssue;
     }
 
+    private String offeredRecognition;
+
+    private void offerPlaybackVosk(boolean explicit) {
+        VideoSession.AudioTrack track = bufferedAudioTrack();
+        if (track == null || !started || session.busy || settingsScreen != null || (!explicit && !hasWindowFocus())) return;
+        String language = session.sourceLanguage == null ? captionSourceLanguage(track) : session.sourceLanguage;
+        if (VoskModelStore.downloadKey(language) == null) {
+            if (explicit) showModels(ModelTab.RECOGNITION, null);
+            return;
+        }
+        String id = openRequest + "/" + track.index + "/" + language;
+        if (!explicit && id.equals(offeredRecognition)) return;
+        offeredRecognition = id;
+        int request = openRequest;
+        requestVosk(language, () -> request == openRequest && hasVideo && bufferedAudioTrack() == track
+                && language.equals(session.sourceLanguage == null ? captionSourceLanguage(track) : session.sourceLanguage),
+                installed -> {
+                    session.captionBuffer.retry();
+                    sync();
+                });
+    }
+
     private void handleCaptionBufferIssue() {
-        if ("player.buffer_translation_missing".equals(captionBufferIssue)) {
+        if ("player.buffer_asr_missing".equals(captionBufferIssue)) {
+            offerPlaybackVosk(true);
+        } else if ("player.buffer_translation_missing".equals(captionBufferIssue)) {
             String source = session.sourceLanguage == null ? settings.sourceLanguage : session.sourceLanguage;
             String target = session.targetLanguage == null ? settings.targetLanguage : session.targetLanguage;
             M2mModelStore model = PlaybackCaptionBuffer.playbackM2mModel(work.models, source, target);
@@ -11017,10 +11206,21 @@ public final class MainActivity extends ComponentActivity {
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (!destroyed && session != null && level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+        if (destroyed) return;
+        boolean hidden = level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN;
+        if (telegramContent != null && (hidden || isSystemMemoryLow())) telegramContent.trimMemory();
+        if (hidden && session != null) {
             session.captionBuffer.releaseIdleTranslation();
             session.captionBuffer.releaseIdleRecognition();
         }
+    }
+
+    boolean isSystemMemoryLow() {
+        android.app.ActivityManager manager = getSystemService(android.app.ActivityManager.class);
+        if (manager == null) return false;
+        android.app.ActivityManager.MemoryInfo info = new android.app.ActivityManager.MemoryInfo();
+        manager.getMemoryInfo(info);
+        return info.lowMemory;
     }
 
     private final Runnable releaseIdleRecognition = () -> {

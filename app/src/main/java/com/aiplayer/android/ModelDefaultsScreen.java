@@ -44,6 +44,9 @@ final class ModelDefaultsScreen {
         for (M2mModelStore model : List.of(models.m2m, models.m2mLarge)) {
             if (ContextModelStore.supported() && models.readyForTranslation(model)) posts.add(model.id);
         }
+        List<String> telegram = new ArrayList<>(List.of(ModelPreferences.AUTO));
+        telegram.addAll(models.vosk.availableModelKeys(source));
+        defaultPicker(modelForm, Task.TELEGRAM_ASR, telegram);
         defaultPicker(modelForm, Task.TELEGRAM, posts);
         activity.compactButton(modelForm, activity.ui("settings.restore_defaults"), () -> {
             models.defaults.reset();

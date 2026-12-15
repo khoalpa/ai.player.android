@@ -11,7 +11,8 @@ final class ModelPreferences {
     enum Task {
         DETECTION("lid.task"), TRANSCRIPT("transcript.create"), SENTENCE("transcript.translate_transcript"),
         ORIGINAL("transcript.improve_original"), TRANSLATED("transcript.improve_translation"),
-        SPEECH("models.play_speech"), CAPTIONS("models.play_translation"), TELEGRAM("models.post_translation");
+        SPEECH("models.play_speech"), CAPTIONS("models.play_translation"), TELEGRAM_ASR("telegram.asr_task"),
+        TELEGRAM("models.post_translation");
 
         final String label;
         Task(String label) { this.label = label; }
@@ -28,7 +29,7 @@ final class ModelPreferences {
 
     String get(Task task) {
         String id = preferences.getString(task.name(), AUTO);
-        if (ML.equals(id) || ((task == Task.TRANSCRIPT || task == Task.SPEECH) && isLegacySpeech(id))) {
+        if ((task == Task.TELEGRAM_ASR && WhisperModel.from(id) != null) || ML.equals(id) || ((task == Task.TRANSCRIPT || task == Task.SPEECH) && isLegacySpeech(id))) {
             preferences.edit().putString(task.name(), AUTO).apply();
             return AUTO;
         }

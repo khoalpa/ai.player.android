@@ -26,6 +26,12 @@ final class OfflineModels {
     private final M2mInstall largeInstall = new M2mInstall();
 
     static final class M2mInstall {
+        final java.util.Set<Runnable> observers = new java.util.HashSet<>();
+
+        void publish() {
+            for (Runnable observer : new java.util.ArrayList<>(observers)) observer.run();
+        }
+
         boolean active;
         long bytes;
         long total = -1;
@@ -127,6 +133,7 @@ final class OfflineModels {
         install.error = null;
         install.bytes = 0;
         install.total = -1;
+        install.publish();
         changed.run();
         new Thread(() -> {
             String failure = null;
@@ -134,6 +141,7 @@ final class OfflineModels {
                 ContextModelStore.Progress progress = (bytes, total) -> main.post(() -> {
                     install.bytes = bytes;
                     install.total = total;
+                    install.publish();
                     changed.run();
                 });
                 if (files == null) model.install(network, () -> install.cancelled, progress);
@@ -148,6 +156,7 @@ final class OfflineModels {
             main.post(() -> {
                 install.error = install.cancelled ? null : result;
                 install.active = false;
+                install.publish();
                 changed.run();
             });
         }, model.id + "-download").start();
@@ -373,7 +382,11 @@ final class OfflineModels {
         }));
     }
 
-    void downloadChanged() { changed.run(); }
+    void downloadChanged() {
+        standardInstall.publish();
+        largeInstall.publish();
+        changed.run();
+    }
 
     private M2mModelStore m2mDownload(String key) {
         return m2mLarge.id.equals(key) ? m2mLarge : m2m;
