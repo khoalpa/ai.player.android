@@ -102,7 +102,7 @@ final class TranslationFallback {
                 });
     }
 
-    private Task<String> backup(String text) {
+    Task<String> backup(String text) {
         lastMl = true;
         changed.run();
         if (client == null) {

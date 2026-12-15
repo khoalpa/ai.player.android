@@ -89,7 +89,7 @@ import androidx.media3.ui.PlayerView;
 public final class MainActivity extends ComponentActivity {
     private enum DocumentRequest {
         OPEN_VIDEO, OPEN_SUBTITLES, EXPORT_TRANSCRIPT, EXPORT_MODEL, IMPORT_M2M_MODEL, IMPORT_VOSK_MODEL, IMPORT_WHISPER,
-        IMPORT_M2M_LARGE_MODEL, IMPORT_QWEN_LIGHT, IMPORT_QWEN, IMPORT_MANUAL_TRANSLATION,
+        IMPORT_M2M_LARGE_MODEL, IMPORT_TRANSLATEGEMMA, IMPORT_HY_MT, IMPORT_QWEN_LIGHT, IMPORT_QWEN, IMPORT_MANUAL_TRANSLATION,
         IMPORT_INTERFACE_LANGUAGE, EXPORT_INTERFACE_LANGUAGE, EXPORT_ONLINE_VIDEO
     }
 
@@ -105,6 +105,8 @@ public final class MainActivity extends ComponentActivity {
     private final ActivityResultLauncher<Intent> whisperPicker = documentLauncher(DocumentRequest.IMPORT_WHISPER);
     private final ActivityResultLauncher<Intent> voskPicker = documentLauncher(DocumentRequest.IMPORT_VOSK_MODEL);
     private final ActivityResultLauncher<Intent> m2mLargePicker = documentLauncher(DocumentRequest.IMPORT_M2M_LARGE_MODEL);
+    private final ActivityResultLauncher<Intent> gemmaPicker = documentLauncher(DocumentRequest.IMPORT_TRANSLATEGEMMA);
+    private final ActivityResultLauncher<Intent> hyPicker = documentLauncher(DocumentRequest.IMPORT_HY_MT);
     private final ActivityResultLauncher<Intent> qwenLightPicker = documentLauncher(DocumentRequest.IMPORT_QWEN_LIGHT);
     private final ActivityResultLauncher<Intent> qwenPicker = documentLauncher(DocumentRequest.IMPORT_QWEN);
     private final ActivityResultLauncher<Intent> manualTranslationPicker =
@@ -2454,8 +2456,7 @@ public final class MainActivity extends ComponentActivity {
         if (detector != null) return detector.export(this);
         if ("qwen-light".equals(model)) return work.models.contextModel(true).exportModel();
         if ("qwen".equals(model)) return work.models.contextModel(false).exportModel();
-        if (work.models.m2m.id.equals(model)) return work.models.m2m.exportModel();
-        if (work.models.m2mLarge.id.equals(model)) return work.models.m2mLarge.exportModel();
+        if (work.models.translationModel(model) != null) return work.models.translationModel(model).exportModel();
         return work.models.vosk.exportModel(model);
     }
 
@@ -2582,9 +2583,11 @@ public final class MainActivity extends ComponentActivity {
             }
             return;
         }
-        if (request == DocumentRequest.IMPORT_M2M_MODEL || request == DocumentRequest.IMPORT_M2M_LARGE_MODEL) {
-            M2mModelStore model = request == DocumentRequest.IMPORT_M2M_LARGE_MODEL
-                    ? work.models.m2mLarge : work.models.m2m;
+        if (request == DocumentRequest.IMPORT_M2M_MODEL || request == DocumentRequest.IMPORT_M2M_LARGE_MODEL
+                || request == DocumentRequest.IMPORT_TRANSLATEGEMMA || request == DocumentRequest.IMPORT_HY_MT) {
+            M2mModelStore model = request == DocumentRequest.IMPORT_TRANSLATEGEMMA ? work.models.gemma
+                    : request == DocumentRequest.IMPORT_HY_MT ? work.models.hy
+                    : request == DocumentRequest.IMPORT_M2M_LARGE_MODEL ? work.models.m2mLarge : work.models.m2m;
             if (result != RESULT_OK || data == null || session.busy) {
                 if (!work.models.m2mInstall(model).active) work.models.m2mInstall(model).publish();
                 return;
@@ -5697,8 +5700,7 @@ public final class MainActivity extends ComponentActivity {
     private long modelBytes(String id) {
         WhisperModel detector = WhisperModel.from(id);
         if (detector != null) return detector.file(this).length();
-        if (id.equals(work.models.m2m.id)) return work.models.m2m.installedBytes();
-        if (id.equals(work.models.m2mLarge.id)) return work.models.m2mLarge.installedBytes();
+        if (work.models.translationModel(id) != null) return work.models.translationModel(id).installedBytes();
         if (id.equals(ModelPreferences.LIGHT) || id.equals(ModelPreferences.STANDARD))
             return work.models.contextModel(id.equals(ModelPreferences.LIGHT)).file.length();
         return work.models.vosk.installedBytes(id);
@@ -5852,8 +5854,7 @@ public final class MainActivity extends ComponentActivity {
         WhisperModel detector = WhisperModel.from(key);
         if (detector != null) return detector.title;
         if (key.isEmpty()) return ui("common.auto");
-        if (key.equals(work.models.m2m.id)) return work.models.m2m.name;
-        if (key.equals(work.models.m2mLarge.id)) return work.models.m2mLarge.name;
+        if (work.models.translationModel(key) != null) return work.models.translationModel(key).name;
         if (key.equals(ModelPreferences.LIGHT)) return work.models.contextModel(true).name;
         if (key.equals(ModelPreferences.STANDARD)) return work.models.contextModel(false).name;
         return languageName(VoskModelStore.speechLanguage(key)) + " · " + voskVariant(key);
@@ -6423,6 +6424,8 @@ public final class MainActivity extends ComponentActivity {
         long partialBytes = install.active ? 0 : model.partialBytes();
         long bytes = installed ? model.installedBytes() : -1;
         String status = installed ? ui("models.added_ready") : ui("models.not_downloaded_size", "size", model.downloadSize);
+        if (installed && model.catalog != null)
+            status = ui(model.loading ? "telegram.model_loading" : model.loaded ? "models.added_ready" : "telegram.model_unloaded");
         PlayerAppearance.StatusIcon icon = installed ? PlayerAppearance.StatusIcon.SUCCESS
                 : PlayerAppearance.StatusIcon.WARNING;
         if (!supported) {
@@ -6443,7 +6446,7 @@ public final class MainActivity extends ComponentActivity {
             icon = PlayerAppearance.StatusIcon.ERROR;
         }
         if (partialBytes > 0) status += "\n" + ui("models.partial_size", "size", storageSize(partialBytes));
-        ModelListRow row = modelRowDetails(model.name, status, model.id, bytes, icon, "M2M100", null, false);
+        ModelListRow row = modelRowDetails(model.name, status, model.id, bytes, icon, model.family(), null, false);
         if (install.active) row.progress(models.downloadPercent(model.id));
         if (!supported && partialBytes == 0) return;
         addModelStorageShortcut(install.error);
@@ -6524,9 +6527,10 @@ public final class MainActivity extends ComponentActivity {
     private void pickM2mFiles(OfflineModels models, M2mModelStore model) {
         OfflineModels.M2mInstall install = models.m2mInstall(model);
         if (session.busy || install.active) return;
-        (model.large ? m2mLargePicker : m2mPicker).launch(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+        (model == models.gemma ? gemmaPicker : model == models.hy ? hyPicker
+                : model.large ? m2mLargePicker : m2mPicker).launch(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true));
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, model.catalog == null));
     }
 
     private void renderTranslationModels(OfflineModels models, String source) {
@@ -6537,6 +6541,8 @@ public final class MainActivity extends ComponentActivity {
                 : !M2mModelStore.supportsPair(source, target) ? ui("models.m2m_pair_unsupported")
                 : ui("models.direct");
         modelText(pair + " · " + status, false);
+        renderGgufTranslation(models, models.gemma);
+        renderGgufTranslation(models, models.hy);
         List<M2mModelStore> entries = new ArrayList<>(List.of(models.m2m, models.m2mLarge));
         modelHeader("M2M100", !session.busy, () -> {
             LinearLayout list = form();
@@ -6562,6 +6568,29 @@ public final class MainActivity extends ComponentActivity {
         if (!hasRow) modelText(ui("models.empty_hint"), false);
         modelHeader("ML Kit", !session.busy, this::showMlPacks);
         modelText(ui("ml.manage"), false);
+        LinearLayout mlRow = new LinearLayout(this);
+        modelForm.addView(mlRow);
+        Button mlMenu = iconButton(mlRow, R.drawable.ic_control_more, ui("models.actions", "name", "ML Kit"), false, null);
+        mlMenu.setOnClickListener(anchor -> {
+            PlayerPopupMenu popup = new PlayerPopupMenu(anchor, settings);
+            defaultMenu(popup, ModelPreferences.ML, Task.SENTENCE, Task.CAPTIONS, Task.TELEGRAM);
+            popup.show();
+        });
+    }
+
+    private void renderGgufTranslation(OfflineModels models, M2mModelStore model) {
+        modelHeader(model.family(), !session.busy, () -> {
+            LinearLayout list = form();
+            AlertDialog dialog = sheet(ui("models.pack_title", "name", model.family()), list)
+                    .setNegativeButton(ui("common.close"), null).create();
+            catalogRow(list, dialog, model.name, model.downloadSize, false, model.installed(),
+                    () -> showAddM2mModel(models, model));
+            showSheet(dialog);
+        });
+        OfflineModels.M2mInstall install = models.m2mInstall(model);
+        if (model.installed() || install.active || install.error != null || model.partialBytes() > 0)
+            renderM2mModel(models, model);
+        else modelText(ui("models.empty_hint"), false);
     }
 
     void showMlPacks() {
@@ -6629,7 +6658,8 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void showTranslationModelSetup(M2mModelStore model) {
-        showAddM2mModel(work.models, model);
+        if (model.ml) showMlPacks();
+        else showAddM2mModel(work.models, model);
     }
 
     void showAddM2mModel(OfflineModels models, M2mModelStore model) {
@@ -6637,6 +6667,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void showAddM2mModel(OfflineModels models, M2mModelStore model, Runnable onInstall) {
+        if (model.ml) { showMlPacks(); return; }
         if (model.installed()) {
             confirmM2mReinstall(models, model);
             return;

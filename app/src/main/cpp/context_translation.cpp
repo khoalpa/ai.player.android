@@ -198,7 +198,8 @@ Java_com_aiplayer_android_ContextTranslationClient_generateStreaming(JNIEnv *env
     InferenceControl control{engine, timeout_ms > 0
             ? Clock::now() + std::chrono::milliseconds(timeout_ms)
             : Clock::time_point::max()};
-    const int prompt_limit = context_tokens - output_tokens;
+    const int inference_context_tokens = env->GetStringLength(grammar) == 0 ? 4096 : context_tokens;
+    const int prompt_limit = inference_context_tokens - output_tokens;
     std::vector<llama_token> tokens(prompt_limit);
     const int count = llama_tokenize(vocab, input.data(), static_cast<int>(input.size()),
                                     tokens.data(), prompt_limit, false, true);
@@ -209,8 +210,10 @@ Java_com_aiplayer_android_ContextTranslationClient_generateStreaming(JNIEnv *env
                            "analysis_inference prompt_tokens=%d output_limit=%d timeout_ms=%lld",
                            count, output_tokens, static_cast<long long>(timeout_ms));
     }
+    auto params = contextParams(&control, threads);
+    params.n_ctx = inference_context_tokens;
     std::unique_ptr<llama_context, decltype(&llama_free)> context(
-        llama_init_from_model(engine->model.get(), contextParams(&control, threads)), llama_free);
+        llama_init_from_model(engine->model.get(), params), llama_free);
     if (!context) return failure(env, "Could not allocate offline translation memory.");
     std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(
         llama_batch_ext_init(context.get()), llama_batch_ext_free);
@@ -244,16 +247,17 @@ Java_com_aiplayer_android_ContextTranslationClient_generateStreaming(JNIEnv *env
     if (!rules) return nullptr;
     std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(
         llama_sampler_chain_init(llama_sampler_chain_default_params()), llama_sampler_free);
-    auto *constraint = llama_sampler_init_grammar(vocab, rules, "root");
+    auto *constraint = rules[0] ? llama_sampler_init_grammar(vocab, rules, "root") : nullptr;
     env->ReleaseStringUTFChars(grammar, rules);
-    if (!constraint) return failure(env, "Could not initialize subtitle output constraints.");
-    llama_sampler_chain_add(sampler.get(), constraint);
+    if (!constraint && env->GetStringLength(grammar) > 0) return failure(env, "Could not initialize subtitle output constraints.");
+    if (constraint) llama_sampler_chain_add(sampler.get(), constraint);
     llama_sampler_chain_add(sampler.get(), llama_sampler_init_greedy());
     const int vocab_size = llama_vocab_n_tokens(vocab);
     std::string result;
     int generated = 0;
     for (; generated < output_tokens && !control.stopped(); ++generated) {
-        auto token = sampleConstrainedGreedy(context.get(), sampler.get(), constraint, vocab_size);
+        auto token = constraint ? sampleConstrainedGreedy(context.get(), sampler.get(), constraint, vocab_size)
+                                : llama_sampler_sample(sampler.get(), context.get(), -1);
         if (token == LLAMA_TOKEN_NULL) return failure(env, "Missing offline subtitle token.");
         if (llama_vocab_is_eog(vocab, token)) break;
         char piece[256];
@@ -276,6 +280,7 @@ Java_com_aiplayer_android_ContextTranslationClient_generateStreaming(JNIEnv *env
     __android_log_print(ANDROID_LOG_INFO, "ContextTranslation",
                        "inference prompt_tokens=%d output_tokens=%d output_limit=%d",
                        count, generated, output_tokens);
+    if (!constraint && generated == output_tokens) return failure(env, "Translation output exceeded token limit.");
     auto bytes = env->NewByteArray(static_cast<jsize>(result.size()));
     if (bytes) env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(result.size()),
                                      reinterpret_cast<const jbyte *>(result.data()));

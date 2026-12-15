@@ -305,3 +305,27 @@ Trên màn hình chính, theo dõi tiến độ tạo transcript, dịch và c�
 - Thử video AAC/HE-AAC có sample rate đầu ra decoder khác metadata đầu vào, cùng video mono/stereo. Nhận dạng phải dùng sample rate PCM thực tế. Nếu sample rate thay đổi giữa luồng, tác vụ báo lỗi thay vì trả transcript sai thời gian.
 - Kiểm tra tạo transcript không có lời nói và hủy trong lúc nhận dạng; transcript hoàn chỉnh trước đó phải được giữ lại.
 - Unit test `ModelArchiveTest` kiểm tra đường dẫn ZIP thoát thư mục và thư mục cùng tiền tố. `ModelDownloadStreamTest` kiểm tra hủy đọc, Content-Length không xác định và đếm byte nén.
+
+
+### TranslateGemma và HY-MT trong Translation
+
+Tab Translation và các bộ chọn model dùng thứ tự **TranslateGemma → HY-MT → M2M100 → ML Kit**.
+Hai gói mới tải riêng ngoài APK: TranslateGemma 4B Q4_K_M (~2,49 GB) và HY-MT1.5-1.8B Q4_K_M (~1,13 GB).
+Nhấn **+** trong từng nhóm để tải hoặc nhập GGUF; menu **⋯** cho phép đặt mặc định riêng cho
+Dịch transcript, Dịch khi phát và Dịch bài Telegram. Lựa chọn mặc định cũ được giữ nguyên.
+Các bộ chọn tác vụ video chỉ liệt kê gói đã cài, ML Kit dùng các gói ngôn ngữ do ML Kit quản lý.
+
+Các gói GGUF chạy CPU ARM64 qua llama.cpp, dùng đúng prompt riêng của từng họ model;
+chỉ một gói GGUF dịch được giữ trong bộ nhớ giữa video và Telegram. Dừng tác vụ sẽ hủy suy luận
+trước khi giải phóng bộ nhớ. Gói tải/nhập được xác minh SHA-256; nhập lại dùng thư mục tạm để
+bảo toàn bản đang cài. Dịch dự phòng ML Kit tiếp tục tuân theo cài đặt hiện có.
+
+Nguồn model và điều khoản:
+- TranslateGemma: [Google model card](https://huggingface.co/google/translategemma-4b-it),
+  [GGUF cộng đồng](https://huggingface.co/mradermacher/translategemma-4b-it-GGUF),
+  [Gemma Terms](https://ai.google.dev/gemma/terms).
+- HY-MT: [Tencent model card](https://huggingface.co/tencent/HY-MT1.5-1.8B),
+  [GGUF chính thức](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF).
+
+Chưa có số đo chất lượng/độ trễ trên điện thoại cho hai gói mới; cần nghiệm thu Trung/Nhật/Anh → Việt
+trên thiết bị trước khi thay đổi mặc định phát hành.

@@ -294,7 +294,7 @@ final class PlaybackCaptionBuffer {
         if (input.isEmpty()) return;
 
         if (!language.equals(source) && (!ContextModelStore.supported()
-                || !M2mModelStore.supportsPair(source == null ? "auto" : source, language))) {
+                || !playbackM2mModel(models, source, language).supports(source == null ? "auto" : source, language))) {
             failedTranslations = original;
             translationIssue = ContextModelStore.supported()
                     ? "models.m2m_pair_unsupported" : "models.requires_arm64";

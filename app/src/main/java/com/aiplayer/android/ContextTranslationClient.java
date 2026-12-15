@@ -105,7 +105,7 @@ final class ContextTranslationClient implements AutoCloseable {
     }
 
     @androidx.annotation.Keep
-    private interface ResponseProgress {
+    interface ResponseProgress {
         void update(byte[] output, int tokens);
     }
 
@@ -1294,10 +1294,10 @@ final class ContextTranslationClient implements AutoCloseable {
     }
 
     private static native boolean hasVulkanDevice();
-    private static native long openModel(String path, boolean gpu);
+    static native long openModel(String path, boolean gpu);
     private static native int countTokens(long handle, byte[] prompt) throws IOException;
-    private static native byte[] generateStreaming(long handle, byte[] prompt, String grammar, int threads, int maxTokens,
+    static native byte[] generateStreaming(long handle, byte[] prompt, String grammar, int threads, int maxTokens,
                                                  long timeoutMs, ResponseProgress progress) throws IOException;
-    private static native void cancelModel(long handle);
-    private static native void freeModel(long handle);
+    static native void cancelModel(long handle);
+    static native void freeModel(long handle);
 }

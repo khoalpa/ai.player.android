@@ -20,6 +20,9 @@ final class OfflineModels {
     private final ContextModelStore lightModel;
     private final android.content.SharedPreferences contextPreferences;
     private ContextModelStore contextual;
+    final M2mModelStore gemma, hy, ml;
+    private final M2mInstall mlInstall = new M2mInstall();
+    private final M2mInstall gemmaInstall = new M2mInstall(), hyInstall = new M2mInstall();
     final M2mModelStore m2m;
     final M2mModelStore m2mLarge;
     private final M2mInstall standardInstall = new M2mInstall();
@@ -71,6 +74,9 @@ final class OfflineModels {
         lightModel = new ContextModelStore(context, true);
         contextPreferences = context.getSharedPreferences("context_translation_models", Context.MODE_PRIVATE);
         contextual = contextPreferences.getBoolean("light", false) ? lightModel : standardModel;
+        ml = new M2mModelStore(context, "ML Kit");
+        gemma = new M2mModelStore(context, TranslationGguf.GEMMA);
+        hy = new M2mModelStore(context, TranslationGguf.HY);
         m2m = new M2mModelStore(context);
         m2mLarge = new M2mModelStore(context, true);
         connectivity = context.getSystemService(ConnectivityManager.class);
@@ -79,6 +85,8 @@ final class OfflineModels {
             downloads.stateChanged();
             changed.run();
         };
+        gemma.runtimeChanged = () -> main.post(this.changed);
+        hy.runtimeChanged = () -> main.post(this.changed);
         whisper = new WhisperTransfer(SpeechLanguage.worker, main::post, this.changed);
     }
 
@@ -86,10 +94,10 @@ final class OfflineModels {
         return operations.containsValue(Operation.DOWNLOADING) || operations.containsValue(Operation.DELETING);
     }
 
-    boolean pending() { return whisper.active() != null || downloads.active() || pending(recognition) || contextPending() || standardInstall.active || largeInstall.active; }
+    boolean pending() { return whisper.active() != null || downloads.active() || pending(recognition) || contextPending() || gemmaInstall.active || hyInstall.active || standardInstall.active || largeInstall.active; }
 
     M2mInstall m2mInstall(M2mModelStore model) {
-        return model.large ? largeInstall : standardInstall;
+        return model == ml ? mlInstall : model == gemma ? gemmaInstall : model == hy ? hyInstall : model.large ? largeInstall : standardInstall;
     }
 
     boolean recognitionCancelling() {
@@ -97,7 +105,7 @@ final class OfflineModels {
     }
 
     long translationModelBytes() {
-        return m2m.storedBytes() + m2mLarge.storedBytes() + standardModel.storedBytes() + lightModel.storedBytes();
+        return gemma.storedBytes() + hy.storedBytes() + m2m.storedBytes() + m2mLarge.storedBytes() + standardModel.storedBytes() + lightModel.storedBytes();
     }
 
     boolean readyForTranslation(M2mModelStore model) {
@@ -383,13 +391,24 @@ final class OfflineModels {
     }
 
     void downloadChanged() {
+        gemmaInstall.publish();
+        hyInstall.publish();
         standardInstall.publish();
         largeInstall.publish();
         changed.run();
     }
 
+    List<M2mModelStore> translationModels() { return List.of(gemma, hy, m2m, m2mLarge, ml); }
+
+    M2mModelStore translationModel(String id) {
+        for (M2mModelStore model : translationModels()) if (model.id.equals(id)) return model;
+        return null;
+    }
+
     private M2mModelStore m2mDownload(String key) {
-        return m2mLarge.id.equals(key) ? m2mLarge : m2m;
+        M2mModelStore model = translationModel(key);
+        if (model == null) throw new IllegalArgumentException("Unknown translation model: " + key);
+        return model;
     }
 
     private ContextModelStore contextDownload(String key) {

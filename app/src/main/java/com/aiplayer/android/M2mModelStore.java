@@ -55,7 +55,10 @@ final class M2mModelStore {
             "d8f7c76ed2a5e0822be39f0a4f95a55eb19c78f4593ce609e2edbc2aea4d380a", "", ""
     };
     private static final long[] LARGE_LIMITS = {642_761_252L, 877_337_095L, 2_423_393L, 5_000_000L, 10_000L};
+    final boolean ml;
     final boolean large;
+    final TranslationGguf catalog;
+    private final String base;
     final String name;
     final String id;
     final String downloadSize;
@@ -64,6 +67,8 @@ final class M2mModelStore {
     private final String[] hashes;
     private final long[] limits;
     volatile String loadError;
+    volatile boolean loading, loaded;
+    Runnable runtimeChanged = () -> {};
 
     static java.util.Set<String> languages() {
         return LANGUAGES;
@@ -86,6 +91,9 @@ final class M2mModelStore {
     }
 
     M2mModelStore(File directory, boolean large) {
+        ml = false;
+        catalog = null;
+        base = large ? LARGE_BASE : BASE;
         this.directory = directory;
         this.large = large;
         name = large ? LARGE_NAME : NAME;
@@ -95,6 +103,47 @@ final class M2mModelStore {
         hashes = large ? LARGE_HASHES : HASHES;
         limits = large ? LARGE_LIMITS : LIMITS;
     }
+
+    M2mModelStore(Context context, TranslationGguf catalog) {
+        ml = false;
+        this.catalog = catalog;
+        app = context.getApplicationContext();
+        directory = new File(context.getNoBackupFilesDir(), catalog.id);
+        large = false;
+        name = catalog.title;
+        id = catalog.id;
+        downloadSize = catalog.sizeLabel;
+        base = catalog.base;
+        paths = new String[]{catalog.filename};
+        hashes = new String[]{catalog.sha256};
+        limits = new long[]{catalog.bytes};
+    }
+
+    M2mModelStore(Context context, String mlKit) {
+        app = context.getApplicationContext();
+        ml = true; large = false; catalog = null;
+        id = ModelPreferences.ML; name = "ML Kit"; downloadSize = "";
+        directory = new File(context.getNoBackupFilesDir(), "mlkit-managed");
+        base = ""; paths = new String[0]; hashes = new String[0]; limits = new long[0];
+    }
+
+    private M2mModelStore(File directory, M2mModelStore original) {
+        this.directory = directory;
+        app = original.app; ml = original.ml; large = original.large; catalog = original.catalog;
+        base = original.base; name = original.name; id = original.id;
+        downloadSize = original.downloadSize; paths = original.paths;
+        hashes = original.hashes; limits = original.limits;
+    }
+
+    String family() { return ml ? "ML Kit" : catalog == null ? "M2M100" : catalog.family; }
+
+    boolean supports(String source, String target) {
+        if (ml) return ("auto".equals(source) || com.google.mlkit.nl.translate.TranslateLanguage.fromLanguageTag(source) != null)
+                && com.google.mlkit.nl.translate.TranslateLanguage.fromLanguageTag(target) != null;
+        return catalog == null ? supportsPair(source, target) : catalog.supports(source, target);
+    }
+
+    File ggufFile() { return file(paths[0]); }
 
     File encoder() { return file(paths[0]); }
 
@@ -138,7 +187,7 @@ final class M2mModelStore {
 
     private boolean validFileSize(int index, File modelFile) {
         long size = modelFile.length();
-        return modelFile.isFile() && size > 0 && size <= limits[index];
+        return modelFile.isFile() && size > 0 && (catalog == null ? size <= limits[index] : size == limits[index]);
     }
 
     long installedBytes() {
@@ -186,7 +235,8 @@ final class M2mModelStore {
             File modelFile = file(path);
             files.put(modelFile.getName(), modelFile);
         }
-        return new ModelExport(large ? "M2M100-1.2B-INT8.zip" : BACKUP_NAME, "application/zip", files);
+        return new ModelExport(catalog != null ? catalog.id + ".zip"
+                : large ? "M2M100-1.2B-INT8.zip" : BACKUP_NAME, "application/zip", files);
     }
 
     synchronized void install(BooleanSupplier cancelled, ContextModelStore.Progress progress) throws Exception {
@@ -218,7 +268,7 @@ final class M2mModelStore {
 
     private boolean transfer(android.net.Network network, int index, File destination, long completed, long offset,
                              BooleanSupplier cancelled, ContextModelStore.Progress progress) throws Exception {
-        URL url = new URL((large ? LARGE_BASE : BASE) + paths[index]);
+        URL url = new URL(base + paths[index]);
         HttpsURLConnection connection = (HttpsURLConnection) (network == null ? url.openConnection() : network.openConnection(url));
         try {
             connection.setConnectTimeout(20_000);
@@ -264,7 +314,7 @@ final class M2mModelStore {
         Files.createDirectories(directory.toPath());
         Map<String, Uri> selected = new HashMap<>();
         for (Uri document : documents) {
-            selected.put(documentName(resolver, document), document);
+            selected.put(catalog != null && documents.size() == 1 ? paths[0] : documentName(resolver, document), document);
         }
         long total = 0;
         for (int i = 0; i < paths.length; i++) {
@@ -325,7 +375,7 @@ final class M2mModelStore {
                            ContextModelStore.Progress progress) throws Exception {
         File backup = backup();
         File staging = new File(directory.getParentFile(), directory.getName() + ".import");
-        M2mModelStore replacement = new M2mModelStore(staging, large);
+        M2mModelStore replacement = new M2mModelStore(staging, this);
         replacement.delete();
         try {
             if (archive) replacement.importArchive(resolver, documents.get(0), cancelled, progress);
@@ -369,7 +419,7 @@ final class M2mModelStore {
             if (offset > 0) ContextModelStore.hashPartial(partial, digest, bytes, cancelled);
             long written = offset;
             long reported = written;
-            long total = large && keepPartial ? limits[0] + limits[1] + limits[2] : -1;
+            long total = catalog != null ? catalog.bytes : large && keepPartial ? limits[0] + limits[1] + limits[2] : -1;
             try (FileOutputStream output = new FileOutputStream(partial, offset > 0)) {
                 int count;
                 while ((count = input.read(bytes)) != -1) {

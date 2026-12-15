@@ -27,8 +27,8 @@ final class ModelDefaultsScreen {
         modelForm.addView(speech);
         List<String> translations = new ArrayList<>(List.of(ModelPreferences.AUTO));
         if (ContextModelStore.supported() && M2mModelStore.supportsPair(source, target)) {
-            for (M2mModelStore model : List.of(models.m2m, models.m2mLarge)) {
-                if (models.readyForTranslation(model)) translations.add(model.id);
+            for (M2mModelStore model : models.translationModels()) {
+                if (model.supports(source, target) && models.readyForTranslation(model)) translations.add(model.id);
             }
         }
         defaultPicker(modelForm, Task.SENTENCE, translations);
@@ -41,7 +41,7 @@ final class ModelDefaultsScreen {
         defaultPicker(modelForm, Task.CAPTIONS, translations);
         activity.modelText("Telegram", true);
         List<String> posts = new ArrayList<>(List.of(ModelPreferences.AUTO));
-        for (M2mModelStore model : List.of(models.m2m, models.m2mLarge)) {
+        for (M2mModelStore model : models.translationModels()) {
             if (ContextModelStore.supported() && models.readyForTranslation(model)) posts.add(model.id);
         }
         List<String> telegram = new ArrayList<>(List.of(ModelPreferences.AUTO));

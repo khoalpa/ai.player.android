@@ -71,7 +71,8 @@ final class TranslationClient {
     private M2mModelStore m2mModel;
     private TranslationFallback fallback;
     boolean lowMemory;
-    boolean missingBackup() { return fallback != null && fallback.missing; }
+    boolean missingBackup() { return (fallback != null && fallback.missing)
+            || (m2mEngine != null && m2mEngine.missingMlPacks()); }
     boolean usedBackup() { return fallback != null && fallback.lastMl; }
     TranslationClient(ContextTranslationClient contextual) {
         this.contextual = contextual;
@@ -154,7 +155,7 @@ final class TranslationClient {
                         return;
                     }
                     String languagePair = sourceLanguage + ">" + targetLanguage;
-                    if (!M2mModelStore.supportsPair(sourceLanguage, targetLanguage)) {
+                    if (!m2mModel.supports(sourceLanguage, targetLanguage)) {
                         callback.onFinished(0, UiText.label("models.m2m_pair_unsupported"));
                         return;
                     }
@@ -162,7 +163,7 @@ final class TranslationClient {
                         callback.onFinished(0, UiText.label("models.requires_arm64"));
                         return;
                     }
-                    if (TranslationFallback.enabled(m2mModel.app, sourceLanguage, targetLanguage)) {
+                    if (!m2mModel.ml && TranslationFallback.enabled(m2mModel.app, sourceLanguage, targetLanguage)) {
                         TranslationFallback route = new TranslationFallback(m2mModel.app, sourceLanguage, targetLanguage);
                         fallback = route;
                         if (lowMemory && m2mEngine != null) {
@@ -295,7 +296,7 @@ final class TranslationClient {
         if (closed) {
             return;
         }
-        boolean chineseM2m = state.engine == Engine.M2M && languagePair.startsWith("zh>");
+        boolean chineseM2m = state.engine == Engine.M2M && m2mModel.catalog == null && !m2mModel.ml && languagePair.startsWith("zh>");
         if (state.remainingCharacters < 0) {
             state.remainingCharacters = cues.stream().map(cue -> chineseM2m
                             ? ChineseTranslationInput.normalize(cue.sourceText) : normalizeCueText(cue.sourceText))
@@ -333,11 +334,11 @@ final class TranslationClient {
             }
 
             long started = SystemClock.elapsedRealtime();
-            callback.onSentence(state.engine.label, index + 1, state.total, 0);
+            callback.onSentence(engineLabel(state.engine), index + 1, state.total, 0);
             if (closed) return;
             slowNotice = new Runnable() {
                 @Override public void run() {
-                    callback.onSentence(usedBackup() ? "ML Kit" : state.engine.label, index + 1, state.total,
+                    callback.onSentence(usedBackup() ? "ML Kit" : engineLabel(state.engine), index + 1, state.total,
                             SystemClock.elapsedRealtime() - started);
                     if (slowNotice == this) main.postDelayed(this, SLOW_SENTENCE_MS);
                 }
@@ -363,12 +364,12 @@ final class TranslationClient {
                     })
                     .addOnFailureListener(ex -> {
                         if (closed) return;
-                        if (fallback != null && fallback.skipPrimary && missingBackup()) {
+                        if (missingBackup() && (m2mModel.ml || (fallback != null && fallback.skipPrimary))) {
                             callback.onFinished(state.translated + state.cached, UiText.label("ml.missing"));
                             return;
                         }
                         if (fallback == null && ex instanceof java.util.concurrent.TimeoutException) {
-                            if (state.engine == Engine.M2M) {
+                            if (state.engine == Engine.M2M && m2mModel.catalog == null && !m2mModel.ml) {
                                 state.failed++;
                                 state.timedOut++;
                                 callback.onInferenceProgress(0, 0, 0);
@@ -427,6 +428,10 @@ final class TranslationClient {
         if (fallback != null && fallback.missing) summary += " · " + UiText.label("ml.missing");
         else if (fallback != null && fallback.used) summary += " · ML Kit";
         callback.onFinished(completed - state.failed, state.failed == 0 ? UiText.brief(summary) : summary);
+    }
+
+    private String engineLabel(Engine engine) {
+        return engine == Engine.M2M && m2mModel != null ? m2mModel.family() : engine.label;
     }
 
     private void reportProgress(Callback callback, TranslationState state) {

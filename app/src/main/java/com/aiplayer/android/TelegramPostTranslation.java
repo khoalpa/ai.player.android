@@ -215,7 +215,7 @@ final class TelegramPostTranslation {
         running = job;
         job.log("queue", job.created);
         long preparing = android.os.SystemClock.elapsedRealtime();
-        if (TranslationFallback.enabled(job.model.app, job.source, job.target)) {
+        if (!job.model.ml && TranslationFallback.enabled(job.model.app, job.source, job.target)) {
             TranslationFallback route = new TranslationFallback(job.model.app, job.source, job.target);
             job.fallback = route;
             route.changed = () -> job.update.run();

@@ -1643,8 +1643,7 @@ final class TelegramContentScreen {
         }
         addStatusRow(layout, true);
         addStatusRow(layout, false);
-        models.m2mInstall(models.m2m).observers.add(installStatus);
-        models.m2mInstall(models.m2mLarge).observers.add(installStatus);
+        for (M2mModelStore model : models.translationModels()) models.m2mInstall(model).observers.add(installStatus);
         postTranslation.observe(() -> {
             renderModelStatus();
             if (postTranslation.ready() && !postTranslation.translating()
@@ -1714,11 +1713,11 @@ final class TelegramContentScreen {
         options.add(activity.ui("transcript.translation_model")).setEnabled(available)
                 .setOnMenuItemClickListener(item -> {
                     OfflineModels models = activity.offlineModels();
-                    M2mModelStore[] choices = {models.m2m, models.m2mLarge};
+                    M2mModelStore[] choices = models.translationModels().toArray(new M2mModelStore[0]);
                     postLanguageDialog = new PlayerAppearance.DialogBuilder(activity, settings)
                             .setTitle(activity.ui("transcript.translation_model"))
-                            .setSingleChoiceItems(new String[]{choices[0].name, choices[1].name},
-                                    model.large ? 1 : 0, (picker, index) -> {
+                            .setSingleChoiceItems(java.util.Arrays.stream(choices).map(choice -> choice.name).toArray(String[]::new),
+                                    java.util.Arrays.asList(choices).indexOf(model), (picker, index) -> {
                                         picker.dismiss();
                                         if (valid(request)) loadModel(choices[index]);
                                     }).setNegativeButton(activity.ui("common.cancel"), null).create();
@@ -2917,9 +2916,9 @@ final class TelegramContentScreen {
 
         private void chooseModel() {
             OfflineModels models = activity.offlineModels();
-            M2mModelStore[] choices = {models.m2m, models.m2mLarge};
-            pick("transcript.translation_model", new String[]{choices[0].name, choices[1].name},
-                    model() == choices[0] ? 0 : 1, index -> {
+            M2mModelStore[] choices = models.translationModels().toArray(new M2mModelStore[0]);
+            pick("transcript.translation_model", java.util.Arrays.stream(choices).map(choice -> choice.name).toArray(String[]::new),
+                    java.util.Arrays.asList(choices).indexOf(model()), index -> {
                         chosen = choices[index];
                         restart(false);
                     });
@@ -2971,7 +2970,7 @@ final class TelegramContentScreen {
                 if (job == null || !isCurrentTranslation() || job.task().isComplete()) return;
                 long seconds = (android.os.SystemClock.elapsedRealtime() - job.created) / 1000;
                 String count = job.total == 0 ? "" : " " + job.done + "/" + job.total;
-                progress((job.fallback != null && job.fallback.lastMl ? activity.ui("ml.running") : activity.ui("task.translating") + " M2M100") + count + " \u00b7 " + seconds + " s");
+                progress((job.fallback != null && job.fallback.lastMl ? activity.ui("ml.running") : activity.ui("task.translating") + " " + job.model.family()) + count + " \u00b7 " + seconds + " s");
                 action.postDelayed(this, 1000);
             }
         };
@@ -3038,7 +3037,7 @@ final class TelegramContentScreen {
                 showTranslation(saved, true);
                 return;
             }
-            if (!ContextModelStore.supported() || !M2mModelStore.supportsPair(source, target)) {
+            if (!ContextModelStore.supported() || !model().supports(source, target)) {
                 error(activity.ui(!ContextModelStore.supported()
                         ? "models.requires_arm64" : "models.m2m_pair_unsupported"));
                 showAction(activity.ui("telegram.change_source"), this::chooseSource);
@@ -3123,7 +3122,7 @@ final class TelegramContentScreen {
             return !preloadPaused && postTranslation.ready() && model() == postTranslation.current()
                     && isCurrentTranslation() && !busy && !suppressPrefetch && waiting == null && source != null
                     && !target.equals(source) && ContextModelStore.supported()
-                    && M2mModelStore.supportsPair(source, target) && cached() == null;
+                    && model().supports(source, target) && cached() == null;
         }
 
         private void showTranslation(String translated, boolean show) {
@@ -3800,8 +3799,7 @@ final class TelegramContentScreen {
         saveReadingPosition();
         postTranslation.observe(() -> {});
         OfflineModels models = activity.offlineModels();
-        models.m2mInstall(models.m2m).observers.remove(installStatus);
-        models.m2mInstall(models.m2mLarge).observers.remove(installStatus);
+        for (M2mModelStore model : models.translationModels()) models.m2mInstall(model).observers.remove(installStatus);
         if (asrLabel != null) asrLabel.removeCallbacks(checkAsrTransfer);
         asrLabel = null;
         asrDot = null;

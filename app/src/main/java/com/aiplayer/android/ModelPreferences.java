@@ -29,7 +29,7 @@ final class ModelPreferences {
 
     String get(Task task) {
         String id = preferences.getString(task.name(), AUTO);
-        if ((task == Task.TELEGRAM_ASR && WhisperModel.from(id) != null) || ML.equals(id) || ((task == Task.TRANSCRIPT || task == Task.SPEECH) && isLegacySpeech(id))) {
+        if ((task == Task.TELEGRAM_ASR && WhisperModel.from(id) != null) || (ML.equals(id) && task != Task.SENTENCE && task != Task.CAPTIONS && task != Task.TELEGRAM) || ((task == Task.TRANSCRIPT || task == Task.SPEECH) && isLegacySpeech(id))) {
             preferences.edit().putString(task.name(), AUTO).apply();
             return AUTO;
         }
@@ -86,6 +86,11 @@ final class ModelPreferences {
 
     M2mModelStore translation(Task task, OfflineModels models, String source, String target) {
         String id = get(task);
+        M2mModelStore selected = models.translationModel(id);
+        if (selected != null && (selected.catalog != null || selected.ml)) {
+            // Keep an explicit selection so missing packs open setup rather than silently switching engines.
+            return selected;
+        }
         ModelRouting.Engine preferred = models.m2mLarge.id.equals(id) ? ModelRouting.Engine.LARGE
                 : ModelRouting.Engine.SMALL;
         boolean supported = ContextModelStore.supported() && M2mModelStore.supportsPair(source, target);

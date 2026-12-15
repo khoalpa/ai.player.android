@@ -34,7 +34,8 @@ final class VideoTaskCheckpoint {
     }
 
     M2mModelStore translationModel(OfflineModels models) {
-        if (models.m2mLarge.id.equals(model)) return models.m2mLarge;
+        M2mModelStore selected = models.translationModel(model);
+        if (selected != null) return selected;
         if (models.m2m.id.equals(model)) return models.m2m;
         return null;
     }
@@ -42,7 +43,7 @@ final class VideoTaskCheckpoint {
     boolean modelAvailable(OfflineModels models) {
         if (target != null) {
             M2mModelStore selected = translationModel(models);
-            return selected == null ? models.readyForTranslation(models.m2m) || models.readyForTranslation(models.m2mLarge)
+            return selected == null ? models.translationModels().stream().anyMatch(models::readyForTranslation)
                     : models.readyForTranslation(selected);
         }
         return acceptsSpeechModel(model, models.vosk.availableModelKeys(source));
