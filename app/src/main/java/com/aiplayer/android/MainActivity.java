@@ -89,7 +89,7 @@ import androidx.media3.ui.PlayerView;
 public final class MainActivity extends ComponentActivity {
     private enum DocumentRequest {
         OPEN_VIDEO, OPEN_SUBTITLES, EXPORT_TRANSCRIPT, EXPORT_MODEL, IMPORT_M2M_MODEL, IMPORT_VOSK_MODEL, IMPORT_WHISPER,
-        IMPORT_M2M_LARGE_MODEL, IMPORT_TRANSLATE_GEMMA, IMPORT_HY_MT, IMPORT_QWEN_LIGHT, IMPORT_QWEN, IMPORT_MANUAL_TRANSLATION,
+        IMPORT_M2M_LARGE_MODEL, IMPORT_TRANSLATE_GEMMA, IMPORT_HY_MT, IMPORT_GEMMA_IT, IMPORT_QWEN_LIGHT, IMPORT_QWEN, IMPORT_MANUAL_TRANSLATION,
         IMPORT_INTERFACE_LANGUAGE, EXPORT_INTERFACE_LANGUAGE, EXPORT_ONLINE_VIDEO
     }
 
@@ -107,6 +107,7 @@ public final class MainActivity extends ComponentActivity {
     private final ActivityResultLauncher<Intent> m2mLargePicker = documentLauncher(DocumentRequest.IMPORT_M2M_LARGE_MODEL);
     private final ActivityResultLauncher<Intent> gemmaPicker = documentLauncher(DocumentRequest.IMPORT_TRANSLATE_GEMMA);
     private final ActivityResultLauncher<Intent> hyPicker = documentLauncher(DocumentRequest.IMPORT_HY_MT);
+    private final ActivityResultLauncher<Intent> gemmaItPicker = documentLauncher(DocumentRequest.IMPORT_GEMMA_IT);
     private final ActivityResultLauncher<Intent> qwenLightPicker = documentLauncher(DocumentRequest.IMPORT_QWEN_LIGHT);
     private final ActivityResultLauncher<Intent> qwenPicker = documentLauncher(DocumentRequest.IMPORT_QWEN);
     private final ActivityResultLauncher<Intent> manualTranslationPicker =
@@ -2454,6 +2455,7 @@ public final class MainActivity extends ComponentActivity {
     private ModelExport modelExport(String model) throws java.io.IOException {
         WhisperModel detector = WhisperModel.from(model);
         if (detector != null) return detector.export(this);
+        if (ModelPreferences.GEMMA_IT.equals(model)) return work.models.gemmaIt.exportModel();
         if ("qwen-light".equals(model)) return work.models.contextModel(true).exportModel();
         if ("qwen".equals(model)) return work.models.contextModel(false).exportModel();
         M2mModelStore translation = work.models.translationModel(model);
@@ -2576,10 +2578,10 @@ public final class MainActivity extends ComponentActivity {
             }
             return;
         }
-        if (request == DocumentRequest.IMPORT_QWEN_LIGHT || request == DocumentRequest.IMPORT_QWEN) {
+        if (request == DocumentRequest.IMPORT_GEMMA_IT || request == DocumentRequest.IMPORT_QWEN_LIGHT || request == DocumentRequest.IMPORT_QWEN) {
             if (result == RESULT_OK && data != null && data.getData() != null && !session.busy) {
                 OfflineModels models = work.models;
-                models.importContextModel(models.contextModel(request == DocumentRequest.IMPORT_QWEN_LIGHT),
+                models.importContextModel(request == DocumentRequest.IMPORT_GEMMA_IT ? models.gemmaIt : models.contextModel(request == DocumentRequest.IMPORT_QWEN_LIGHT),
                         getContentResolver(), data.getData());
             }
             return;
@@ -3143,7 +3145,7 @@ public final class MainActivity extends ComponentActivity {
         if (result == null) return;
         boolean installed = result == WhisperTransfer.Result.INSTALLED;
         if (installed) languageProbe.clearFailure();
-        storageMessage(ui(installed ? "models.added_ready" : "lid.failed"));
+        storageMessage(ui(installed ? "models.downloaded" : "lid.failed"));
     }
 
     private WhisperModel detector() {
@@ -3151,7 +3153,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private String packageSummary(String size, boolean light, boolean installed) {
-        return size + " · " + ui(installed ? "models.added_ready" : light ? "models.fast_hint" : "models.quality_hint");
+        return size + " · " + ui(installed ? "models.downloaded" : light ? "models.fast_hint" : "models.quality_hint");
     }
 
     private void catalogRow(LinearLayout list, AlertDialog dialog, String name, String size,
@@ -3226,7 +3228,8 @@ public final class MainActivity extends ComponentActivity {
             if (model != entries.get(0)) addModelDivider();
             boolean busy = model == active;
             boolean downloading = busy && model.id.equals(downloads.model()) && downloads.active();
-            String status = ui(downloading ? "models.downloading" : busy ? "models.importing" : "models.added_ready");
+            String status = ui(downloading ? "models.downloading" : busy ? "models.importing"
+                    : work.models.recognitionRuntime(model.id).state().label);
             ModelListRow row = modelRowDetails(model.title, status, model.id, busy ? -1 : model.file(this).length(),
                     busy ? PlayerAppearance.StatusIcon.WORKING : PlayerAppearance.StatusIcon.SUCCESS,
                     "Whisper", model.filename, false);
@@ -5703,6 +5706,7 @@ public final class MainActivity extends ComponentActivity {
         if (detector != null) return detector.file(this).length();
         M2mModelStore translation = work.models.translationModel(id);
         if (translation != null) return translation.installedBytes();
+        if (id.equals(ModelPreferences.GEMMA_IT)) return work.models.gemmaIt.file.length();
         if (id.equals(ModelPreferences.LIGHT) || id.equals(ModelPreferences.STANDARD))
             return work.models.contextModel(id.equals(ModelPreferences.LIGHT)).file.length();
         return work.models.vosk.installedBytes(id);
@@ -5846,8 +5850,9 @@ public final class MainActivity extends ComponentActivity {
     List<String> enhancementKeys() {
         List<String> keys = new ArrayList<>(List.of(""));
         if (improvementModelUnavailable() == null) {
-            if (work.models.contextModel(true).installed()) keys.add(ModelPreferences.LIGHT);
-            if (work.models.contextModel(false).installed()) keys.add(ModelPreferences.STANDARD);
+            for (ContextModelStore model : work.models.improvementModels) {
+                if (model.installed()) keys.add(model.id);
+            }
         }
         return keys;
     }
@@ -5858,6 +5863,7 @@ public final class MainActivity extends ComponentActivity {
         if (key.isEmpty()) return ui("common.auto");
         M2mModelStore translation = work.models.translationModel(key);
         if (translation != null) return translation.name;
+        if (key.equals(ModelPreferences.GEMMA_IT)) return work.models.gemmaIt.name;
         if (key.equals(ModelPreferences.LIGHT)) return work.models.contextModel(true).name;
         if (key.equals(ModelPreferences.STANDARD)) return work.models.contextModel(false).name;
         return languageName(VoskModelStore.speechLanguage(key)) + " · " + voskVariant(key);
@@ -6426,10 +6432,9 @@ public final class MainActivity extends ComponentActivity {
         boolean installed = model.installed();
         long partialBytes = install.active ? 0 : model.partialBytes();
         long bytes = installed ? model.installedBytes() : -1;
-        String status = installed ? ui("models.added_ready") : ui("models.not_downloaded_size", "size", model.downloadSize);
-        if (installed && model.catalog != null)
-            status = ui(model.loading ? "telegram.model_loading" : model.loaded ? "models.added_ready" : "telegram.model_unloaded");
-        PlayerAppearance.StatusIcon icon = installed ? PlayerAppearance.StatusIcon.SUCCESS
+        String status = installed ? ui(model.runtime.state().label) : ui("models.not_downloaded_size", "size", model.downloadSize);
+        PlayerAppearance.StatusIcon icon = installed && model.runtime.state() == TelegramModelState.LOADING
+                ? PlayerAppearance.StatusIcon.WORKING : installed ? PlayerAppearance.StatusIcon.SUCCESS
                 : PlayerAppearance.StatusIcon.WARNING;
         if (!supported) {
             status = ui("models.requires_arm64");
@@ -6701,13 +6706,13 @@ public final class MainActivity extends ComponentActivity {
                 .setNegativeButton(ui("common.cancel"), null).show();
     }
 
-    private ContextModelStore revealQwenModel;
+    private ContextModelStore revealImprovementModel;
 
-    private void showQwenCatalog(OfflineModels models) {
+    private void showImprovementCatalog(OfflineModels models) {
         LinearLayout list = form();
-        AlertDialog dialog = sheet(ui("models.pack_title", "name", "Qwen3"), list)
+        AlertDialog dialog = sheet(ui("models.pack_title", "name", ui("models.improvement")), list)
                 .setNegativeButton(ui("common.close"), null).create();
-        for (ContextModelStore model : List.of(models.contextModel(true), models.contextModel(false))) {
+        for (ContextModelStore model : models.improvementModels) {
             boolean installed = model.installed();
             String size = installed ? storageSize(model.file.length()) : model.sizeLabel;
             ModelListRow row = new ModelListRow(this, settings, model.name,
@@ -6723,12 +6728,12 @@ public final class MainActivity extends ComponentActivity {
                     addModelMenuItem(popup, ui("models.view_install"), android.R.drawable.ic_menu_view,
                             PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
                         dialog.dismiss();
-                        revealQwenModel = model;
+                        revealImprovementModel = model;
                         renderModels();
                         return true;
                     });
                 } else {
-                    addQwenInstallItems(popup, models, model, false, dialog::dismiss);
+                    addImprovementInstallItems(popup, models, model, false, dialog::dismiss);
                 }
                 popup.show();
             });
@@ -6737,7 +6742,7 @@ public final class MainActivity extends ComponentActivity {
         showSheet(dialog);
     }
 
-    private void addQwenInstallItems(PlayerPopupMenu popup, OfflineModels models, ContextModelStore model,
+    private void addImprovementInstallItems(PlayerPopupMenu popup, OfflineModels models, ContextModelStore model,
                                      boolean retry, Runnable beforeInstall) {
         if (!model.installed()) addModelDownloadItem(popup, retry, model.partialBytes() > 0, () -> {
             if (!models.contextPending() && !model.installed()) {
@@ -6749,20 +6754,20 @@ public final class MainActivity extends ComponentActivity {
                 R.drawable.ic_control_download, PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
             if (!session.busy && !models.contextPending()) {
                 beforeInstall.run();
-                pick(model == models.contextModel(true) ? qwenLightPicker : qwenPicker, "*/*");
+                pick(model == models.gemmaIt ? gemmaItPicker : model == models.contextModel(true) ? qwenLightPicker : qwenPicker, "*/*");
             }
             return true;
         });
     }
 
     private void renderImprovementModels(OfflineModels models) {
-        modelHeader("Qwen3", !session.busy, () -> showQwenCatalog(models));
+        modelHeader(ui("models.improvement"), !session.busy, () -> showImprovementCatalog(models));
         String unavailable = improvementModelUnavailable();
         if (unavailable != null) modelText(unavailable, false);
         boolean first = true;
-        List<ContextModelStore> entries = new ArrayList<>(List.of(models.contextModel(true), models.contextModel(false)));
+        List<ContextModelStore> entries = new ArrayList<>(models.improvementModels);
         entries.sort(java.util.Comparator.comparingInt(model -> modelRank(
-                model == models.contextModel(true) ? ModelPreferences.LIGHT : ModelPreferences.STANDARD,
+                model.id,
                 models.contextOperationModel == model && models.contextPending(), model.installed())));
         for (ContextModelStore model : entries) {
             boolean operation = models.contextOperationModel == model
@@ -6770,19 +6775,19 @@ public final class MainActivity extends ComponentActivity {
             if (!model.installed() && !operation && model.partialBytes() == 0) continue;
             if (!first) addModelDivider();
             first = false;
-            renderImprovementModel(models, model == models.contextModel(true), unavailable == null);
+            renderImprovementModel(models, model, unavailable == null);
         }
         if (first) modelText(ui("models.empty_hint"), false);
     }
 
-    private void renderImprovementModel(OfflineModels models, boolean light, boolean backendAvailable) {
-        ContextModelStore model = models.contextModel(light);
+    private void renderImprovementModel(OfflineModels models, ContextModelStore model, boolean backendAvailable) {
         boolean installed = model.installed();
         boolean active = models.contextPending() && models.contextOperationModel == model;
         long partialBytes = active ? 0 : model.partialBytes();
         String error = models.contextOperationModel == model ? models.contextError : null;
-        String status = installed ? ui("models.added_ready") : ui("models.not_downloaded_size", "size", model.sizeLabel);
-        PlayerAppearance.StatusIcon icon = installed ? PlayerAppearance.StatusIcon.SUCCESS
+        String status = installed ? ui(model.runtime.state().label) : ui("models.not_downloaded_size", "size", model.sizeLabel);
+        PlayerAppearance.StatusIcon icon = installed && model.runtime.state() == TelegramModelState.LOADING
+                ? PlayerAppearance.StatusIcon.WORKING : installed ? PlayerAppearance.StatusIcon.SUCCESS
                 : PlayerAppearance.StatusIcon.WARNING;
         if (active) {
             String progress = storageSize(models.contextBytes);
@@ -6795,11 +6800,11 @@ public final class MainActivity extends ComponentActivity {
             icon = PlayerAppearance.StatusIcon.ERROR;
         }
         if (partialBytes > 0) status += "\n" + ui("models.partial_size", "size", storageSize(partialBytes));
-        ModelListRow row = modelRowDetails(model.name, status, light ? ModelPreferences.LIGHT : ModelPreferences.STANDARD,
-                installed && !active ? model.file.length() : -1, icon, "Qwen3", null, false);
-        if (active) row.progress(models.downloadPercent(light ? "context:light" : "context:standard"));
-        if (revealQwenModel == model) {
-            revealQwenModel = null;
+        ModelListRow row = modelRowDetails(model.name, status, model.id,
+                installed && !active ? model.file.length() : -1, icon, ui("models.improvement"), null, false);
+        if (active) row.progress(models.downloadPercent(model.downloadKey));
+        if (revealImprovementModel == model) {
+            revealImprovementModel = null;
             row.post(() -> row.requestRectangleOnScreen(new Rect(0, 0, row.getWidth(), row.getHeight())));
         }
         addModelStorageShortcut(error);
@@ -6820,13 +6825,13 @@ public final class MainActivity extends ComponentActivity {
             if (session.busy || models.contextPending()) return;
             PlayerPopupMenu popup = new PlayerPopupMenu(anchor, settings);
             modelInfo(popup, row);
-            if (installed && backendAvailable) defaultMenu(popup, light ? ModelPreferences.LIGHT : ModelPreferences.STANDARD,
+            if (installed && backendAvailable) defaultMenu(popup, model.id,
                     Task.ORIGINAL, Task.TRANSLATED);
-            if (backendAvailable) addQwenInstallItems(popup, models, model, error != null, () -> {});
+            if (backendAvailable) addImprovementInstallItems(popup, models, model, error != null, () -> {});
             if (installed) {
                 addModelMenuItem(popup, ui("models.export"), android.R.drawable.ic_menu_save,
                         PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
-                    pickModelExport(light ? "qwen-light" : "qwen");
+                    pickModelExport(model.id);
                     return true;
                 });
                 addModelMenuItem(popup, PlayerAppearance.dangerLabel(this, ui("models.delete")),
@@ -6908,7 +6913,8 @@ public final class MainActivity extends ComponentActivity {
         boolean added = recognition && VoskModelStore.isAdded(language);
         String downloadError = recognition ? work.models.recognitionErrors.get(language) : null;
         String loadError = recognition && downloaded ? work.models.vosk.loadError(language) : null;
-        String status = downloaded ? ui("models.added_ready")
+        String status = downloaded ? ui(recognition
+                ? work.models.recognitionRuntime(work.models.vosk.modelKey(language)).state().label : "models.downloaded")
                 : bundled ? ui("models.bundled") : ui("models.not_downloaded");
         PlayerAppearance.StatusIcon icon = downloaded || bundled ? PlayerAppearance.StatusIcon.SUCCESS
                 : role.isEmpty() ? PlayerAppearance.StatusIcon.NEUTRAL : PlayerAppearance.StatusIcon.WARNING;
@@ -8200,7 +8206,7 @@ public final class MainActivity extends ComponentActivity {
                     .setTitle(title).setMessage(unavailable == null ? ui("review.model_required") : unavailable)
                     .setNegativeButton(ui("common.close"), null);
             if (unavailable == null) missing.setPositiveButton(ui("models.qwen_catalog"),
-                    (dialog, which) -> showQwenCatalog(work.models));
+                    (dialog, which) -> showImprovementCatalog(work.models));
             showSheet(missing);
             return;
         }
@@ -8209,8 +8215,8 @@ public final class MainActivity extends ComponentActivity {
                 ? ui("common.auto") : languageName(source);
         processingLabel(content, sourceLabel + (translation && language != null && !language.isEmpty()
                 ? " → " + languageName(language) : ""));
-        ModelPicker picker = new ModelPicker(content, "Qwen3", task, keys,
-                work.models.defaults.index(task, keys, keys.size() - 1));
+        ModelPicker picker = new ModelPicker(content, ui("models.improvement"), task, keys,
+                work.models.defaults.index(task, keys, 0));
         android.widget.CheckBox remember = defaultCheck(content);
         processingLabel(content, ui("review.rules_model_help"));
         AppSettings.QwenProcessor[] processors = AppSettings.QwenProcessor.values();
@@ -8252,7 +8258,7 @@ public final class MainActivity extends ComponentActivity {
                     settings.save(this);
                     if (remember.isChecked()) saveDefault(task, choice);
                     startImprovement(translation, language, dictionary,
-                            work.models.contextModel(ModelPreferences.LIGHT.equals(choice)));
+                            work.models.contextModel(choice));
                 }).create();
         picker.manageFrom(owner, () -> configureImprovement(translation));
         showSheet(owner);
@@ -8418,13 +8424,12 @@ public final class MainActivity extends ComponentActivity {
             return;
         }
         Task task = review.translation ? Task.TRANSLATED : Task.ORIGINAL;
-        ModelPicker models = new ModelPicker(content, "Qwen3", task, keys,
-                work.models.defaults.index(task, keys, keys.size() - 1));
+        ModelPicker models = new ModelPicker(content, ui("models.improvement"), task, keys,
+                work.models.defaults.index(task, keys, 0));
         processingLabel(content, ui("review.selected", "count", Integer.toString(indices.size())));
         AlertDialog owner = sheet(ui("transcript.review_model"), content).setNegativeButton(ui("common.cancel"), null)
                 .setPositiveButton(ui("common.start"), (dialog, which) -> {
-                    ContextModelStore model = work.models.contextModel(
-                            ModelPreferences.LIGHT.equals(models.getSelectedItem()));
+                    ContextModelStore model = work.models.contextModel(models.getSelectedItem());
                     if (checkImprovementModel(model, () -> showImprovementDetails(review))) {
                         runImprovementModel(review, model, indices);
                     }
@@ -8437,6 +8442,10 @@ public final class MainActivity extends ComponentActivity {
         if (!isCurrentImprovement(review) || session.busy
                 || (activeImprovement != null && activeImprovement.running()
                     && (activeImprovement != review || review.stage != ImprovementReview.Stage.SCAN))) return;
+        if (isSystemMemoryLow()) {
+            session.captionBuffer.releaseIdleTranslation();
+            if (telegramContent != null) telegramContent.trimMemory();
+        }
         String snapshotId = ModelImprovement.snapshotId(session.cues, session.sourceLanguage);
         if (!review.remaining.isEmpty() && !review.snapshotId.equals(snapshotId)) {
             showStatus(ui("review.changed_restart"));
@@ -8963,8 +8972,7 @@ public final class MainActivity extends ComponentActivity {
                 boolean retry = review.stage == ImprovementReview.Stage.REVIEW;
                 iconButton(header, retry ? R.drawable.ic_control_refresh : R.drawable.ic_home_play, ui(retry
                         ? "review.retry_errors" : "common.continue"), false, () -> {
-                    ContextModelStore model = work.models.contextModel(
-                            review.modelLabel.equals(work.models.contextModel(true).name));
+                    ContextModelStore model = work.models.contextModel(review.modelLabel);
                     if (checkImprovementModel(model, () -> showImprovementDetails(review))) {
                         runImprovementModel(review, model, new ArrayList<>(review.remaining));
                     }

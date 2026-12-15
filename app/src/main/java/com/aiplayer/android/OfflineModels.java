@@ -16,11 +16,23 @@ final class OfflineModels {
 
     final VoskModelStore vosk;
     final ModelDownloadBackground downloads;
+    final ContextModelStore gemmaIt;
+    final java.util.List<ContextModelStore> improvementModels;
     private final ContextModelStore standardModel;
     private final ContextModelStore lightModel;
     private final android.content.SharedPreferences contextPreferences;
     private ContextModelStore contextual;
     final M2mModelStore gemma, hy, ml;
+    private final java.util.Map<String, ModelRuntime> recognitionRuntime = new java.util.concurrent.ConcurrentHashMap<>();
+
+    ModelRuntime recognitionRuntime(String key) {
+        return recognitionRuntime.computeIfAbsent(key, ignored -> {
+            ModelRuntime runtime = new ModelRuntime();
+            runtime.changed = () -> main.post(changed);
+            return runtime;
+        });
+    }
+
     private final M2mInstall mlInstall = new M2mInstall();
     private final M2mInstall gemmaInstall = new M2mInstall(), hyInstall = new M2mInstall();
     final M2mModelStore m2m;
@@ -69,9 +81,11 @@ final class OfflineModels {
     OfflineModels(Context context, Runnable changed) {
         app = context.getApplicationContext();
         defaults = new ModelPreferences(context);
-        vosk = new VoskModelStore(context);
+        vosk = new VoskModelStore(context, this::recognitionRuntime);
         standardModel = new ContextModelStore(context, false);
         lightModel = new ContextModelStore(context, true);
+        gemmaIt = new ContextModelStore(context, ModelPreferences.GEMMA_IT);
+        improvementModels = java.util.List.of(gemmaIt, standardModel, lightModel);
         contextPreferences = context.getSharedPreferences("context_translation_models", Context.MODE_PRIVATE);
         contextual = contextPreferences.getBoolean("light", false) ? lightModel : standardModel;
         ml = new M2mModelStore(context, "ML Kit");
@@ -85,8 +99,10 @@ final class OfflineModels {
             downloads.stateChanged();
             changed.run();
         };
-        gemma.runtimeChanged = () -> main.post(this.changed);
-        hy.runtimeChanged = () -> main.post(this.changed);
+        Runnable refresh = () -> main.post(this.changed);
+        for (M2mModelStore model : new M2mModelStore[]{gemma, hy, m2m, m2mLarge})
+            model.runtime.changed = refresh;
+        gemmaIt.runtime.changed = standardModel.runtime.changed = lightModel.runtime.changed = refresh;
         whisper = new WhisperTransfer(SpeechLanguage.worker, main::post, this.changed);
     }
 
@@ -105,7 +121,7 @@ final class OfflineModels {
     }
 
     long translationModelBytes() {
-        return gemma.storedBytes() + hy.storedBytes() + m2m.storedBytes() + m2mLarge.storedBytes() + standardModel.storedBytes() + lightModel.storedBytes();
+        return gemma.storedBytes() + hy.storedBytes() + m2m.storedBytes() + m2mLarge.storedBytes() + gemmaIt.storedBytes() + standardModel.storedBytes() + lightModel.storedBytes();
     }
 
     boolean readyForTranslation(M2mModelStore model) {
@@ -188,6 +204,13 @@ final class OfflineModels {
 
     ContextModelStore contextual() { return contextual; }
 
+    ContextModelStore contextModel(String id) {
+        for (ContextModelStore model : improvementModels) {
+            if (model.id.equals(id) || model.name.equals(id)) return model;
+        }
+        return standardModel;
+    }
+
     ContextModelStore contextModel(boolean light) { return light ? lightModel : standardModel; }
 
     void selectContextModel(boolean light) {
@@ -220,7 +243,7 @@ final class OfflineModels {
 
     void downloadContextModel(ContextModelStore model) {
         if (contextPending() || model.installed() || !ContextModelStore.supported()) return;
-        downloads.enqueue(model == lightModel ? "context:light" : "context:standard");
+        downloads.enqueue(model.downloadKey);
     }
 
     void importContextModel(ContextModelStore model, android.content.ContentResolver resolver, android.net.Uri uri) {
@@ -323,7 +346,7 @@ final class OfflineModels {
             if (partial) model.deletePartial();
             else {
                 java.nio.file.Files.deleteIfExists(model.file.toPath());
-                defaults.deleted(model == lightModel ? ModelPreferences.LIGHT : ModelPreferences.STANDARD);
+                defaults.deleted(model.id);
             }
             contextOperation = null;
             contextError = null;
@@ -412,7 +435,7 @@ final class OfflineModels {
     }
 
     private ContextModelStore contextDownload(String key) {
-        return contextModel("context:light".equals(key));
+        return gemmaIt.downloadKey.equals(key) ? gemmaIt : contextModel("context:light".equals(key));
     }
 
     boolean transferring(String key) {

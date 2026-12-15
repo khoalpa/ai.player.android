@@ -7,7 +7,7 @@ import android.widget.Toast;
 import java.util.List;
 
 final class ModelPreferences {
-    static final String AUTO = "", ML = "ML Kit", LIGHT = "qwen-light", STANDARD = "qwen";
+    static final String AUTO = "", ML = "ML Kit", LIGHT = "qwen-light", STANDARD = "qwen", GEMMA_IT = "gemma-3-it";
     enum Task {
         DETECTION("lid.task"), TRANSCRIPT("transcript.create"), SENTENCE("transcript.translate_transcript"),
         ORIGINAL("transcript.improve_original"), TRANSLATED("transcript.improve_translation"),

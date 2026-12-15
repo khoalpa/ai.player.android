@@ -67,8 +67,7 @@ final class M2mModelStore {
     private final String[] hashes;
     private final long[] limits;
     volatile String loadError;
-    volatile boolean loading, loaded;
-    Runnable runtimeChanged = () -> {};
+    final ModelRuntime runtime = new ModelRuntime();
 
     static java.util.Set<String> languages() {
         return LANGUAGES;

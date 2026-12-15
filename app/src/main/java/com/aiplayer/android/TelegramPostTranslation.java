@@ -40,7 +40,13 @@ final class TelegramPostTranslation {
         final TaskCompletionSource<String> result = new TaskCompletionSource<>();
         final String url, text, source, target;
         final M2mModelStore model;
-        boolean cancelled, partial, succeeded;
+        boolean cancelled, partial, succeeded, missingPacks, usedPrimary, usedBackup;
+
+        void accepted() {
+            succeeded = true;
+            if (fallback != null && fallback.lastMl) usedBackup = true;
+            else usedPrimary = true;
+        }
         boolean batchEnabled = true;
         TranslationFallback fallback;
         int done, total, offset, retries;
@@ -111,9 +117,7 @@ final class TelegramPostTranslation {
     }
 
     String cached(String url, String text, String source, String target, M2mModelStore model) {
-        String direct = cachedValue(key(model.id, url, source, target), text);
-        if (direct != null || !TranslationFallback.enabled(model.app, source, target)) return direct;
-        return cachedValue(key("mlkit", url, source, target), text);
+        return cachedValue(key(model.id, url, source, target), text);
     }
 
     static String key(String modelId, String url, String source, String target) {
@@ -129,7 +133,8 @@ final class TelegramPostTranslation {
     }
 
     private void save(Job job, String value) {
-        String k = key(job.fallback != null && job.fallback.used ? "mlkit" : job.model.id, job.url, job.source, job.target);
+        String k = key(resultModel(job.model.id, job.usedBackup),
+                job.url, job.source, job.target);
         String entry = fingerprint(job.text) + "\n" + value;
         SharedPreferences.Editor editor = cache.edit();
         java.util.Map<String, ?> entries = cache.getAll();
@@ -172,7 +177,15 @@ final class TelegramPostTranslation {
 
     boolean translating() { return running != null; }
 
-    boolean ready() { return preparation != null && preparation.isSuccessful(); }
+    static String resultModel(String requested, boolean fallback) {
+        return fallback ? ModelPreferences.ML : requested;
+    }
+
+    boolean ready() {
+        return preparation != null && preparation.isSuccessful() && engine.availableAfterPreparation();
+    }
+
+    boolean loading() { return preparation != null && !preparation.isComplete(); }
 
     boolean failed() { return failed != null; }
 
@@ -187,7 +200,7 @@ final class TelegramPostTranslation {
     }
 
     private Task<Void> prepare(M2mModelStore model) {
-        if (loaded != model) {
+        if (loaded != model || (!loading() && !ready())) {
             release();
             loaded = model;
             engine = new M2mTranslation(loaded, worker);
@@ -249,10 +262,12 @@ final class TelegramPostTranslation {
         job.log("total", job.created);
         running = null;
         if (result.isSuccessful() && job.succeeded) {
-            if (!job.partial) save(job, result.getResult());
+            if (!job.partial && !(job.usedPrimary && job.usedBackup)) save(job, result.getResult());
             job.result.setResult(result.getResult());
         } else {
-            if (!ready() && offline.readyForTranslation(job.model)) {
+            if (job.model.ml || job.missingPacks) {
+                if (loaded == job.model) release();
+            } else if (!ready() && offline.readyForTranslation(job.model)) {
                 release();
                 failed = job.model;
             } else if (TelegramTranslationText.memoryError(result.getException())) release();
@@ -262,13 +277,18 @@ final class TelegramPostTranslation {
         pump();
     }
 
+    static boolean releaseOnCancel(boolean mlKit, boolean gguf) {
+        return mlKit || gguf;
+    }
+
     void cancel(Job job) {
         if (job == null || job.cancelled || job.task().isComplete()) return;
         job.cancelled = true;
         if (job.fallback != null) job.fallback.close();
         if (running == job) {
-            // Reset termination on the same worker before the next inference.
-            if (ready() && job.total > 0) engine.recoverAfterTimeout();
+            // Only ONNX can reset an active inference and reuse its session.
+            if (loaded == job.model && releaseOnCancel(loaded.ml, loaded.catalog != null)) release();
+            else if (ready() && job.total > 0 && loaded == job.model) engine.recoverAfterTimeout();
             running = null;
         } else pending.remove(job);
         job.result.trySetException(new java.util.concurrent.CancellationException());
@@ -351,13 +371,20 @@ final class TelegramPostTranslation {
         return chain.onSuccessTask(ignored -> Tasks.forResult(output.append(tail).toString()));
     }
 
+    private boolean missingPacks(Job job) {
+        job.missingPacks = job.model.ml
+                ? loaded == job.model && engine != null && engine.missingMlPacks()
+                : job.fallback != null && job.fallback.skipPrimary && job.fallback.missing;
+        return job.missingPacks;
+    }
+
     private Task<String> translatePair(Job job, Engine translator, String first, String gap, String second) {
         return translator.translate(first + " " + second).continueWithTask(result -> {
             if (job.cancelled) return Tasks.forCanceled();
-            if (TelegramTranslationText.memoryError(result.getException())) return Tasks.forException(result.getException());
+            if (missingPacks(job) || TelegramTranslationText.memoryError(result.getException())) return result;
             String value = result.isSuccessful() ? TelegramTranslationText.restorePair(result.getResult(), gap) : null;
             if (value != null) {
-                job.succeeded = true;
+                job.accepted();
                 return Tasks.forResult(value);
             }
             job.batchEnabled = false;
@@ -379,11 +406,11 @@ final class TelegramPostTranslation {
         return translator.translate(text).continueWithTask(result -> {
             if (job.cancelled) return Tasks.forCanceled();
             if (result.isSuccessful() && !result.getResult().trim().isEmpty()) {
-                job.succeeded = true;
+                job.accepted();
                 return Tasks.forResult(result.getResult());
             }
             job.failure = result.getException();
-            if (job.fallback != null && job.fallback.skipPrimary && job.fallback.missing) return Tasks.forException(job.failure);
+            if (missingPacks(job)) return result;
             if (TelegramTranslationText.memoryError(job.failure)) return Tasks.forException(job.failure);
             if (boundary > 0 && depth == 0 && job.retries < 1) {
                 job.retries++;

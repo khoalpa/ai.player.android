@@ -8,17 +8,26 @@ final class GgufTranslation {
     private static final Object GATE = new Object();
     private static GgufTranslation resident;
     private final M2mModelStore store;
-    private long handle;
+    private volatile long handle;
     private volatile boolean closed;
 
     GgufTranslation(M2mModelStore store) { this.store = store; }
 
+    boolean ready() { return !closed && handle != 0; }
+
     void prepare() throws IOException {
+        if (closed) throw new java.io.InterruptedIOException();
         synchronized (GATE) {
-            store.loading = true;
-            store.runtimeChanged.run();
-            try { load(); }
-            finally { store.loading = false; store.runtimeChanged.run(); }
+            if (closed) throw new java.io.InterruptedIOException();
+            if (handle != 0) return;
+            store.runtime.begin();
+            boolean success = false;
+            try {
+                load();
+                success = true;
+            } finally {
+                store.runtime.finish(success);
+            }
         }
     }
 
@@ -28,21 +37,26 @@ final class GgufTranslation {
         if (!ContextTranslationClient.isBackendAvailable()) throw new IOException("Translation runtime unavailable");
         if (!store.installed()) throw new IOException("Model unavailable: " + store.name);
         if (resident != null) resident.free();
+        // Keep slow native calls off the monitor used by UI cancellation.
+        if (closed) throw new java.io.InterruptedIOException();
+        long opened = ContextTranslationClient.openModel(store.ggufFile().getAbsolutePath(), false);
+        if (opened == 0) throw new IOException("Cannot load " + store.name);
         synchronized (this) {
-            if (closed) throw new java.io.InterruptedIOException();
-            handle = ContextTranslationClient.openModel(store.ggufFile().getAbsolutePath(), false);
-            if (handle == 0) throw new IOException("Cannot load " + store.name);
+            if (!closed) {
+                handle = opened;
+                resident = this;
+                store.loadError = null;
+                return;
+            }
         }
-        resident = this;
-        store.loadError = null;
-        store.loaded = true;
-        store.runtimeChanged.run();
+        ContextTranslationClient.freeModel(opened);
+        throw new java.io.InterruptedIOException();
     }
 
     String translate(String source, String target, String text) throws IOException {
         if (!store.supports(source, target)) throw new IOException("Unsupported language pair");
         synchronized (GATE) {
-            load();
+            prepare();
             StringBuilder result = new StringBuilder();
             for (String part : ContextTranslationClient.splitCue(text)) {
                 if (closed) throw new java.io.InterruptedIOException();
@@ -74,12 +88,15 @@ final class GgufTranslation {
         }
     }
 
-    private synchronized void free() {
-        if (handle != 0) {
-            ContextTranslationClient.freeModel(handle);
-            store.loaded = false;
-            store.runtimeChanged.run();
+    private void free() {
+        long previous;
+        synchronized (this) {
+            previous = handle;
+            handle = 0;
         }
-        handle = 0;
+        if (previous != 0) {
+            ContextTranslationClient.freeModel(previous);
+            store.runtime.release();
+        }
     }
 }

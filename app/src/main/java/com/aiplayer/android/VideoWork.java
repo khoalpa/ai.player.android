@@ -540,7 +540,7 @@ final class VideoWork {
         // The last observer can detach between the file commit and the UI callback.
         WhisperTransfer.Result result = models.whisper.takeImportResult();
         if (result != null) {
-            String key = result == WhisperTransfer.Result.INSTALLED ? "models.added_ready" : "lid.failed";
+            String key = result == WhisperTransfer.Result.INSTALLED ? "models.downloaded" : "lid.failed";
             android.widget.Toast.makeText(context, new InterfaceLanguages(context).text(key),
                     android.widget.Toast.LENGTH_SHORT).show();
         }

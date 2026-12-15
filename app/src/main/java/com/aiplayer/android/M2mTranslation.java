@@ -66,6 +66,7 @@ final class M2mTranslation {
                 return null;
             }
             if (options != null) return null;
+            store.runtime.begin();
             try {
                 System.loadLibrary("aiplayer_m2m");
                 readVocabulary();
@@ -102,6 +103,7 @@ final class M2mTranslation {
                         ? UiText.label("models.m2m_open_failed") : error.getMessage();
                 throw error;
             } finally {
+                store.runtime.finish(options != null);
                 if (options == null) releaseResources();
             }
         });
@@ -326,6 +328,10 @@ final class M2mTranslation {
 
     boolean missingMlPacks() { return mlClient != null && mlClient.missing; }
 
+    boolean availableAfterPreparation() {
+        return !cancelled && (gguf == null || gguf.ready());
+    }
+
     synchronized Task<Void> recoverAfterTimeout() {
         if (cancelled) {
             return com.google.android.gms.tasks.Tasks.forException(new IOException("M2M100 đã đóng."));
@@ -334,6 +340,14 @@ final class M2mTranslation {
             gguf.cancel();
             return com.google.android.gms.tasks.Tasks.forException(new IOException("Translation timed out"));
         }
+        if (store.ml) {
+            if (mlClient != null) mlClient.close();
+            mlClient = null;
+            mlPair = null;
+            return com.google.android.gms.tasks.Tasks.forResult(null);
+        }
+        if (options == null) return com.google.android.gms.tasks.Tasks.forException(
+                new IOException("ONNX session unavailable"));
         sentenceCancelled = true;
         try {
             options.setTerminate(true);
@@ -377,6 +391,7 @@ final class M2mTranslation {
             if (options != null) {
                 options.close();
                 options = null;
+                store.runtime.release();
             }
         }
         try {

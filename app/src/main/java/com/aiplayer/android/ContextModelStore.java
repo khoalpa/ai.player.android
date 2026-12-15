@@ -20,6 +20,7 @@ import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
 
 final class ContextModelStore {
+    final ModelRuntime runtime = new ModelRuntime();
     static final String NAME = "Qwen3-4B Q4_K_M";
     static final String SHA256 = "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5";
     private static final String FILENAME = "Qwen3-4B-Q4_K_M.gguf";
@@ -32,6 +33,8 @@ final class ContextModelStore {
         void update(long written, long total);
     }
 
+    final String id;
+    final String downloadKey;
     final String name;
     final String sizeLabel;
     final String sha256;
@@ -43,11 +46,21 @@ final class ContextModelStore {
     final File checkpoints;
 
     ContextModelStore(Context context, boolean light) {
-        name = light ? "Qwen3-1.7B Q4_K_M" : NAME;
-        sizeLabel = light ? "1,28 GB" : "2,50 GB";
-        sha256 = light ? "d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5" : SHA256;
-        filename = light ? "Qwen3-1.7B-Q4_K_M.gguf" : FILENAME;
-        url = light ? "https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/" + filename : URL;
+        this(context, light ? ModelPreferences.LIGHT : ModelPreferences.STANDARD);
+    }
+
+    ContextModelStore(Context context, String id) {
+        this.id = id;
+        boolean light = ModelPreferences.LIGHT.equals(id);
+        boolean gemma = ModelPreferences.GEMMA_IT.equals(id);
+        downloadKey = gemma ? "context:gemma-it" : light ? "context:light" : "context:standard";
+        name = gemma ? "Gemma 3 4B IT Q4_K_M" : light ? "Qwen3-1.7B Q4_K_M" : NAME;
+        sizeLabel = gemma ? "2,49 GB" : light ? "1,28 GB" : "2,50 GB";
+        sha256 = gemma ? "882e8d2db44dc554fb0ea5077cb7e4bc49e7342a1f0da57901c0802ea21a0863"
+                : light ? "d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5" : SHA256;
+        filename = gemma ? "gemma-3-4b-it-Q4_K_M.gguf" : light ? "Qwen3-1.7B-Q4_K_M.gguf" : FILENAME;
+        url = gemma ? "https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/resolve/d097622/" + filename
+                : light ? "https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/" + filename : URL;
         maxBytes = light ? 1_350_000_000L : MAX_BYTES;
         file = new File(new File(context.getNoBackupFilesDir(), "context-model"), filename);
         checkpoints = new File(context.getCacheDir(), "context-translation");

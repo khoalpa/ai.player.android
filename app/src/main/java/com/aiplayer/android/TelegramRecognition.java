@@ -18,6 +18,7 @@ final class TelegramRecognition {
     private final List<Runnable> waiting = new ArrayList<>();
     private final Runnable changed;
     private volatile int generation;
+    private ModelRuntime whisperRuntime;
     private long handle; // Access only on SpeechLanguage.worker.
     private int jobs;
     private volatile int audioVersion;
@@ -31,7 +32,7 @@ final class TelegramRecognition {
         this.activity = activity;
         this.changed = changed;
         models = activity.offlineModels();
-        vosk = new OriginalAudioCaptionGenerator(activity, new VoskModelStore(activity));
+        vosk = new OriginalAudioCaptionGenerator(activity, new VoskModelStore(activity, models::recognitionRuntime));
     }
 
     static String resolve(String language, String preferred, String transcript, List<String> installed) {
@@ -105,7 +106,13 @@ final class TelegramRecognition {
             if (token != generation) return;
             try {
                 System.loadLibrary("aiplayer_whisper");
-                handle = openWhisper(w.file(activity).getAbsolutePath());
+                whisperRuntime = models.recognitionRuntime(w.id);
+                whisperRuntime.begin();
+                try {
+                    handle = openWhisper(w.file(activity).getAbsolutePath());
+                } finally {
+                    whisperRuntime.finish(handle != 0);
+                }
                 boolean ok = handle != 0;
                 main.post(() -> complete(token, ok, false));
             } catch (RuntimeException | LinkageError | OutOfMemoryError error) {
@@ -205,7 +212,10 @@ final class TelegramRecognition {
         waiting.clear();
         vosk.releaseCachedModel(() -> {});
         SpeechLanguage.worker.execute(() -> {
-            if (handle != 0) freeWhisper(handle);
+            if (handle != 0) {
+                freeWhisper(handle);
+                whisperRuntime.release();
+            }
             handle = 0;
         });
     }

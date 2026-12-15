@@ -5,6 +5,29 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class TelegramTranslationTest {
+    @Test public void onlyOnnxCanReuseSessionAfterCancellation() {
+        assertTrue(TelegramPostTranslation.releaseOnCancel(true, false));
+        assertTrue(TelegramPostTranslation.releaseOnCancel(false, true));
+        assertFalse(TelegramPostTranslation.releaseOnCancel(false, false));
+    }
+
+    @Test public void fallbackIsCachedUnderExplicitMlKitSelectionOnly() {
+        String fallback = TelegramPostTranslation.resultModel("gemma", true);
+        assertEquals(ModelPreferences.ML, fallback);
+        assertEquals("gemma", TelegramPostTranslation.resultModel("gemma", false));
+        assertNotEquals(TelegramPostTranslation.key("gemma", "post", "zh", "vi"),
+                TelegramPostTranslation.key(fallback, "post", "zh", "vi"));
+    }
+
+    @Test public void cancelledGgufSessionCannotReopen() throws Exception {
+        GgufTranslation session = new GgufTranslation(null);
+        session.cancel();
+        assertFalse(session.ready());
+        assertThrows(java.io.InterruptedIOException.class, session::prepare);
+        session.close();
+        assertFalse(session.ready());
+    }
+
     @Test public void pendingPostCannotMakeLoadingModelReady() {
         assertEquals(TelegramModelState.LOADING, TelegramModelState.resolve(true, false, true, false, true, false, true));
         assertEquals(TelegramModelState.READY, TelegramModelState.resolve(true, false, true, false, true, true, false));
