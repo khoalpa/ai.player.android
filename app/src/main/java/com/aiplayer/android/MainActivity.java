@@ -5863,10 +5863,16 @@ public final class MainActivity extends ComponentActivity {
         if (key.isEmpty()) return ui("common.auto");
         M2mModelStore translation = work.models.translationModel(key);
         if (translation != null) return translation.name;
-        if (key.equals(ModelPreferences.GEMMA_IT)) return work.models.gemmaIt.name;
-        if (key.equals(ModelPreferences.LIGHT)) return work.models.contextModel(true).name;
-        if (key.equals(ModelPreferences.STANDARD)) return work.models.contextModel(false).name;
-        return languageName(VoskModelStore.speechLanguage(key)) + " · " + voskVariant(key);
+        switch (key) {
+            case ModelPreferences.GEMMA_IT:
+                return work.models.gemmaIt.name;
+            case ModelPreferences.LIGHT:
+                return work.models.contextModel(true).name;
+            case ModelPreferences.STANDARD:
+                return work.models.contextModel(false).name;
+            default:
+                return languageName(VoskModelStore.speechLanguage(key)) + " · " + voskVariant(key);
+        }
     }
 
     private String voskVariant(String key) {
