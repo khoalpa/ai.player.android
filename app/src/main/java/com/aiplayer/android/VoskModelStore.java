@@ -537,7 +537,17 @@ final class VoskModelStore {
     }
 
     private File modelDir(String assetName) {
-        return new File(new File(context.getFilesDir(), "vosk_models"), assetName);
+        if (assetName == null || !assetName.matches("[a-z0-9][a-z0-9._~-]{0,159}")
+                || (!assetName.matches("model-[a-z0-9-]+") && !isAdded(assetName))) {
+            throw new IllegalArgumentException("Invalid Vosk model directory");
+        }
+        java.nio.file.Path root = context.getFilesDir().toPath().resolve("vosk_models");
+        java.nio.file.Path directory = root.resolve(assetName).normalize();
+        if (!directory.startsWith(root) || !root.equals(directory.getParent())
+                || java.nio.file.Files.isSymbolicLink(directory)) {
+            throw new IllegalArgumentException("Invalid Vosk model path");
+        }
+        return directory.toFile();
     }
 
     static String downloadPackage(String language) {
