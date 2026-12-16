@@ -55,7 +55,9 @@ final class M2mModelStore {
             "d8f7c76ed2a5e0822be39f0a4f95a55eb19c78f4593ce609e2edbc2aea4d380a", "", ""
     };
     private static final long[] LARGE_LIMITS = {642_761_252L, 877_337_095L, 2_423_393L, 5_000_000L, 10_000L};
+    final boolean ml;
     final boolean large;
+    private final String base;
     final String name;
     final String id;
     final String downloadSize;
@@ -64,6 +66,7 @@ final class M2mModelStore {
     private final String[] hashes;
     private final long[] limits;
     volatile String loadError;
+    final ModelRuntime runtime = new ModelRuntime();
 
     static java.util.Set<String> languages() {
         return LANGUAGES;
@@ -86,6 +89,8 @@ final class M2mModelStore {
     }
 
     M2mModelStore(File directory, boolean large) {
+        ml = false;
+        base = large ? LARGE_BASE : BASE;
         this.directory = directory;
         this.large = large;
         name = large ? LARGE_NAME : NAME;
@@ -94,6 +99,30 @@ final class M2mModelStore {
         paths = large ? LARGE_FILES : FILES;
         hashes = large ? LARGE_HASHES : HASHES;
         limits = large ? LARGE_LIMITS : LIMITS;
+    }
+
+    M2mModelStore(Context context, String mlKit) {
+        app = context.getApplicationContext();
+        ml = true; large = false;
+        id = ModelPreferences.ML; name = "ML Kit"; downloadSize = "";
+        directory = new File(context.getNoBackupFilesDir(), "mlkit-managed");
+        base = ""; paths = new String[0]; hashes = new String[0]; limits = new long[0];
+    }
+
+    private M2mModelStore(File directory, M2mModelStore original) {
+        this.directory = directory;
+        app = original.app; ml = original.ml; large = original.large;
+        base = original.base; name = original.name; id = original.id;
+        downloadSize = original.downloadSize; paths = original.paths;
+        hashes = original.hashes; limits = original.limits;
+    }
+
+    String family() { return ml ? "ML Kit" : "M2M100"; }
+
+    boolean supports(String source, String target) {
+        if (ml) return ("auto".equals(source) || com.google.mlkit.nl.translate.TranslateLanguage.fromLanguageTag(source) != null)
+                && com.google.mlkit.nl.translate.TranslateLanguage.fromLanguageTag(target) != null;
+        return supportsPair(source, target);
     }
 
     File encoder() { return file(paths[0]); }
@@ -218,7 +247,7 @@ final class M2mModelStore {
 
     private boolean transfer(android.net.Network network, int index, File destination, long completed, long offset,
                              BooleanSupplier cancelled, ContextModelStore.Progress progress) throws Exception {
-        URL url = new URL((large ? LARGE_BASE : BASE) + paths[index]);
+        URL url = new URL(base + paths[index]);
         HttpsURLConnection connection = (HttpsURLConnection) (network == null ? url.openConnection() : network.openConnection(url));
         try {
             connection.setConnectTimeout(20_000);
@@ -325,7 +354,7 @@ final class M2mModelStore {
                            ContextModelStore.Progress progress) throws Exception {
         File backup = backup();
         File staging = new File(directory.getParentFile(), directory.getName() + ".import");
-        M2mModelStore replacement = new M2mModelStore(staging, large);
+        M2mModelStore replacement = new M2mModelStore(staging, this);
         replacement.delete();
         try {
             if (archive) replacement.importArchive(resolver, documents.get(0), cancelled, progress);

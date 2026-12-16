@@ -62,6 +62,10 @@ public final class ModelDownloadBackground {
         this.context = context.getApplicationContext();
         this.models = models;
         request = context.getSharedPreferences(CHANNEL, Context.MODE_PRIVATE);
+        String pending = request.getString(MODEL, "");
+        if (pending.startsWith("context:") || LegacyModels.retiredTranslation(pending)) {
+            request.edit().clear().apply();
+        }
         preferences = context.getSharedPreferences("model_download_settings", Context.MODE_PRIVATE);
         connectivity = context.getSystemService(ConnectivityManager.class);
     }

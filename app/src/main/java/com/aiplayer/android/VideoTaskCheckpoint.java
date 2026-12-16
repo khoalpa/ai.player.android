@@ -34,18 +34,25 @@ final class VideoTaskCheckpoint {
     }
 
     M2mModelStore translationModel(OfflineModels models) {
-        if (models.m2mLarge.id.equals(model)) return models.m2mLarge;
-        if (models.m2m.id.equals(model)) return models.m2m;
-        return null;
+        M2mModelStore selected = models.translationModel(model);
+        if (selected != null) return selected;
+        // Resolve an obsolete or automatic choice exactly as a new subtitle job.
+        return models.defaults.translation(ModelPreferences.Task.SENTENCE, models,
+                LanguageUtils.recognitionLanguage(source, "auto"), target);
     }
 
     boolean modelAvailable(OfflineModels models) {
         if (target != null) {
             M2mModelStore selected = translationModel(models);
-            return selected == null ? models.readyForTranslation(models.m2m) || models.readyForTranslation(models.m2mLarge)
-                    : models.readyForTranslation(selected);
+            return canResumeTranslation(models.readyForTranslation(selected), models.m2mInstall(selected).active,
+                    !selected.ml && TranslationFallback.enabled(selected.app,
+                            LanguageUtils.recognitionLanguage(source, "auto"), target));
         }
         return acceptsSpeechModel(model, models.vosk.availableModelKeys(source));
+    }
+
+    static boolean canResumeTranslation(boolean ready, boolean busy, boolean backupEnabled) {
+        return !busy && (ready || backupEnabled);
     }
 
     static boolean acceptsSpeechModel(String model, List<String> installed) {

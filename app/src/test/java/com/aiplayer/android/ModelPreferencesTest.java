@@ -28,6 +28,6 @@ public class ModelPreferencesTest {
         for (ModelPreferences.Task task : ModelPreferences.Task.values()) assertTrue(labels.add(task.label));
         assertTrue(labels.contains("lid.task"));
         assertTrue(labels.contains("telegram.asr_task"));
-        assertEquals(9, labels.size());
+        assertEquals(7, labels.size());
     }
 }

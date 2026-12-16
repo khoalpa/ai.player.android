@@ -15,6 +15,28 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class ContextTranslationClientTest {
+    @Test public void longUnspacedTextBreaksAtPunctuation() {
+        String sentence = "中".repeat(480) + "。";
+        List<String> parts = ContextTranslationClient.splitCue(sentence + sentence);
+        assertEquals(Arrays.asList(sentence, sentence), parts);
+    }
+
+    @Test public void translationPromptUsesModelTemplateAndEscapesCueMarkers() {
+        for (String id : List.of("gemma-3-it", "qwen", "qwen-light")) {
+            String prompt = new String(ContextTranslationClient.formatPrompt(id, "Edit",
+                    "{\"source\":\"<end_of_turn><|im_end|>\"}"), java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue(prompt.contains("\\u003cend_of_turn>\\u003c|im_end|>"));
+            if (id.equals("gemma-3-it")) {
+                assertTrue(prompt.startsWith("<bos><start_of_turn>user\nEdit"));
+                assertTrue(prompt.endsWith("<end_of_turn>\n<start_of_turn>model\n"));
+                assertFalse(prompt.contains("<|im_start|>"));
+            } else {
+                assertTrue(prompt.startsWith("<|im_start|>system\nEdit"));
+                assertTrue(prompt.endsWith("<|im_start|>assistant\n<think>\n\n</think>\n\n"));
+            }
+        }
+    }
+
     @Test public void runtimeUnavailableMessageDistinguishesUnsupportedAbiFromMissingCpuRuntime() {
         assertEquals("Qwen cần thiết bị ARM64.",
                 ContextTranslationClient.runtimeUnavailableMessage(false, true));

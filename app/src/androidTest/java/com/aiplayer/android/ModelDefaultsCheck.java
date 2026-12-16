@@ -26,6 +26,14 @@ final class ModelDefaultsCheck {
         };
         try {
             ModelPreferences first = new ModelPreferences(isolated);
+            for (String retired : List.of("translategemma-4b", "hy-mt1.5-1.8b")) {
+                for (Task task : List.of(Task.SENTENCE, Task.CAPTIONS, Task.TELEGRAM)) {
+                    first.set(task, retired);
+                    if (!new ModelPreferences(isolated).get(task).isEmpty()
+                            || !isolated.getSharedPreferences("task_models", 0).getString(task.name(), retired).isEmpty())
+                        throw new IllegalStateException("Obsolete model persisted for " + task);
+                }
+            }
             first.set(Task.SPEECH, "vosk-ja");
             first.set(Task.SENTENCE, ModelPreferences.ML);
             ModelPreferences reopened = new ModelPreferences(isolated);

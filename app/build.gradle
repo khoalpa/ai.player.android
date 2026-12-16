@@ -18,7 +18,6 @@ def gitHead = gitMetadata(["rev-parse", "--verify", "HEAD"])
 def commit = gitHead != null && gitHead.matches("[0-9a-f]{40}|[0-9a-f]{64}") ? gitHead : ""
 def worktree = commit.isEmpty() ? null : gitMetadata(["status", "--porcelain", "--untracked-files=normal"])
 
-def qwenVulkan = providers.gradleProperty("aiplayerVulkan").orElse("OFF").get()
 def arm64Only = providers.gradleProperty("aiplayerArm64Only")
         .map { it.toBoolean() }.orElse(false).get()
 
@@ -68,15 +67,14 @@ android {
         externalNativeBuild {
             cmake {
                 abiFilters "arm64-v8a"
-                arguments("-DAIPLAYER_VULKAN_MODE=${qwenVulkan}")
             }
         }
         applicationId = "com.aiplayer.android"
         testInstrumentationRunner "com.aiplayer.android.VietnameseModelBenchmark"
         minSdk = 26
         targetSdk = 36
-        versionCode = 22
-        versionName = "0.2.2"
+        versionCode = 24
+        versionName = "0.2.4"
         buildConfigField "String", "GIT_COMMIT", '"' + commit + '"'
         buildConfigField "String", "GIT_WORKTREE", worktree == null ? '"unknown"'
                 : worktree.isEmpty() ? '"clean"' : '"dirty"'

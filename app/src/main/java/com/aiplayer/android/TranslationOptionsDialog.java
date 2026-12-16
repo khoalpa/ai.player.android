@@ -87,7 +87,7 @@ final class TranslationOptionsDialog {
             String pair = ("auto".equals(source) ? activity.ui("common.auto") : activity.languageName(source))
                     + " → " + activity.languageName(destination);
             boolean sameLanguage = source.equals(destination);
-            boolean supportedPair = M2mModelStore.supportsPair(source, destination);
+            boolean supportedPair = model.supports(source, destination);
             String route = sameLanguage ? activity.ui("models.same_language")
                     : !m2mSupported ? activity.ui("models.requires_arm64")
                     : !supportedPair ? activity.ui("models.m2m_pair_unsupported") : activity.ui("models.direct");
@@ -121,7 +121,7 @@ final class TranslationOptionsDialog {
             String destination = codes.get(targetPosition);
             M2mModelStore model = selectedModel(sentenceEngine, models);
             if (!source.equals(destination)) {
-                if (!m2mSupported || !M2mModelStore.supportsPair(source, destination)) return;
+                if (!m2mSupported || !model.supports(source, destination)) return;
                 if (!models.readyForTranslation(model) && !TranslationFallback.enabled(activity, source, destination)) {
                     activity.showAddM2mModel(models, model);
                     return;
@@ -145,15 +145,15 @@ final class TranslationOptionsDialog {
     private static List<String> availableEngines(OfflineModels models, boolean supported, String source, String target) {
         List<String> engines = new ArrayList<>();
         if (supported && M2mModelStore.supportsPair(source, target)) {
-            if (models.readyForTranslation(models.m2m)) engines.add(models.m2m.id);
-            if (models.readyForTranslation(models.m2mLarge)) engines.add(models.m2mLarge.id);
+            for (M2mModelStore model : models.translationModels())
+                if (model.supports(source, target) && models.readyForTranslation(model)) engines.add(model.id);
         }
         return engines;
     }
 
     private static M2mModelStore selectedModel(MainActivity.ModelPicker engine, OfflineModels models) {
         Object selected = engine.getSelectedItem();
-        if (models.m2mLarge.id.equals(selected)) return models.m2mLarge;
-        return models.m2m;
+        M2mModelStore model = models.translationModel(String.valueOf(selected));
+        return model == null ? models.m2mLarge : model;
     }
 }

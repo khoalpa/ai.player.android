@@ -303,30 +303,6 @@ final class VideoSession {
 
     TaskProgress translationProgress;
     TranscriptCue activeTranslationCue;
-    private QwenRun lastQwenRun;
-
-    static final class QwenRun {
-        final String processor;
-        final long elapsedMs;
-        final int cues;
-
-        QwenRun(String processor, long elapsedMs, int cues) {
-            this.processor = processor;
-            this.elapsedMs = elapsedMs;
-            this.cues = cues;
-        }
-    }
-
-    QwenRun lastQwenRun() {
-        return lastQwenRun;
-    }
-
-    private void recordQwenRun(long startedAt, int count) {
-        String processor = translator.processorLabel();
-        if (!processor.isEmpty() && count > 0) {
-            lastQwenRun = new QwenRun(processor, SystemClock.elapsedRealtime() - startedAt, count);
-        }
-    }
 
     VideoSession(Context context, Consumer<String> changed, OfflineModels models) {
         this.context = context.getApplicationContext();
@@ -362,8 +338,6 @@ final class VideoSession {
         videoIdentity = restored == null ? null : restored.identity;
         contextDraft = null;
         contextUndo = null;
-        improvementUndo.clear();
-        improvementUndoVersion = -1;
         videoName = restored == null ? "Video" : restored.name;
         transcriptVersion++;
         tracks.clear();
@@ -1061,60 +1035,6 @@ final class VideoSession {
         return !busy && targetLanguage != null && cues.contains(cue);
     }
 
-    private long improvementUndoVersion = -1;
-    private boolean improvementUndoTranslation;
-    private final java.util.Map<Integer, TranscriptCue> improvementUndo = new java.util.LinkedHashMap<>();
-
-    boolean canUndoImprovements() {
-        return !busy && improvementUndoVersion == transcriptVersion;
-    }
-
-    boolean canUndoImprovements(boolean translation) {
-        return canUndoImprovements() && improvementUndoTranslation == translation;
-    }
-
-    void applyImprovements(long version, boolean translation,
-                           List<TranscriptImprovements.Suggestion> selected) {
-        if (busy || version != transcriptVersion || selected.isEmpty()) return;
-        improvementUndo.clear();
-        for (TranscriptImprovements.Suggestion suggestion : selected) {
-            TranscriptCue cue = cues.get(suggestion.index);
-            improvementUndo.put(suggestion.index, cue.copy());
-            if (translation) {
-                if (suggestion.generatedTranslation) {
-                    cue.setTranslation(suggestion.after, TranscriptCue.TranslationOrigin.AUTOMATIC);
-                    cue.translatedDirectly = true;
-                } else {
-                    cue.targetText = suggestion.after;
-                }
-                if (!suggestion.issue.isEmpty()) cue.translationNeedsReview = true;
-            } else {
-                cue.sourceText = suggestion.after;
-                if (cue.wordStarts != null && !suggestion.before.equals(suggestion.after)) {
-                    cue.wordStarts = TranscriptImprovements.remapWordStarts(cue.wordStarts,
-                            suggestion.before, suggestion.after, suggestion.contentChanged);
-                }
-                if (suggestion.contentChanged || cue.translationOrigin == TranscriptCue.TranslationOrigin.ORIGINAL) {
-                    cue.syncTranslationAfterSourceEdit();
-                }
-            }
-        }
-        improvementUndoTranslation = translation;
-        improvementUndoVersion = ++transcriptVersion;
-        timeline.rebuild();
-        changed.accept(UiText.label("task.sentences_applied", "count", String.valueOf(selected.size())));
-    }
-
-    void undoImprovements() {
-        if (!canUndoImprovements()) return;
-        improvementUndo.forEach((index, snapshot) -> restoreCue(cues.get(index), snapshot));
-        improvementUndo.clear();
-        improvementUndoVersion = -1;
-        transcriptVersion++;
-        timeline.rebuild();
-        changed.accept(UiText.label("task.transcript_improvement_undone"));
-    }
-
     void replaceSentences(List<TranscriptCue> edited) {
         if (busy) return;
         for (TranscriptCue cue : edited) {
@@ -1159,7 +1079,6 @@ final class VideoSession {
             failedTarget = null;
         }
         contextUndo = null;
-        improvementUndoVersion = -1;
         transcriptVersion++;
         timeline.rebuild();
         changed.accept(UiText.label("manual.applied", "count", Integer.toString(cues.size())));
@@ -1313,11 +1232,10 @@ final class VideoSession {
             transcriptVersion++;
         }
         ContextTranslationClient contextual = contextModel == null ? null
-                : new ContextTranslationClient(contextModel, glossary, settings.qwenProcessor);
+                : new ContextTranslationClient(contextModel, glossary, AppSettings.QwenProcessor.AUTO);
         if (contextual != null && contextToResume != null) contextual.retryPendingRows();
         translator = new TranslationClient(contextual);
         if (!inContext && useM2m) translator.useM2m(sentenceModel);
-        long startedAt = SystemClock.elapsedRealtime();
         runningTask = Task.TRANSLATION;
         if (!inContext && selected == null) {
             taskCheckpoint = new VideoTaskCheckpoint(video, videoIdentity, videoName, settings.sourceLanguage,
@@ -1337,8 +1255,7 @@ final class VideoSession {
         startModel(model);
         taskTiming.identify(UiText.label(inContext ? "task.context_translation" : "timing.sentence_translation")
                 + " · " + model + "\n" + UiText.label("settings.language") + " · "
-                + (settings.sourceLanguage == null ? UiText.label("common.auto") : settings.sourceLanguage) + " → " + target
-                + (inContext ? "\n" + UiText.label("task.processor_preference") + " · " + settings.qwenProcessor.name() : ""));
+                + (settings.sourceLanguage == null ? UiText.label("common.auto") : settings.sourceLanguage) + " → " + target);
         timedTranslationTarget = selected == null ? target : null;
         translationTaskTarget = target;
         activeTranslationCue = null;
@@ -1401,7 +1318,6 @@ final class VideoSession {
                 if (request != revision) return;
                 contextStep = null;
                 activeTranslationCue = null;
-                recordQwenRun(startedAt, count);
                 finishedTranslationDiagnostics = translationDiagnostics(false);
                 finishedQwenResponse = translator.liveQwenResponse();
                 activeModel = null;

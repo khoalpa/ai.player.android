@@ -53,7 +53,6 @@ import android.widget.ProgressBar;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -89,7 +88,7 @@ import androidx.media3.ui.PlayerView;
 public final class MainActivity extends ComponentActivity {
     private enum DocumentRequest {
         OPEN_VIDEO, OPEN_SUBTITLES, EXPORT_TRANSCRIPT, EXPORT_MODEL, IMPORT_M2M_MODEL, IMPORT_VOSK_MODEL, IMPORT_WHISPER,
-        IMPORT_M2M_LARGE_MODEL, IMPORT_QWEN_LIGHT, IMPORT_QWEN, IMPORT_MANUAL_TRANSLATION,
+        IMPORT_M2M_LARGE_MODEL, IMPORT_MANUAL_TRANSLATION,
         IMPORT_INTERFACE_LANGUAGE, EXPORT_INTERFACE_LANGUAGE, EXPORT_ONLINE_VIDEO
     }
 
@@ -105,8 +104,6 @@ public final class MainActivity extends ComponentActivity {
     private final ActivityResultLauncher<Intent> whisperPicker = documentLauncher(DocumentRequest.IMPORT_WHISPER);
     private final ActivityResultLauncher<Intent> voskPicker = documentLauncher(DocumentRequest.IMPORT_VOSK_MODEL);
     private final ActivityResultLauncher<Intent> m2mLargePicker = documentLauncher(DocumentRequest.IMPORT_M2M_LARGE_MODEL);
-    private final ActivityResultLauncher<Intent> qwenLightPicker = documentLauncher(DocumentRequest.IMPORT_QWEN_LIGHT);
-    private final ActivityResultLauncher<Intent> qwenPicker = documentLauncher(DocumentRequest.IMPORT_QWEN);
     private final ActivityResultLauncher<Intent> manualTranslationPicker =
             documentLauncher(DocumentRequest.IMPORT_MANUAL_TRANSLATION);
     private String pendingTranscriptExport;
@@ -161,7 +158,6 @@ public final class MainActivity extends ComponentActivity {
     private AlertDialog transcriptReviewDialog;
     private final java.util.function.Consumer<String> workObserver = message -> {
         if (started && !destroyed) {
-            stopImprovementForVideoTask();
             updateControls(message);
             showTranscriptReview();
         }
@@ -289,8 +285,6 @@ public final class MainActivity extends ComponentActivity {
     private Button primary, transcript, subtitlesButton, speechButton, followButton;
     private ImageButton cancel;
     private Button transcriptMissing;
-    private Button improveSource;
-    private Button improveTranslation;
     private Button manualTranslation;
     private ListView cueList;
     private CueAdapter cueAdapter;
@@ -336,6 +330,7 @@ public final class MainActivity extends ComponentActivity {
         interfaceLanguages = new InterfaceLanguages(this);
         selectTheme();
         super.onCreate(state);
+        LegacyModels.migrate(this);
         appUpdates = new AppUpdates(this, () -> !hasVideo && settingsScreen == null
                 && hasWindowFocus() && canInstallAppUpdate());
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -519,7 +514,6 @@ public final class MainActivity extends ComponentActivity {
             intent.setAction(null);
             if (finishedAt == 0L) {
                 if (session.runningTask != null) showTaskVideo();
-                else if (activeImprovement != null) showImprovementDetails(activeImprovement);
             } else {
                 for (VideoWork.Result result : work.taskHistory()) {
                     if (result.finishedAt == finishedAt) {
@@ -1652,8 +1646,7 @@ public final class MainActivity extends ComponentActivity {
     private void updateHomeTask() {
         if (destroyed || hasVideo || home == null) return;
         home.refreshRecentStatuses();
-        boolean hasImprovement = work.taskHistory().isEmpty() && hasVisibleReviews();
-        home.bindTaskHistory(work.taskHistory().isEmpty() && !hasImprovement ? null : this::showTaskHistory);
+        home.bindTaskHistory(work.taskHistory().isEmpty() ? null : this::showTaskHistory);
         if (session.runningTask != null) {
             scheduleTaskClock();
             boolean audio = session.runningTask == VideoSession.Task.TRANSCRIPT;
@@ -1674,16 +1667,6 @@ public final class MainActivity extends ComponentActivity {
             home.bindTask(ui("player.download_video"), videoDownloads.activeTitle(), TaskState.RUNNING,
                     percent < 0 ? videoDownloads.activeLabel() : null, percent, percent < 0 ? 0 : 100,
                     videoDownloads::show, null, videoDownloads::cancel);
-            return;
-        }
-        if (activeImprovement != null && activeImprovement.running()) {
-            ImprovementReview review = activeImprovement;
-            boolean scan = review.stage == ImprovementReview.Stage.SCAN;
-            boolean generate = review.stage == ImprovementReview.Stage.GENERATE;
-            home.bindTask(ui(review.titleKey()), review.name, TaskState.RUNNING,
-                    review.stage == ImprovementReview.Stage.PREPARE ? null : improvementSummary(review),
-                    scan ? review.checked : review.completed, scan ? review.total : generate ? review.batchSize : 0,
-                    () -> showImprovementDetails(review), null, () -> finishImprovement(review, true));
             return;
         }
         VideoTaskCheckpoint interrupted = work.interruptedTask();
@@ -1720,7 +1703,7 @@ public final class MainActivity extends ComponentActivity {
                         work.markResultViewed(result);
                         updateHomeTask();
                     });
-            home.taskMenu(anchor -> taskMenu(anchor, null, result, null,
+            home.taskMenu(anchor -> taskMenu(anchor, null, result,
                     () -> showTaskDetails(result, ui("home.open"), () -> openTaskResult(result))));
             return;
         }
@@ -1734,21 +1717,6 @@ public final class MainActivity extends ComponentActivity {
                     () -> { showTaskVideo(); retryVideoTask(failed); }, null);
             return;
         }
-        ImprovementReview review = savedImprovement(improvementReviews().getString("recent", null));
-        if (review != null && reviewVisible(review) && canResumeVideo(Uri.parse(review.video))) {
-            TaskState state = review.stage == ImprovementReview.Stage.FAILED ? TaskState.FAILED
-                    : review.stage == ImprovementReview.Stage.REVIEW ? TaskState.DONE : TaskState.STOPPED;
-            home.bindTask(ui(review.titleKey()), review.name, state,
-                    state == TaskState.FAILED && !TextUtils.isEmpty(review.error) ? displayFailure(review.error)
-                            : state == TaskState.DONE ? improvementSummary(review) : improvementCounts(review),
-                    0, 0, () -> showImprovementDetails(review),
-                    () -> openImprovementVideo(review, state != TaskState.DONE), () -> {
-                        improvementReviews().edit().remove("recent").putBoolean("dismissed_recent", true).apply();
-                        updateHomeTask();
-                    });
-            home.taskMenu(anchor -> taskMenu(anchor, null, null, review, () -> showImprovementDetails(review)));
-            return;
-        }
         home.bindTask(null, null, null, null, 0, 0, null, null, null);
     }
 
@@ -1760,57 +1728,23 @@ public final class MainActivity extends ComponentActivity {
                 && dismissedFailure.task == session.failedTask();
     }
 
-    private boolean reviewVisible(ImprovementReview review) {
-        return review.running() || review.stage == ImprovementReview.Stage.REVIEW ||
-                improvementReviews().getLong("hidden:" + improvementKey(review), -1) != review.updatedAt;
-    }
-
-    private Boolean hasReviews;
-
-    private boolean hasVisibleReviews() {
-        if (hasReviews == null) hasReviews = !visibleReviews().isEmpty();
-        return hasReviews;
-    }
-
-    private List<ImprovementReview> visibleReviews() {
-        List<ImprovementReview> reviews = new ArrayList<>();
-        for (String key : improvementReviews().getAll().keySet()) {
-            if (!key.startsWith("source:") && !key.startsWith("translation:")) continue;
-            ImprovementReview review = savedImprovement(key);
-            if (review != null && reviewVisible(review)) reviews.add(review);
-        }
-        return reviews;
-    }
-
-    private boolean removable(ImprovementReview review) {
-        return review.stage == ImprovementReview.Stage.FAILED || review.stage == ImprovementReview.Stage.STOPPED;
-    }
-
     private final class TaskSelection {
         final List<VideoWork.Result> results = new ArrayList<>();
-        final List<ImprovementReview> reviews = new ArrayList<>();
 
         TaskSelection() {}
 
         TaskSelection(long since) {
             for (VideoWork.Result result : work.taskHistory())
                 if (result.finishedAt >= since) results.add(result);
-            for (ImprovementReview review : visibleReviews())
-                if (removable(review) && review.updatedAt >= since) reviews.add(review);
         }
 
-        int size() { return results.size() + reviews.size(); }
+        int size() { return results.size(); }
 
         void clear() {
-            hasReviews = null;
             work.removeHistory(results);
-            android.content.SharedPreferences.Editor editor = improvementReviews().edit();
             for (VideoWork.Result result : results)
                 if (result.failed && result.video.equals(session.videoUri()) && result.task == session.failedTask())
                     dismissedFailure = result;
-            for (ImprovementReview review : reviews)
-                if (removable(review)) editor.putLong("hidden:" + improvementKey(review), review.updatedAt);
-            editor.apply();
             updateHomeTask();
         }
     }
@@ -1821,54 +1755,44 @@ public final class MainActivity extends ComponentActivity {
                 .setPositiveButton(ui("common.delete"), (d, w) -> delete.run()).show();
     }
 
-    private void taskMenu(View anchor, AlertDialog dialog, VideoWork.Result result,
-                          ImprovementReview review, Runnable details) {
+    private void taskMenu(View anchor, AlertDialog dialog, VideoWork.Result result, Runnable details) {
         PlayerPopupMenu menu = new PlayerPopupMenu(anchor, settings);
         menu.add(ui("task.details")).setOnMenuItemClickListener(item -> { details.run(); return true; });
-        boolean stopped = result != null ? result.stopped : review.stage == ImprovementReview.Stage.STOPPED;
-        boolean failed = result != null ? result.failed : review.stage == ImprovementReview.Stage.FAILED;
+        boolean stopped = result.stopped;
+        boolean failed = result.failed;
         if ((stopped || failed) && session.runningTask == null && !videoDownloads.isDownloading()
-                && canResumeVideo(result != null ? result.video : Uri.parse(review.video))) {
+                && canResumeVideo(result.video)) {
             menu.add(ui(failed ? "common.retry" : "task.resume_background")).setOnMenuItemClickListener(item -> {
                 if (dialog != null) dialog.dismiss();
-                if (result != null) openTaskResult(result, true, false);
-                else openImprovementVideo(review, true);
+                openTaskResult(result, true, false);
                 return true;
             });
         }
         if (dialog == null) {
             menu.add(ui("common.close")).setOnMenuItemClickListener(item -> {
-                if (result != null) work.markResultViewed(result);
-                else improvementReviews().edit().remove("recent").putBoolean("dismissed_recent", true).apply();
+                work.markResultViewed(result);
                 updateHomeTask();
                 return true;
             });
         }
-        if (result != null || removable(review)) {
-            menu.add(1, PlayerAppearance.dangerLabel(this, ui("home.remove_history"))).setOnMenuItemClickListener(item -> {
-                if (dialog != null) dialog.dismiss();
-                TaskSelection selection = new TaskSelection();
-                if (result != null) selection.results.add(result);
-                else selection.reviews.add(review);
-                if (dialog == taskDialog) taskDialog = null;
-                selection.clear();
-                if (dialog != null) showTaskHistory();
-                showTaskUndo(() -> {
-                    hasReviews = null;
-                    if (result != null) {
-                        if (dismissedFailure == result) dismissedFailure = null;
-                        work.restoreHistory(result);
-                    }
-                    else improvementReviews().edit().remove("hidden:" + improvementKey(review)).apply();
-                    updateHomeTask();
-                    if (dialog != null && taskDialog != null && taskDialog.isShowing()) {
-                        taskDialog.dismiss();
-                        showTaskHistory();
-                    } else if (dialog != null && !hasVideo) showTaskHistory();
-                });
-                return true;
+        menu.add(1, PlayerAppearance.dangerLabel(this, ui("home.remove_history"))).setOnMenuItemClickListener(item -> {
+            if (dialog != null) dialog.dismiss();
+            TaskSelection selection = new TaskSelection();
+            selection.results.add(result);
+            if (dialog == taskDialog) taskDialog = null;
+            selection.clear();
+            if (dialog != null) showTaskHistory();
+            showTaskUndo(() -> {
+                if (dismissedFailure == result) dismissedFailure = null;
+                work.restoreHistory(result);
+                updateHomeTask();
+                if (dialog != null && taskDialog != null && taskDialog.isShowing()) {
+                    taskDialog.dismiss();
+                    showTaskHistory();
+                } else if (dialog != null && !hasVideo) showTaskHistory();
             });
-        }
+            return true;
+        });
         menu.show();
     }
 
@@ -1893,33 +1817,6 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout list = form();
         AlertDialog dialog = historyDialog("home.task_history", list);
         List<HistoryRow> rows = new ArrayList<>();
-        for (ImprovementReview review : visibleReviews()) {
-            LinearLayout row = historyRow();
-            LinearLayout details = historyRowDetails(row, () -> {
-                dialog.dismiss();
-                showImprovementDetails(review);
-            });
-            historyLine(details, ui(review.titleKey()), true);
-            historyFilename(details, homeTaskName(Uri.parse(review.video), review.name));
-            PlayerAppearance.StatusIcon icon;
-            switch (review.stage) {
-                case FAILED:
-                    icon = PlayerAppearance.StatusIcon.ERROR;
-                    break;
-                case STOPPED:
-                    icon = PlayerAppearance.StatusIcon.WARNING;
-                    break;
-                case REVIEW:
-                    icon = PlayerAppearance.StatusIcon.SUCCESS;
-                    break;
-                default:
-                    icon = PlayerAppearance.StatusIcon.WORKING;
-            }
-            historyStatus(details, historyStateAndTime(improvementSummary(review), review.updatedAt), icon);
-            iconButton(row, R.drawable.ic_control_more, ui("common.options"), false, null)
-                    .setOnClickListener(anchor -> taskMenu(anchor, dialog, null, review, details::performClick));
-            rows.add(new HistoryRow(row, review.updatedAt));
-        }
         for (VideoWork.Result result : work.taskHistory()) {
             String task = ui(result.task == VideoSession.Task.TRANSLATION
                     ? "transcript.translate_transcript" : "transcript.create");
@@ -1951,7 +1848,7 @@ public final class MainActivity extends ComponentActivity {
                     : result.stopped ? PlayerAppearance.StatusIcon.WARNING : PlayerAppearance.StatusIcon.SUCCESS;
             historyStatus(details, historyStateAndTime(state, result.finishedAt), icon);
             iconButton(row, R.drawable.ic_control_more, ui("common.options"), false, null)
-                    .setOnClickListener(anchor -> taskMenu(anchor, dialog, result, null, details::performClick));
+                    .setOnClickListener(anchor -> taskMenu(anchor, dialog, result, details::performClick));
             rows.add(new HistoryRow(row, result.finishedAt));
         }
         if (rows.isEmpty()) return;
@@ -2452,10 +2349,8 @@ public final class MainActivity extends ComponentActivity {
     private ModelExport modelExport(String model) throws java.io.IOException {
         WhisperModel detector = WhisperModel.from(model);
         if (detector != null) return detector.export(this);
-        if ("qwen-light".equals(model)) return work.models.contextModel(true).exportModel();
-        if ("qwen".equals(model)) return work.models.contextModel(false).exportModel();
-        if (work.models.m2m.id.equals(model)) return work.models.m2m.exportModel();
-        if (work.models.m2mLarge.id.equals(model)) return work.models.m2mLarge.exportModel();
+        M2mModelStore translation = work.models.translationModel(model);
+        if (translation != null) return translation.exportModel();
         return work.models.vosk.exportModel(model);
     }
 
@@ -2574,17 +2469,8 @@ public final class MainActivity extends ComponentActivity {
             }
             return;
         }
-        if (request == DocumentRequest.IMPORT_QWEN_LIGHT || request == DocumentRequest.IMPORT_QWEN) {
-            if (result == RESULT_OK && data != null && data.getData() != null && !session.busy) {
-                OfflineModels models = work.models;
-                models.importContextModel(models.contextModel(request == DocumentRequest.IMPORT_QWEN_LIGHT),
-                        getContentResolver(), data.getData());
-            }
-            return;
-        }
         if (request == DocumentRequest.IMPORT_M2M_MODEL || request == DocumentRequest.IMPORT_M2M_LARGE_MODEL) {
-            M2mModelStore model = request == DocumentRequest.IMPORT_M2M_LARGE_MODEL
-                    ? work.models.m2mLarge : work.models.m2m;
+            M2mModelStore model = request == DocumentRequest.IMPORT_M2M_LARGE_MODEL ? work.models.m2mLarge : work.models.m2m;
             if (result != RESULT_OK || data == null || session.busy) {
                 if (!work.models.m2mInstall(model).active) work.models.m2mInstall(model).publish();
                 return;
@@ -2889,28 +2775,21 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void editCueTranslation(TranscriptCue cue) {
-        editCueTranslation(cue, false, null);
-    }
-
-    private void editCueTranslation(TranscriptCue cue, boolean improvement, String proposed) {
         if (!session.canEditTranslation(cue)) return;
         LinearLayout form = form();
         List<String> codes = new ArrayList<>(SOURCE_LANGUAGES);
         codes.add(0, "auto");
         Spinner source = languages(form, ui("transcript.source_language"), codes,
-                improvement && codes.contains(session.sourceLanguage) ? session.sourceLanguage : settings.sourceLanguage);
+                settings.sourceLanguage);
         EditText original = new EditText(this);
         original.setHint(ui("player.original_audio"));
         original.setText(cue.sourceText);
         addLabel(form, ui("player.original_audio"));
         form.addView(original);
-        if (improvement && cue.hasTranslation()) {
-            processingLabel(form, ui("review.current_translation") + "\n" + cue.targetText);
-        }
         EditText translation = new EditText(this);
         translation.setHint(ui("transcript.import_translation"));
-        translation.setText(proposed == null ? cue.targetText : proposed);
-        TextView translationLabel = processingLabel(form, proposed == null ? ui("transcript.edit_translation") : ui("transcript.suggestion"));
+        translation.setText(cue.targetText);
+        processingLabel(form, ui("transcript.edit_translation"));
         form.addView(translation);
 
         LinearLayout editor = column();
@@ -2923,16 +2802,11 @@ public final class MainActivity extends ComponentActivity {
                 .setTitle(ui("transcript.process_at", "time", TranscriptParser.formatTime(cue.startMs)))
                 .setView(editor).setNegativeButton(ui("common.later"), null)
                 .setNeutralButton(ui("common.hide_keyboard"), null).create();
-        String action = improvement ? ui("review.generate")
-                : session.translationModelUnavailable ? ui("transcript.download_model_and_translate") : ui("transcript.translate_sentence");
+        String action = session.translationModelUnavailable ? ui("transcript.download_model_and_translate") : ui("transcript.translate_sentence");
         LinearLayout sourceActions = row(form);
         form.setPaddingRelative(form.getPaddingStart(), form.getPaddingTop(), form.getPaddingEnd(), 0);
         button(sourceActions, ui("player.replay"), () -> {
             if (!session.canEditTranslation(cue)) return;
-            if (improvement) {
-                playImprovementCue(dialog, cue);
-                return;
-            }
             read = CueTimeline.Mode.OFF;
             speech.stop();
             updateControls(null);
@@ -2942,10 +2816,6 @@ public final class MainActivity extends ComponentActivity {
         Button translate = button(sourceActions, action, () -> {
             if (!session.canEditTranslation(cue)) return;
             String sourceCode = codes.get(source.getSelectedItemPosition());
-            if (improvement) {
-                previewM2mTranslation(dialog, cue, sourceCode, original, translation, translationLabel);
-                return;
-            }
             M2mModelStore preferred = work.models.defaults.translation(
                     Task.SENTENCE, work.models, sourceCode, session.targetLanguage);
             dialog.dismiss();
@@ -2979,84 +2849,6 @@ public final class MainActivity extends ComponentActivity {
             android.view.Window window = dialog.getWindow();
             if (window != null) WindowCompat.getInsetsController(window, view).hide(WindowInsetsCompat.Type.ime());
         });
-    }
-
-    private void previewM2mTranslation(AlertDialog editor, TranscriptCue cue, String sourceCode,
-                                       EditText original, EditText translation, TextView translationLabel) {
-        if ("auto".equals(sourceCode) || sourceCode.equals(session.targetLanguage)) {
-            original.setError(ui("review.different_languages"));
-            return;
-        }
-        boolean available = work.models.readyForTranslation(work.models.m2m);
-        boolean allowBackup = TranslationFallback.enabled(this, sourceCode, session.targetLanguage);
-        if (!available && !allowBackup) {
-            original.setError(ui("review.m2m_requirements"));
-            return;
-        }
-        if (improvementEngine != null) {
-            original.setError(ui("review.m2m_already_running"));
-            return;
-        }
-        long version = session.transcriptVersion();
-        String input = original.getText().toString().trim();
-        String target = session.targetLanguage;
-        String rules = improvementRules("translation_corrections_" + target);
-        M2mTranslation engine = new M2mTranslation(work.models.m2m);
-        AlertDialog progress = new PlayerAppearance.DialogBuilder(this, settings)
-                .setTitle(ui("transcript.make_suggestion")).setMessage(ui("transcript.m2m_translating"))
-                .setNegativeButton(ui("common.stop"), null).create();
-        long startedAt = android.os.SystemClock.elapsedRealtime();
-        TranslationFallback backup = allowBackup ? new TranslationFallback(this, sourceCode, target) : null;
-        boolean[] ready = {false};
-        Runnable clock = new Runnable() {
-            @Override public void run() {
-                if (!progress.isShowing() || destroyed) return;
-                long elapsed = android.os.SystemClock.elapsedRealtime() - startedAt;
-                if (elapsed >= (allowBackup ? 280_000 : 120_000)) {
-                    progress.dismiss();
-                    translation.setError(ui("review.m2m_timeout"));
-                    return;
-                }
-                progress.setMessage((backup != null && backup.lastMl ? ui("ml.running")
-                        : (ready[0] ? ui("review.generating_one") : ui("models.opening")) + "\nM2M100 INT8") + " · " + TranscriptParser.formatTime(cue.startMs)
-                        + "\n" + ui("review.run_elapsed", "time", improvementDuration(elapsed)));
-                main.postDelayed(this, 1000);
-            }
-        };
-        progress.setOnDismissListener(window -> {
-            main.removeCallbacks(clock);
-            if (backup != null) backup.close();
-            engine.close();
-            if (inlineImprovementDialog == progress) inlineImprovementDialog = null;
-        });
-        inlineImprovementDialog = progress;
-        showSheet(progress);
-        clock.run();
-        java.util.function.Supplier<com.google.android.gms.tasks.Task<String>> generate =
-                () -> engine.prepare().onSuccessTask(ignored -> {
-                    ready[0] = true;
-                    return engine.translate(sourceCode, target, input);
-                });
-        if (backup != null) backup.skipPrimary = !available;
-        (backup == null ? generate.get() : backup.translate(input, generate, engine::close))
-                .addOnCompleteListener(task -> {
-                    if (!progress.isShowing()) return;
-                    progress.dismiss();
-                    if (destroyed || !editor.isShowing() || !session.canEditTranslation(cue)
-                            || version != session.transcriptVersion()) return;
-                    String result = task.isSuccessful() ? task.getResult() : null;
-                    if (result == null || result.trim().isEmpty()) {
-                        translation.setError(ui(backup != null && backup.missing ? "ml.missing" : "review.no_m2m_suggestion"));
-                        return;
-                    }
-                    String proposed = TranscriptImprovements.improveText(result, target, rules);
-                    translationLabel.setText(ui("transcript.suggestion"));
-                    translation.setText(proposed);
-                    if ("vi".equals(target) && !VietnameseTranslationQuality.accepts(
-                            input, proposed, session.translationGlossary() + "\n" + rules)) {
-                        translation.setError(ui("review.check_before_saving"));
-                    }
-                });
     }
 
     private void updateActionsForText(EditText field, Button... buttons) {
@@ -3139,7 +2931,7 @@ public final class MainActivity extends ComponentActivity {
         if (result == null) return;
         boolean installed = result == WhisperTransfer.Result.INSTALLED;
         if (installed) languageProbe.clearFailure();
-        storageMessage(ui(installed ? "models.added_ready" : "lid.failed"));
+        storageMessage(ui(installed ? "models.downloaded" : "lid.failed"));
     }
 
     private WhisperModel detector() {
@@ -3147,7 +2939,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private String packageSummary(String size, boolean light, boolean installed) {
-        return size + " · " + ui(installed ? "models.added_ready" : light ? "models.fast_hint" : "models.quality_hint");
+        return size + " · " + ui(installed ? "models.downloaded" : light ? "models.fast_hint" : "models.quality_hint");
     }
 
     private void catalogRow(LinearLayout list, AlertDialog dialog, String name, String size,
@@ -3222,7 +3014,8 @@ public final class MainActivity extends ComponentActivity {
             if (model != entries.get(0)) addModelDivider();
             boolean busy = model == active;
             boolean downloading = busy && model.id.equals(downloads.model()) && downloads.active();
-            String status = ui(downloading ? "models.downloading" : busy ? "models.importing" : "models.added_ready");
+            String status = ui(downloading ? "models.downloading" : busy ? "models.importing"
+                    : work.models.recognitionRuntime(model.id).state().label);
             ModelListRow row = modelRowDetails(model.title, status, model.id, busy ? -1 : model.file(this).length(),
                     busy ? PlayerAppearance.StatusIcon.WORKING : PlayerAppearance.StatusIcon.SUCCESS,
                     "Whisper", model.filename, false);
@@ -3964,7 +3757,6 @@ public final class MainActivity extends ComponentActivity {
         guideSection(form, ui("player.buffer_before_play"), ui("guide.caption_buffer"), false);
         guideSection(form, ui("guide.offline_title"), ui("guide.offline"), false);
         guideSection(form, ui("guide.manual_title"), ui("guide.manual"), false);
-        guideSection(form, ui("guide.improve_title"), ui("guide.improve"), false);
         LinearLayout models = guideSection(form, ui("guide.models_title"), ui("guide.models"), modelsExpanded);
         compactButton(models, ui("models.open"),
                 () -> showModels(ModelTab.TRANSLATION, () -> showGuide(true)));
@@ -4447,6 +4239,7 @@ public final class MainActivity extends ComponentActivity {
         long transcriptBytes;
         long modelBytes;
         long translationModelBytes;
+        long legacyModelBytes;
         long cacheBytes;
         long deviceTotal;
         long deviceFree;
@@ -4454,7 +4247,7 @@ public final class MainActivity extends ComponentActivity {
         long measuredAt;
 
         long total() {
-            return videoBytes + transcriptBytes + modelBytes + translationModelBytes + cacheBytes;
+            return videoBytes + transcriptBytes + modelBytes + translationModelBytes + legacyModelBytes + cacheBytes;
         }
     }
 
@@ -4471,6 +4264,7 @@ public final class MainActivity extends ComponentActivity {
                 usage.modelBytes = work.models.vosk.downloadedBytes();
                 for (WhisperModel model : WhisperModel.values()) usage.modelBytes += model.file(this).length();
                 usage.translationModelBytes = work.models.translationModelBytes();
+                usage.legacyModelBytes = LegacyModels.bytes(getNoBackupFilesDir());
                 usage.cacheBytes = session.transcriptCacheBytes(false);
                 try {
                     android.os.StatFs volume = new android.os.StatFs(getFilesDir().getAbsolutePath());
@@ -4688,14 +4482,6 @@ public final class MainActivity extends ComponentActivity {
         ram.setText(usage.availableRam >= 0 ? ui("storage.ram_available", "size", storageSize(usage.availableRam))
                 : ui("storage.ram_unknown"));
         form.addView(ram);
-        VideoSession.QwenRun run = session.lastQwenRun();
-        if (run != null) {
-            TextView qwen = new TextView(this);
-            qwen.setText(getString(R.string.text_four_details, ui("task.last_qwen"), run.processor,
-                    SavedVideosDialog.formatPosition(run.elapsedMs),
-                    ui("task.sentence_count", "count", Integer.toString(run.cues))));
-            form.addView(qwen);
-        }
         settingsEntry(form, R.drawable.ic_control_info, ui("storage.open"), "Android", () -> {
             try {
                 startActivity(new Intent(android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS));
@@ -4710,7 +4496,7 @@ public final class MainActivity extends ComponentActivity {
         int[] colors = new int[roles.length];
         for (int i = 0; i < roles.length; i++) colors[i] = roles[i].color(this);
         storageBar(form, usage.total(),
-                new long[]{usage.videoBytes, usage.transcriptBytes, usage.modelBytes + usage.translationModelBytes,
+                new long[]{usage.videoBytes, usage.transcriptBytes, usage.modelBytes + usage.translationModelBytes + usage.legacyModelBytes,
                         usage.cacheBytes}, colors);
         storageEntry(form, R.drawable.ic_control_library, ui("player.saved"), ui("storage.video_count", "count", Integer.toString(usage.videos)) + " · ",
                 usage.videoBytes, usage.total(), roles[0], () -> showSavedVideos(true));
@@ -4721,6 +4507,26 @@ public final class MainActivity extends ComponentActivity {
         storageEntry(form, R.drawable.ic_control_download, ui("models.offline_models"), "",
                 usage.translationModelBytes, usage.total(), roles[2],
                 () -> showModels(ModelTab.TRANSLATION, this::showStorage));
+        long legacyBytes = usage.legacyModelBytes;
+        if (legacyBytes > 0) {
+            String title = ui("storage.legacy_models");
+            settingsEntry(form, R.drawable.ic_control_delete, title, storageSize(legacyBytes), () ->
+                    new PlayerAppearance.DialogBuilder(this, settings)
+                            .positiveRole(PlayerAppearance.ButtonRole.CONFIRM_DELETE)
+                            .setTitle(title)
+                            .setMessage(LegacyModels.names(getNoBackupFilesDir()) + " · " + storageSize(legacyBytes))
+                            .setNegativeButton(ui("common.cancel"), null)
+                            .setPositiveButton(ui("common.delete"), (dialog, which) -> storageIo.execute(() -> {
+                                try {
+                                    LegacyModels.delete(getNoBackupFilesDir());
+                                } catch (java.io.IOException failure) {
+                                    main.post(() -> {
+                                        if (!destroyed) storageMessage(ui("models.delete_failed"));
+                                    });
+                                }
+                                main.post(this::refreshVisibleStorage);
+                            })).show());
+        }
         Button clear = storageEntry(form, R.drawable.ic_control_info, ui("storage.cache_cleanup"), "",
                 usage.cacheBytes, usage.total(), roles[3], () ->
                         new PlayerAppearance.DialogBuilder(this, settings)
@@ -5083,8 +4889,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private boolean transcriptTaskRunning(Uri uri) {
-        return uri.equals(session.videoUri()) && (session.busy
-                || improvementRunning(false) || improvementRunning(true));
+        return uri.equals(session.videoUri()) && session.busy;
     }
 
     private boolean transcriptDeletionBlocked(Uri uri) {
@@ -5339,16 +5144,6 @@ public final class MainActivity extends ComponentActivity {
                     retryMissingTranslations();
                 }).setEnabled(!session.busy);
             }
-            compactButton(controls, ui("transcript.improve_original"), () -> {
-                dialog.dismiss();
-                openImprovement(false);
-            }).setEnabled(!session.busy);
-            if (session.cues.stream().anyMatch(TranscriptCue::hasTranslation)) {
-                compactButton(controls, ui("transcript.improve_translation"), () -> {
-                    dialog.dismiss();
-                    openImprovement(true);
-                }).setEnabled(!session.busy);
-            }
         }
         if (session.targetLanguage != null) {
             compactButton(controls, ui("player.change_translation"), () -> {
@@ -5537,7 +5332,6 @@ public final class MainActivity extends ComponentActivity {
         int defaultsId = addModelTab(tabs, ui("models.defaults"));
         int recognitionId = addModelTab(tabs, ui("models.recognition"));
         int translationId = addModelTab(tabs, ui("models.offline"));
-        int improvementId = addModelTab(tabs, ui("models.improvement"));
         int voiceId = addModelTab(tabs, ui("models.voices"));
         int initialTabId;
         switch (initialTab) {
@@ -5546,9 +5340,6 @@ public final class MainActivity extends ComponentActivity {
                 break;
             case TRANSLATION:
                 initialTabId = translationId;
-                break;
-            case IMPROVEMENT:
-                initialTabId = improvementId;
                 break;
             case VOICE:
                 initialTabId = voiceId;
@@ -5576,7 +5367,7 @@ public final class MainActivity extends ComponentActivity {
             modelTab = checkedId == defaultsId ? ModelTab.DEFAULTS
                     : checkedId == recognitionId ? ModelTab.RECOGNITION
                     : checkedId == translationId ? ModelTab.TRANSLATION
-                    : checkedId == improvementId ? ModelTab.IMPROVEMENT : ModelTab.VOICE;
+                    : ModelTab.VOICE;
             renderModels();
             scroll.scrollTo(0, 0);
         });
@@ -5648,7 +5439,6 @@ public final class MainActivity extends ComponentActivity {
             if (modelTab == ModelTab.DEFAULTS) {
                 new ModelDefaultsScreen(this, models).render(source, settings.targetLanguage, modelForm);
             } else if (modelTab == ModelTab.TRANSLATION) renderTranslationModels(models, source);
-            else if (modelTab == ModelTab.IMPROVEMENT) renderImprovementModels(models);
             else renderModelVoiceSettings();
         }
     }
@@ -5690,8 +5480,6 @@ public final class MainActivity extends ComponentActivity {
             case TRANSCRIPT:
             case TELEGRAM_ASR:
             case SPEECH: return ModelTab.RECOGNITION;
-            case ORIGINAL:
-            case TRANSLATED: return ModelTab.IMPROVEMENT;
             default: return ModelTab.TRANSLATION;
         }
     }
@@ -5699,10 +5487,8 @@ public final class MainActivity extends ComponentActivity {
     private long modelBytes(String id) {
         WhisperModel detector = WhisperModel.from(id);
         if (detector != null) return detector.file(this).length();
-        if (id.equals(work.models.m2m.id)) return work.models.m2m.installedBytes();
-        if (id.equals(work.models.m2mLarge.id)) return work.models.m2mLarge.installedBytes();
-        if (id.equals(ModelPreferences.LIGHT) || id.equals(ModelPreferences.STANDARD))
-            return work.models.contextModel(id.equals(ModelPreferences.LIGHT)).file.length();
+        M2mModelStore translation = work.models.translationModel(id);
+        if (translation != null) return translation.installedBytes();
         return work.models.vosk.installedBytes(id);
     }
 
@@ -5735,7 +5521,6 @@ public final class MainActivity extends ComponentActivity {
         void manageFrom(AlertDialog owner, Runnable back) {
             manage = () -> {
                 owner.dismiss();
-                if (improvementList != null && improvementList.dialog.isShowing()) improvementList.dialog.dismiss();
                 showModels(taskTab(task), () -> {
                     closeSettings();
                     back.run();
@@ -5841,23 +5626,12 @@ public final class MainActivity extends ComponentActivity {
         }
     }
 
-    List<String> enhancementKeys() {
-        List<String> keys = new ArrayList<>(List.of(""));
-        if (improvementModelUnavailable() == null) {
-            if (work.models.contextModel(true).installed()) keys.add(ModelPreferences.LIGHT);
-            if (work.models.contextModel(false).installed()) keys.add(ModelPreferences.STANDARD);
-        }
-        return keys;
-    }
-
     String defaultLabel(String key) {
         WhisperModel detector = WhisperModel.from(key);
         if (detector != null) return detector.title;
         if (key.isEmpty()) return ui("common.auto");
-        if (key.equals(work.models.m2m.id)) return work.models.m2m.name;
-        if (key.equals(work.models.m2mLarge.id)) return work.models.m2mLarge.name;
-        if (key.equals(ModelPreferences.LIGHT)) return work.models.contextModel(true).name;
-        if (key.equals(ModelPreferences.STANDARD)) return work.models.contextModel(false).name;
+        M2mModelStore translation = work.models.translationModel(key);
+        if (translation != null) return translation.name;
         return languageName(VoskModelStore.speechLanguage(key)) + " · " + voskVariant(key);
     }
 
@@ -6424,8 +6198,9 @@ public final class MainActivity extends ComponentActivity {
         boolean installed = model.installed();
         long partialBytes = install.active ? 0 : model.partialBytes();
         long bytes = installed ? model.installedBytes() : -1;
-        String status = installed ? ui("models.added_ready") : ui("models.not_downloaded_size", "size", model.downloadSize);
-        PlayerAppearance.StatusIcon icon = installed ? PlayerAppearance.StatusIcon.SUCCESS
+        String status = installed ? ui(model.runtime.state().label) : ui("models.not_downloaded_size", "size", model.downloadSize);
+        PlayerAppearance.StatusIcon icon = installed && model.runtime.state() == TelegramModelState.LOADING
+                ? PlayerAppearance.StatusIcon.WORKING : installed ? PlayerAppearance.StatusIcon.SUCCESS
                 : PlayerAppearance.StatusIcon.WARNING;
         if (!supported) {
             status = ui("models.requires_arm64");
@@ -6445,7 +6220,7 @@ public final class MainActivity extends ComponentActivity {
             icon = PlayerAppearance.StatusIcon.ERROR;
         }
         if (partialBytes > 0) status += "\n" + ui("models.partial_size", "size", storageSize(partialBytes));
-        ModelListRow row = modelRowDetails(model.name, status, model.id, bytes, icon, "M2M100", null, false);
+        ModelListRow row = modelRowDetails(model.name, status, model.id, bytes, icon, model.family(), null, false);
         if (install.active) row.progress(models.downloadPercent(model.id));
         if (!supported && partialBytes == 0) return;
         addModelStorageShortcut(install.error);
@@ -6539,14 +6314,14 @@ public final class MainActivity extends ComponentActivity {
                 : !M2mModelStore.supportsPair(source, target) ? ui("models.m2m_pair_unsupported")
                 : ui("models.direct");
         modelText(pair + " · " + status, false);
-        List<M2mModelStore> entries = new ArrayList<>(List.of(models.m2m, models.m2mLarge));
+        List<M2mModelStore> entries = new ArrayList<>(List.of(models.m2mLarge, models.m2m));
         modelHeader("M2M100", !session.busy, () -> {
             LinearLayout list = form();
             AlertDialog dialog = sheet(ui("models.pack_title", "name", "M2M100"), list)
                     .setNegativeButton(ui("common.close"), null).create();
             for (M2mModelStore model : entries) {
                 catalogRow(list, dialog, model.name, model.installed() ? storageSize(model.installedBytes())
-                        : model.downloadSize, model == models.m2m, model.installed(),
+                        : model.downloadSize, model == models.m2mLarge, model.installed(),
                         () -> showAddM2mModel(models, model));
             }
             showSheet(dialog);
@@ -6565,6 +6340,7 @@ public final class MainActivity extends ComponentActivity {
         modelHeader("ML Kit", !session.busy, this::showMlPacks);
         modelText(ui("ml.manage"), false);
     }
+
 
     void showMlPacks() {
         com.google.mlkit.common.model.RemoteModelManager manager =
@@ -6631,7 +6407,8 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void showTranslationModelSetup(M2mModelStore model) {
-        showAddM2mModel(work.models, model);
+        if (model.ml) showMlPacks();
+        else showAddM2mModel(work.models, model);
     }
 
     void showAddM2mModel(OfflineModels models, M2mModelStore model) {
@@ -6639,6 +6416,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void showAddM2mModel(OfflineModels models, M2mModelStore model, Runnable onInstall) {
+        if (model.ml) { showMlPacks(); return; }
         if (model.installed()) {
             confirmM2mReinstall(models, model);
             return;
@@ -6667,153 +6445,6 @@ public final class MainActivity extends ComponentActivity {
                     } else confirmPartialModelDelete(partialBytes, () -> models.deleteM2mModel(model, true));
                 })
                 .setNegativeButton(ui("common.cancel"), null).show();
-    }
-
-    private ContextModelStore revealQwenModel;
-
-    private void showQwenCatalog(OfflineModels models) {
-        LinearLayout list = form();
-        AlertDialog dialog = sheet(ui("models.pack_title", "name", "Qwen3"), list)
-                .setNegativeButton(ui("common.close"), null).create();
-        for (ContextModelStore model : List.of(models.contextModel(true), models.contextModel(false))) {
-            boolean installed = model.installed();
-            String size = installed ? storageSize(model.file.length()) : model.sizeLabel;
-            ModelListRow row = new ModelListRow(this, settings, model.name,
-                    packageSummary(size, model == models.contextModel(true), installed), false);
-            list.addView(row);
-            Button menu = iconButton(row, R.drawable.ic_control_more,
-                    ui("models.actions", "name", model.name), false, null);
-            menu.setEnabled(installed || (!session.busy && !models.contextPending()
-                    && improvementModelUnavailable() == null));
-            menu.setOnClickListener(anchor -> {
-                PlayerPopupMenu popup = new PlayerPopupMenu(anchor, settings);
-                if (model.installed()) {
-                    addModelMenuItem(popup, ui("models.view_install"), android.R.drawable.ic_menu_view,
-                            PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
-                        dialog.dismiss();
-                        revealQwenModel = model;
-                        renderModels();
-                        return true;
-                    });
-                } else {
-                    addQwenInstallItems(popup, models, model, false, dialog::dismiss);
-                }
-                popup.show();
-            });
-            row.details.setOnClickListener(view -> { if (menu.isEnabled()) menu.performClick(); });
-        }
-        showSheet(dialog);
-    }
-
-    private void addQwenInstallItems(PlayerPopupMenu popup, OfflineModels models, ContextModelStore model,
-                                     boolean retry, Runnable beforeInstall) {
-        if (!model.installed()) addModelDownloadItem(popup, retry, model.partialBytes() > 0, () -> {
-            if (!models.contextPending() && !model.installed()) {
-                beforeInstall.run();
-                models.downloadContextModel(model);
-            }
-        });
-        addModelMenuItem(popup, ui(model.installed() ? "models.reinstall" : "models.import"),
-                R.drawable.ic_control_download, PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
-            if (!session.busy && !models.contextPending()) {
-                beforeInstall.run();
-                pick(model == models.contextModel(true) ? qwenLightPicker : qwenPicker, "*/*");
-            }
-            return true;
-        });
-    }
-
-    private void renderImprovementModels(OfflineModels models) {
-        modelHeader("Qwen3", !session.busy, () -> showQwenCatalog(models));
-        String unavailable = improvementModelUnavailable();
-        if (unavailable != null) modelText(unavailable, false);
-        boolean first = true;
-        List<ContextModelStore> entries = new ArrayList<>(List.of(models.contextModel(true), models.contextModel(false)));
-        entries.sort(java.util.Comparator.comparingInt(model -> modelRank(
-                model == models.contextModel(true) ? ModelPreferences.LIGHT : ModelPreferences.STANDARD,
-                models.contextOperationModel == model && models.contextPending(), model.installed())));
-        for (ContextModelStore model : entries) {
-            boolean operation = models.contextOperationModel == model
-                    && (models.contextPending() || models.contextError != null);
-            if (!model.installed() && !operation && model.partialBytes() == 0) continue;
-            if (!first) addModelDivider();
-            first = false;
-            renderImprovementModel(models, model == models.contextModel(true), unavailable == null);
-        }
-        if (first) modelText(ui("models.empty_hint"), false);
-    }
-
-    private void renderImprovementModel(OfflineModels models, boolean light, boolean backendAvailable) {
-        ContextModelStore model = models.contextModel(light);
-        boolean installed = model.installed();
-        boolean active = models.contextPending() && models.contextOperationModel == model;
-        long partialBytes = active ? 0 : model.partialBytes();
-        String error = models.contextOperationModel == model ? models.contextError : null;
-        String status = installed ? ui("models.added_ready") : ui("models.not_downloaded_size", "size", model.sizeLabel);
-        PlayerAppearance.StatusIcon icon = installed ? PlayerAppearance.StatusIcon.SUCCESS
-                : PlayerAppearance.StatusIcon.WARNING;
-        if (active) {
-            String progress = storageSize(models.contextBytes);
-            if (models.contextTotal > 0) progress += " / " + storageSize(models.contextTotal);
-            status = models.contextCancelling() ? ui("models.cancelling")
-                    : ui(models.contextImporting ? "models.import_progress" : "models.download_progress", "progress", progress);
-            icon = PlayerAppearance.StatusIcon.WORKING;
-        } else if (error != null) {
-            status += "\n" + displayFailure(error);
-            icon = PlayerAppearance.StatusIcon.ERROR;
-        }
-        if (partialBytes > 0) status += "\n" + ui("models.partial_size", "size", storageSize(partialBytes));
-        ModelListRow row = modelRowDetails(model.name, status, light ? ModelPreferences.LIGHT : ModelPreferences.STANDARD,
-                installed && !active ? model.file.length() : -1, icon, "Qwen3", null, false);
-        if (active) row.progress(models.downloadPercent(light ? "context:light" : "context:standard"));
-        if (revealQwenModel == model) {
-            revealQwenModel = null;
-            row.post(() -> row.requestRectangleOnScreen(new Rect(0, 0, row.getWidth(), row.getHeight())));
-        }
-        addModelStorageShortcut(error);
-        if (active) {
-            ImageButton cancel = PlayerAppearance.taskCancelButton(this);
-            cancel.setContentDescription(ui(models.contextImporting ? "models.cancel_import" : "models.cancel_download",
-                    "name", model.name));
-            cancel.setEnabled(!models.contextCancelling());
-            cancel.setOnClickListener(view -> {
-                if (models.contextOperationModel == model) models.cancelContextDownload();
-            });
-            row.addView(cancel, new LinearLayout.LayoutParams(dp(48), dp(48)));
-            return;
-        }
-        Button menu = iconButton(row, R.drawable.ic_control_more, ui("models.actions", "name", model.name), false, null);
-        menu.setEnabled(!session.busy && !models.contextPending());
-        menu.setOnClickListener(anchor -> {
-            if (session.busy || models.contextPending()) return;
-            PlayerPopupMenu popup = new PlayerPopupMenu(anchor, settings);
-            modelInfo(popup, row);
-            if (installed && backendAvailable) defaultMenu(popup, light ? ModelPreferences.LIGHT : ModelPreferences.STANDARD,
-                    Task.ORIGINAL, Task.TRANSLATED);
-            if (backendAvailable) addQwenInstallItems(popup, models, model, error != null, () -> {});
-            if (installed) {
-                addModelMenuItem(popup, ui("models.export"), android.R.drawable.ic_menu_save,
-                        PlayerAppearance.IconRole.MODEL).setOnMenuItemClickListener(item -> {
-                    pickModelExport(light ? "qwen-light" : "qwen");
-                    return true;
-                });
-                addModelMenuItem(popup, PlayerAppearance.dangerLabel(this, ui("models.delete")),
-                        R.drawable.ic_control_delete, PlayerAppearance.IconRole.DELETE).setOnMenuItemClickListener(item -> {
-                    if (session.busy || models.contextPending() || !model.installed()) return true;
-                    showSheet(new PlayerAppearance.DialogBuilder(this, settings)
-                            .positiveRole(PlayerAppearance.ButtonRole.CONFIRM_DELETE)
-                            .setTitle(ui("models.delete_dialog", "name", model.name))
-                            .setMessage(ui("models.reclaim_size", "size", storageSize(model.file.length())))
-                            .setNegativeButton(ui("common.cancel"), null)
-                            .setPositiveButton(ui("common.delete"), (dialog, which) -> {
-                                if (!session.busy) models.deleteContextModel(model, false);
-                            }));
-                    return true;
-                });
-            }
-            addPartialModelDelete(popup, partialBytes, () -> models.deleteContextModel(model, true));
-            popup.show();
-        });
     }
 
     private void addPartialModelDelete(PlayerPopupMenu popup, long bytes, Runnable delete) {
@@ -6876,7 +6507,8 @@ public final class MainActivity extends ComponentActivity {
         boolean added = recognition && VoskModelStore.isAdded(language);
         String downloadError = recognition ? work.models.recognitionErrors.get(language) : null;
         String loadError = recognition && downloaded ? work.models.vosk.loadError(language) : null;
-        String status = downloaded ? ui("models.added_ready")
+        String status = downloaded ? ui(recognition
+                ? work.models.recognitionRuntime(work.models.vosk.modelKey(language)).state().label : "models.downloaded")
                 : bundled ? ui("models.bundled") : ui("models.not_downloaded");
         PlayerAppearance.StatusIcon icon = downloaded || bundled ? PlayerAppearance.StatusIcon.SUCCESS
                 : role.isEmpty() ? PlayerAppearance.StatusIcon.NEUTRAL : PlayerAppearance.StatusIcon.WARNING;
@@ -7849,11 +7481,6 @@ public final class MainActivity extends ComponentActivity {
                 () -> setTranscriptVisible(false));
         followButton = iconButton(transcriptToolbar, R.drawable.ic_control_follow, ui("transcript.follow"), false,
                 this::resumeFollowing);
-        improveSource = iconButton(transcriptToolbar, R.drawable.ic_control_improve_source,
-                ui("transcript.improve_original"), false, () -> openImprovement(false));
-        improveTranslation = iconButton(transcriptToolbar, R.drawable.ic_control_improve_translation,
-                ui("transcript.improve_translation"), false, () -> openImprovement(true));
-        updateImprovementButtons();
         transcriptTranslationStatus = new TextView(this);
         transcriptTranslationStatus.setTextSize(settings.textSize(12));
         transcriptTranslationStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -7863,15 +7490,6 @@ public final class MainActivity extends ComponentActivity {
         transcriptMissing.setVisibility(View.GONE);
         manualTranslation = iconButton(transcriptToolbar, R.drawable.ic_control_more,
                 ui("transcript.manual"), false, this::showManualTranslationMenu);
-        improvementStatus = processingLabel(transcriptPanel, "");
-        improvementStatus.setTextSize(settings.textSize(12));
-        improvementStatus.setPaddingRelative(inset, dp(4), inset, dp(4));
-        improvementStatus.setVisibility(View.GONE);
-        improvementStatus.setOnClickListener(view -> {
-            if (activeImprovement != null && isCurrentImprovement(activeImprovement)) {
-                showImprovementDetails(activeImprovement);
-            }
-        });
         updateTranscriptToolbarVisibility();
         cueList = new ListView(this);
         int listPadding = dp(PlayerAppearance.CONTROL_GAP_DP);
@@ -7942,7 +7560,7 @@ public final class MainActivity extends ComponentActivity {
     private boolean canUseManualTranslation() {
         return hasVideo && currentVideo != null && currentVideo.equals(session.videoUri())
                 && session.transcriptReview == null && !session.completedCues().isEmpty()
-                && canStartImprovement(false);
+                && !session.busy;
     }
 
     private void showManualTranslationMenu() {
@@ -8160,7 +7778,7 @@ public final class MainActivity extends ComponentActivity {
                 .setPositiveButton(ui("common.apply"), null).create();
         PlayerAppearance.showDialog(preview, settings);
         preview.getListView().setOnItemClickListener((list, view, index, id) -> {
-            if (isCurrentManualTranslation(video, version)) playImprovementCue(preview, cues.get(index));
+            if (isCurrentManualTranslation(video, version)) playCuePreview(preview, cues.get(index));
         });
         preview.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             if (!isCurrentManualTranslation(video, version)
@@ -8175,1204 +7793,32 @@ public final class MainActivity extends ComponentActivity {
     }
 
 
-    private boolean improvementRunning(boolean translation) {
-        return activeImprovement != null && activeImprovement.translation == translation
-                && activeImprovement.running() && isCurrentImprovement(activeImprovement);
-    }
-
-    private boolean canStartImprovement(boolean translation) {
-        return !session.busy && (activeImprovement == null || !activeImprovement.running())
-                && (translation ? session.cues.stream().anyMatch(TranscriptCue::hasTranslation)
-                        : !session.cues.isEmpty());
-    }
-
-    private void updateImprovementButtons() {
-        if (improveSource == null || improveTranslation == null) return;
-        improveSource.setEnabled(improvementRunning(false) || canStartImprovement(false));
-        improveTranslation.setEnabled(improvementRunning(true) || canStartImprovement(true));
-    }
-
-    private void openImprovement(boolean translation) {
-        ImprovementReview saved = savedImprovement((translation ? "translation:" : "source:") + session.videoUri());
-        if (saved != null && isCurrentImprovement(saved)
-                && (saved.running() || canStartImprovement(translation))) {
-            showImprovementDetails(saved);
-        } else if (canStartImprovement(translation)) {
-            configureImprovement(translation);
-        }
-    }
-
-    private void configureImprovement(boolean translation) {
-        String title = ui(translation ? "transcript.improve_translation" : "transcript.improve_original");
-        String language = translation ? session.targetLanguage : session.sourceLanguage;
-        String legacyKey = (translation ? "translation_corrections_" : "source_corrections_") + language;
-        String key = legacyKey + "_" + session.videoUri();
-        long version = session.transcriptVersion();
-        LinearLayout content = form();
-        String unavailable = improvementModelUnavailable();
-        Task task = translation ? Task.TRANSLATED : Task.ORIGINAL;
-        List<String> keys = enhancementKeys();
-        keys.remove("");
-        if (unavailable != null || keys.isEmpty()) {
-            AlertDialog.Builder missing = new PlayerAppearance.DialogBuilder(this, settings)
-                    .setTitle(title).setMessage(unavailable == null ? ui("review.model_required") : unavailable)
-                    .setNegativeButton(ui("common.close"), null);
-            if (unavailable == null) missing.setPositiveButton(ui("models.qwen_catalog"),
-                    (dialog, which) -> showQwenCatalog(work.models));
-            showSheet(missing);
-            return;
-        }
-        String source = session.sourceLanguage;
-        String sourceLabel = source == null || source.isEmpty() || "auto".equals(source)
-                ? ui("common.auto") : languageName(source);
-        processingLabel(content, sourceLabel + (translation && language != null && !language.isEmpty()
-                ? " → " + languageName(language) : ""));
-        ModelPicker picker = new ModelPicker(content, "Qwen3", task, keys,
-                work.models.defaults.index(task, keys, keys.size() - 1));
-        android.widget.CheckBox remember = defaultCheck(content);
-        processingLabel(content, ui("review.rules_model_help"));
-        AppSettings.QwenProcessor[] processors = AppSettings.QwenProcessor.values();
-        List<String> processorLabels = new ArrayList<>();
-        for (AppSettings.QwenProcessor option : processors) {
-            switch (option) {
-                case AUTO:
-                    processorLabels.add(ui("common.auto"));
-                    break;
-                case GPU:
-                    processorLabels.add(ui("review.prefer_gpu"));
-                    break;
-                case CPU:
-                    processorLabels.add("CPU");
-                    break;
-            }
-        }
-        Spinner processor = selection(content, ui("task.processor_preference"),
-                processorLabels, settings.qwenProcessor.ordinal());
-        processingLabel(content, ui(ContextTranslationClient.isGpuAvailable()
-                ? "review.vulkan_available" : "review.vulkan_unavailable"));
-        processingLabel(content, translation
-                ? ui("review.translation_rules_help") : ui("review.original_rules_help"));
-        EditText rules = new EditText(this);
-        rules.setHint(ui("review.rules_hint"));
-        rules.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        rules.setMaxLines(5);
-        rules.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4000)});
-        rules.setText(improvementRules(legacyKey));
-        content.addView(rules, new LinearLayout.LayoutParams(-1, -2));
-        AlertDialog owner = sheet(title, content).setNegativeButton(ui("common.cancel"), null)
-                .setPositiveButton(ui("review.start"), (dialog, which) -> {
-                    if (session.busy || version != session.transcriptVersion()) return;
-                    String dictionary = rules.getText().toString().trim();
-                    getPreferences(MODE_PRIVATE).edit().putString(key, dictionary).apply();
-                    String choice = picker.getSelectedItem();
-                    settings.qwenProcessor = processors[processor.getSelectedItemPosition()];
-                    settings.save(this);
-                    if (remember.isChecked()) saveDefault(task, choice);
-                    startImprovement(translation, language, dictionary,
-                            work.models.contextModel(ModelPreferences.LIGHT.equals(choice)));
-                }).create();
-        picker.manageFrom(owner, () -> configureImprovement(translation));
-        showSheet(owner);
-    }
-
-    private String improvementRules(String key) {
-        android.content.SharedPreferences preferences = getPreferences(MODE_PRIVATE);
-        return preferences.getString(key + "_" + session.videoUri(), preferences.getString(key, ""));
-    }
-
-    private ImprovementReview activeImprovement;
-    private static final long IMPROVEMENT_SCAN_TIMEOUT_MS = 15_000;
-    private final java.util.concurrent.ExecutorService improvementScanWorker =
-            java.util.concurrent.Executors.newSingleThreadExecutor();
-    private java.util.concurrent.Future<?> improvementScan;
-    private M2mTranslation improvementEngine;
-    private ContextTranslationClient improvementModel;
-    private Runnable improvementTimeout;
-    private TextView improvementStatus;
-    private TaskPage improvementDialog;
-    private AlertDialog inlineImprovementDialog;
-    private ImprovementReview improvementDialogReview;
-    private final Runnable improvementClock = this::refreshImprovement;
-
-    private android.content.SharedPreferences improvementReviews() {
-        return getSharedPreferences("improvement_reviews", MODE_PRIVATE);
-    }
-
-    private String improvementKey(ImprovementReview review) {
-        return (review.translation ? "translation:" : "source:") + review.video;
-    }
-
-    private ImprovementReview savedImprovement(String key) {
-        if (key == null) return null;
-        if (activeImprovement != null && key.equals(improvementKey(activeImprovement))) return activeImprovement;
-        return ImprovementReview.restore(improvementReviews().getString(key, null));
-    }
-
-    private boolean isCurrentImprovement(ImprovementReview review) {
-        String language = review.translation ? session.targetLanguage : session.sourceLanguage;
-        return session.videoUri() != null && review.video.equals(session.videoUri().toString())
-                && review.identity.equals(java.util.Objects.toString(session.identity(), ""))
-                && review.language.equals(java.util.Objects.toString(language, ""));
-    }
-
-    private void saveImprovement(ImprovementReview review) {
-        hasReviews = null;
-        if (review.running()) review.elapsed = android.os.SystemClock.elapsedRealtime() - review.started;
-        review.updatedAt = System.currentTimeMillis();
-        try {
-            String key = improvementKey(review);
-            improvementReviews().edit().putString(key, review.serialize()).putString("recent", key).remove("dismissed_recent").apply();
-        } catch (org.json.JSONException error) {
-            android.util.Log.w("AIPlayer", "Cannot save improvement review", error);
-        }
-    }
-
-    private void startImprovement(boolean translation, String language, String rules, ContextModelStore model) {
-        if (activeImprovement != null && activeImprovement.running()) return;
-        if (!checkImprovementModel(model, () -> configureImprovement(translation))) return;
-        List<TranscriptCue> snapshot = new ArrayList<>();
-        for (TranscriptCue cue : session.cues) snapshot.add(cue.copy());
-        ImprovementReview review = new ImprovementReview(session.videoUri().toString(),
-                java.util.Objects.toString(session.identity(), ""), session.videoName, translation,
-                java.util.Objects.toString(language, ""), rules, snapshot.size());
-        activeImprovement = review;
-        review.started = android.os.SystemClock.elapsedRealtime();
-        review.stepStarted = review.started;
-        String glossary = session.translationGlossary() + (translation ? "\n" + rules : "");
-        saveImprovement(review);
-        improvementScan = improvementScanWorker.submit(() -> {
-            List<Integer> eligible = new ArrayList<>();
-            main.post(() -> {
-                if (review != activeImprovement || review.stage != ImprovementReview.Stage.QUEUED) return;
-                review.stage = ImprovementReview.Stage.SCAN;
-                review.stepStarted = android.os.SystemClock.elapsedRealtime();
-                refreshImprovement();
-            });
-            try {
-                TranscriptImprovements.scan(snapshot, translation, review.language, rules, glossary,
-                        new TranscriptImprovements.ScanProgress() {
-                    @Override public void checking(int index) {
-                        main.post(() -> {
-                            if (review != activeImprovement || review.stage != ImprovementReview.Stage.SCAN) return;
-                            review.current = index;
-                            review.currentTime = snapshot.get(index).startMs;
-                            review.stepStarted = android.os.SystemClock.elapsedRealtime();
-                        });
-                    }
-
-                    @Override public void checked(int index, boolean skipped,
-                                                  TranscriptImprovements.Suggestion suggestion) {
-                        if (!skipped) eligible.add(index);
-                        main.post(() -> {
-                            if (review != activeImprovement || review.stage != ImprovementReview.Stage.SCAN) return;
-                            TranscriptCue cue = snapshot.get(index);
-                            review.checked = index + 1;
-                            review.stepStarted = android.os.SystemClock.elapsedRealtime();
-                            if (skipped) {
-                                review.skipped++;
-                                if (translation ? cue.translationOrigin == TranscriptCue.TranslationOrigin.MANUAL
-                                        : cue.sourceEdited) review.manual++;
-                            }
-                            if (suggestion != null) review.entries.put(index,
-                                    new ImprovementReview.Entry(index, cue, translation, suggestion));
-                            if (review.checked % 100 == 0) saveImprovement(review);
-                        });
-                    }
-                });
-                main.post(() -> {
-                    if (review == activeImprovement && review.stage == ImprovementReview.Stage.SCAN) {
-                        if (!eligible.isEmpty() && isCurrentImprovement(review) && !session.busy) {
-                            runImprovementModel(review, model, eligible);
-                        } else {
-                            finishImprovement(review, !eligible.isEmpty());
-                        }
-                    }
-                });
-            } catch (RuntimeException | StackOverflowError | LinkageError error) {
-                android.util.Log.w("AIPlayer", "Transcript review failed", error);
-                main.post(() -> {
-                    if (review != activeImprovement || review.stage != ImprovementReview.Stage.SCAN) return;
-                    Throwable cause = error instanceof ExceptionInInitializerError && error.getCause() != null
-                            ? error.getCause() : error;
-                    String errorName = cause.getClass().getSimpleName();
-                    review.error = review.current < 0 ? ui("review.failure_prepare", "error", errorName)
-                            : ui("review.failure_at", "number", Integer.toString(review.current + 1))
-                                    .replace("{error}", errorName);
-                    finishImprovement(review, ImprovementReview.Stage.FAILED);
-                });
-            }
-        });
-        showImprovementDetails(review);
-        refreshImprovement();
-    }
-
-    private String improvementModelUnavailable() {
-        if (!ContextModelStore.supported()) return ui("models.requires_arm64");
-        return ContextTranslationClient.isBackendAvailable() ? null : ui("models.qwen_runtime_missing");
-    }
-
-    private boolean checkImprovementModel(ContextModelStore model, Runnable back) {
-        String unavailable = improvementModelUnavailable();
-        if (unavailable == null && model.installed()
-                && !(work.models.contextPending() && work.models.contextOperationModel == model)) return true;
-        PlayerAppearance.DialogBuilder dialog = new PlayerAppearance.DialogBuilder(this, settings);
-        dialog.setTitle(model.name)
-                .setMessage(unavailable == null ? ui("review.model_required") : unavailable)
-                .setNegativeButton(ui("common.close"), null);
-        if (unavailable == null) {
-            dialog.setPositiveButton(ui("models.manage"), (window, which) -> showModels(ModelTab.IMPROVEMENT, back));
-        }
-        showSheet(dialog);
-        return false;
-    }
-
-    private void chooseImprovementModel(ImprovementReview review, List<Integer> indices) {
-        LinearLayout content = form();
-        List<String> keys = enhancementKeys();
-        keys.remove("");
-        if (keys.isEmpty()) {
-            configureImprovement(review.translation);
-            return;
-        }
-        Task task = review.translation ? Task.TRANSLATED : Task.ORIGINAL;
-        ModelPicker models = new ModelPicker(content, "Qwen3", task, keys,
-                work.models.defaults.index(task, keys, keys.size() - 1));
-        processingLabel(content, ui("review.selected", "count", Integer.toString(indices.size())));
-        AlertDialog owner = sheet(ui("transcript.review_model"), content).setNegativeButton(ui("common.cancel"), null)
-                .setPositiveButton(ui("common.start"), (dialog, which) -> {
-                    ContextModelStore model = work.models.contextModel(
-                            ModelPreferences.LIGHT.equals(models.getSelectedItem()));
-                    if (checkImprovementModel(model, () -> showImprovementDetails(review))) {
-                        runImprovementModel(review, model, indices);
-                    }
-                }).create();
-        models.manageFrom(owner, () -> showImprovementDetails(review));
-        showSheet(owner);
-    }
-
-    private void runImprovementModel(ImprovementReview review, ContextModelStore model, List<Integer> indices) {
-        if (!isCurrentImprovement(review) || session.busy
-                || (activeImprovement != null && activeImprovement.running()
-                    && (activeImprovement != review || review.stage != ImprovementReview.Stage.SCAN))) return;
-        String snapshotId = ModelImprovement.snapshotId(session.cues, session.sourceLanguage);
-        if (!review.remaining.isEmpty() && !review.snapshotId.equals(snapshotId)) {
-            showStatus(ui("review.changed_restart"));
-            return;
-        }
-        if (improvementList != null && improvementList.review == review) {
-            improvementList.dialog.dismiss();
-            improvementList = null;
-        }
-        List<TranscriptCue> snapshot = new ArrayList<>();
-        for (TranscriptCue cue : session.cues) snapshot.add(cue.copy());
-        List<ImprovementReview.Entry> queue = new ArrayList<>();
-        for (int index : indices) {
-            if (index < 0 || index >= snapshot.size()) continue;
-            TranscriptCue cue = snapshot.get(index);
-            ImprovementReview.Entry entry = review.entries.get(index);
-            if (entry != null && !entry.matches(snapshot)) continue;
-            if (!TranscriptImprovements.eligible(cue, review.translation)) continue;
-            queue.add(entry == null ? new ImprovementReview.Entry(index, cue, review.translation, null) : entry);
-        }
-        if (queue.isEmpty()) {
-            if (review.running()) finishImprovement(review, false);
-            return;
-        }
-        boolean resuming = !review.remaining.isEmpty();
-        if (!review.running()) review.started = android.os.SystemClock.elapsedRealtime()
-                - (resuming ? review.elapsed : 0);
-        review.remaining.clear();
-        for (ImprovementReview.Entry entry : queue) review.remaining.add(entry.index);
-        review.snapshotId = snapshotId;
-        activeImprovement = review;
-        review.stage = ImprovementReview.Stage.PREPARE;
-        review.completed = resuming ? Math.max(0, review.batchSize - queue.size()) : 0;
-        review.completedTime = 0;
-        review.timedSamples = 0;
-        review.batchSize = review.completed + queue.size();
-        review.stepStarted = android.os.SystemClock.elapsedRealtime();
-        review.error = "";
-        review.modelLabel = model.name;
-        review.backendUsed = "";
-        String sourceLanguage = session.sourceLanguage;
-        String glossary = session.translationGlossary();
-        ContextTranslationClient engine = new ContextTranslationClient(model, "", settings.qwenProcessor);
-        improvementModel = engine;
-        if (!work.startReviewService(review, () -> finishImprovement(review, true))) {
-            showStatus(ui("task.background_failed"));
-        }
-        saveImprovement(review);
-        showImprovementDetails(review);
-        refreshImprovement();
-        watchImprovement(review, () -> {
-            review.error = ui("review.model_timeout");
-            finishImprovement(review, ImprovementReview.Stage.FAILED);
-        });
-        String instructions = ModelImprovement.instructions(review.translation, interfaceLanguages.selected().id);
-        improvementScan = improvementScanWorker.submit(() -> {
-            try {
-                String terms = ModelImprovement.recurringTerms(snapshot);
-                android.os.PowerManager power = getSystemService(android.os.PowerManager.class);
-                for (ImprovementReview.Entry entry : queue) {
-                    if (Thread.currentThread().isInterrupted()) return;
-                    main.post(() -> {
-                        if (improvementModel != engine) return;
-                        review.current = entry.index;
-                        review.currentTime = entry.time;
-                        review.stepStarted = android.os.SystemClock.elapsedRealtime();
-                    });
-                    long begin = android.os.SystemClock.elapsedRealtime();
-                    TranscriptImprovements.Suggestion result = null;
-                    boolean success = false;
-                    for (int attempt = 0; attempt < 2; attempt++) {
-                        if (Thread.currentThread().isInterrupted()) return;
-                        if (android.os.Build.VERSION.SDK_INT >= 29 && power != null
-                                && power.getCurrentThermalStatus() >= android.os.PowerManager.THERMAL_STATUS_SEVERE) {
-                            main.post(() -> {
-                                if (improvementModel != engine) return;
-                                review.error = ui("review.thermal_pause");
-                                finishImprovement(review, true);
-                            });
-                            return;
-                        }
-                        try {
-                            org.json.JSONObject input = ModelImprovement.input(snapshot, entry, review,
-                                    sourceLanguage, glossary, terms);
-                            result = ModelImprovement.proposal(entry, com.google.android.gms.tasks.Tasks.await(
-                                    engine.reviewCue(instructions, input)));
-                            success = true;
-                            break;
-                        } catch (java.util.concurrent.ExecutionException | org.json.JSONException failure) {
-                            android.util.Log.w("AIPlayer", "Review failed at cue " + entry.index, failure);
-                        }
-                    }
-                    boolean failed = !success;
-                    TranscriptImprovements.Suggestion suggestion = result;
-                    long duration = android.os.SystemClock.elapsedRealtime() - begin;
-                    main.post(() -> {
-                        if (improvementModel != engine) return;
-                        review.stage = ImprovementReview.Stage.GENERATE;
-                        review.backendUsed = engine.processorLabel();
-                        review.completed++;
-                        review.completedTime += duration;
-                        if (work.backgroundReview == review && review.completed % 3 == 0) VideoWorkService.refresh();
-                        review.timedSamples++;
-                        if (!isCurrentImprovement(review)) {
-                            finishImprovement(review, true);
-                            return;
-                        }
-                        if (failed) {
-                            entry.error = ui("review.interrupted_sentence", "number", Integer.toString(entry.index + 1));
-                            review.entries.put(entry.index, entry);
-                        } else {
-                            review.remaining.remove(entry.index);
-                            entry.error = "";
-                        }
-                        if (suggestion != null && entry.matches(session.cues)) {
-                            review.entries.put(entry.index, new ImprovementReview.Entry(entry.index,
-                                    snapshot.get(entry.index), review.translation, suggestion));
-                        }
-                        if (review.completed % 5 == 0 || review.completed == 1) saveImprovement(review);
-                        watchImprovement(review, () -> {
-                            review.error = ui("review.model_timeout");
-                            finishImprovement(review, ImprovementReview.Stage.FAILED);
-                        });
-                    });
-                }
-                main.post(() -> {
-                    if (improvementModel == engine) {
-                        if (!review.remaining.isEmpty()) review.error = ui("review.retry_errors");
-                        else if (review.translation) ModelImprovement.checkConsistency(snapshot, review,
-                                ui("review.inconsistent_translation"));
-                        finishImprovement(review, review.remaining.size() == queue.size()
-                                ? ImprovementReview.Stage.FAILED : ImprovementReview.Stage.REVIEW);
-                    }
-                });
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-            } catch (Exception error) {
-                android.util.Log.w("AIPlayer", "Offline model review failed", error);
-                main.post(() -> {
-                    if (improvementModel != engine) return;
-                    review.error = ui("review.interrupted_sentence", "number", Integer.toString(review.current + 1));
-                    finishImprovement(review, ImprovementReview.Stage.FAILED);
-                });
-            }
-        });
-    }
-
-    private void finishImprovement(ImprovementReview review, boolean stopped) {
-        finishImprovement(review, stopped ? ImprovementReview.Stage.STOPPED : ImprovementReview.Stage.REVIEW);
-    }
-
-    private void finishImprovement(ImprovementReview review, ImprovementReview.Stage result) {
-        if (review != activeImprovement || !review.running()) return;
-        review.elapsed = android.os.SystemClock.elapsedRealtime() - review.started;
-        review.stage = result;
-        review.current = -1;
-        if (improvementScan != null) improvementScan.cancel(true);
-        improvementScan = null;
-        clearImprovementTimeout();
-        if (improvementEngine != null) improvementEngine.close();
-        improvementEngine = null;
-        if (improvementModel != null) {
-            review.backendUsed = improvementModel.processorLabel();
-            improvementModel.close();
-        }
-        improvementModel = null;
-        work.endReviewService(review);
-        saveImprovement(review);
-        if (!destroyed && !isFinishing()) {
-            if ((improvementDialogReview == review && improvementDialog.isShowing())
-                    || (improvementList != null && improvementList.review == review
-                            && improvementList.dialog.isShowing())) showImprovementDetails(review);
-            refreshImprovement();
-        }
-    }
-
-    private void stopImprovementForVideoTask() {
-        if ((improvementEngine == null && improvementModel == null) || !session.busy) return;
-        activeImprovement.error = ui("review.stopped_for_task");
-        finishImprovement(activeImprovement, true);
-    }
-
-    private void clearImprovementTimeout() {
-        if (improvementTimeout != null) main.removeCallbacks(improvementTimeout);
-        improvementTimeout = null;
-    }
-
-    private void watchImprovement(ImprovementReview review, Runnable timeout) {
-        clearImprovementTimeout();
-        improvementTimeout = () -> {
-            if (activeImprovement == review && review.running()) timeout.run();
-        };
-        main.postDelayed(improvementTimeout, improvementModel == null ? 120_000 : 180_000);
-    }
-
-    private String improvementSummary(ImprovementReview review) {
-        switch (review.stage) {
-            case QUEUED: return ui("review.queued", "count", Integer.toString(review.total));
-            case SCAN: return ui("review.scanning", "progress", review.checked + "/" + review.total);
-            case PREPARE: return ui("review.preparing", "name", improvementModelLabel(review));
-            case GENERATE: return ui("task.suggesting", "progress", review.completed + "/" + review.batchSize);
-            case STOPPED: return ui("task.stopped") + " · " + improvementCounts(review);
-            case FAILED: return ui("review.failed") + " · " + improvementCounts(review);
-            default: return ui("review.finished", "count", Long.toString(
-                    review.entries.values().stream().filter(entry -> !entry.issue.isEmpty()).count()));
-        }
-    }
-
-    private String improvementModelLabel(ImprovementReview review) {
-        return review.modelLabel.isEmpty() ? "M2M100 INT8" : review.modelLabel;
-    }
-
-    private String improvementCounts(ImprovementReview review) {
-        long proposals = review.entries.values().stream().filter(ImprovementReview.Entry::hasProposal).count();
-        long flagged = review.entries.values().stream().filter(entry -> !entry.issue.isEmpty()).count();
-        long failures = review.entries.values().stream().filter(entry -> !entry.error.isEmpty()).count();
-        return ui("review.counts", "proposals", Long.toString(proposals))
-                .replace("{flagged}", Long.toString(flagged)).replace("{failures}", Long.toString(failures));
-    }
-
-    private String reviewIssueLabel(String issue) {
-        switch (issue) {
-            case "Nghe lại đoạn có ký tự không nhận dạng được": return ui("review.issue_unknown_audio");
-            case "Bản dịch đã được đánh dấu cần xem lại": return ui("review.issue_flagged");
-            case "Có ký tự không nhận dạng được": return ui("review.issue_unknown_text");
-            case "Kiểm tra đơn vị": return ui("review.issue_units");
-            case "Có thể còn sót chữ nguồn": return ui("review.issue_source_left");
-            default: return issue;
-        }
-    }
-
-    private String improvementDuration(long ms) {
-        return android.text.format.DateUtils.formatElapsedTime(Math.max(0, ms) / 1000);
-    }
-
-    private void updateImprovementStatus() {
-        updateImprovementButtons();
-        ImprovementReview review = activeImprovement;
-        boolean visible = review != null && isCurrentImprovement(review);
-        if (improvementStatus != null) {
-            improvementStatus.setVisibility(visible ? View.VISIBLE : View.GONE);
-            if (visible) improvementStatus.setText(improvementSummary(review));
-        }
-    }
-
-    private void refreshImprovement() {
-        main.removeCallbacks(improvementClock);
-        if (destroyed) return;
-        updateImprovementStatus();
-        ImprovementReview review = activeImprovement;
-        if (review != null && review.running()) {
-            long now = android.os.SystemClock.elapsedRealtime();
-            boolean queued = review.stage == ImprovementReview.Stage.QUEUED;
-            boolean scanning = review.stage == ImprovementReview.Stage.SCAN;
-            if ((queued || scanning) && now - review.stepStarted >= IMPROVEMENT_SCAN_TIMEOUT_MS) {
-                String seconds = String.valueOf(IMPROVEMENT_SCAN_TIMEOUT_MS / 1000);
-                if (queued || review.current < 0) {
-                    review.error = ui(queued ? "review.queue_timeout" : "review.scan_prepare_timeout", "seconds", seconds);
-                } else {
-                    review.error = ui("review.scan_sentence_timeout", "seconds", seconds,
-                            "number", String.valueOf(review.current + 1),
-                            "time", TranscriptParser.formatTime(review.currentTime));
-                }
-                finishImprovement(review, ImprovementReview.Stage.FAILED);
-                return;
-            }
-            if (improvementDialogReview == review && improvementDialog.isShowing()) {
-                String current = review.current < 0 ? "" : "\n" + ui("review.sentence",
-                        "number", String.valueOf(review.current + 1)) + " · " + TranscriptParser.formatTime(review.currentTime);
-                String stepTime = improvementDuration(now - review.stepStarted);
-                String step = "";
-                if (scanning) {
-                    step = "\n" + ui(review.current < 0 ? "review.prepare_rules" : "review.sentence_time")
-                            + " · " + stepTime;
-                } else if (!queued) {
-                    step = "\n" + ui("review.current_step", "model", improvementModelLabel(review), "time", stepTime);
-                }
-                String eta = review.stage == ImprovementReview.Stage.GENERATE && review.timedSamples >= 3
-                        ? "\n" + ui("review.eta", "time", improvementDuration(review.completedTime / review.timedSamples
-                                * (review.batchSize - review.completed))) : "";
-                improvementDialog.update(improvementSummary(review) + current + step
-                        + "\n" + ui(queued ? "review.wait_elapsed" : "review.run_elapsed",
-                                "time", improvementDuration(now - review.started)) + eta
-                        + improvementBackendDetails(improvementModel == null
-                                ? review.backendUsed : improvementModel.processorLabel())
-                        + "\n" + improvementCounts(review) + "\n" + improvementSkippedLabel(review),
-                        queued ? -1 : scanning ? TaskDetails.percent(review.checked, review.total)
-                                : TaskDetails.percent(review.completed, review.batchSize),
-                        improvementModelLabel(review) + improvementBackendDetails(review.backendUsed));
-            }
-            main.postDelayed(improvementClock, 1000);
-        }
-        updateHomeTask();
-    }
-
-    private void showImprovementDetails(ImprovementReview review) {
-        if (improvementDialog != null) improvementDialog.dismiss();
-        AlertDialog.Builder builder = new PlayerAppearance.DialogBuilder(this, settings)
-                .setTitle(ui(review.titleKey())).setNegativeButton(review.running() ? ui("common.collapse") : ui("common.close"), null);
-        if (review.running()) {
-            improvementDialogReview = review;
-            improvementDialog = new TaskPage(ui(review.titleKey()), review.name);
-            improvementDialog.action(ui("common.collapse"), () -> {
-                if (improvementList != null && improvementList.review == review) improvementList.dialog.dismiss();
-                improvementDialog.dismiss();
-            });
-            improvementDialog.stop(ui(improvementModel != null ? "player.stream_pause" : "common.stop"),
-                    () -> finishImprovement(review, true));
-            improvementDialog.show();
-            refreshImprovement();
-            return;
-        }
-        improvementDialog = null;
-        improvementDialogReview = null;
-        boolean current = isCurrentImprovement(review) && hasVideo;
-        long pending = review.remaining.size() + review.entries.values().stream().filter(entry -> entry.pending).count();
-        String heading = improvementSummary(review) + "\n" + ui("review.checked_summary",
-                "checked", String.valueOf(review.checked), "total", String.valueOf(review.total))
-                + " · " + improvementSkippedLabel(review)
-                + (review.batchSize == 0 ? "" : "\n" + ui("review.batch_summary",
-                        "model", improvementModelLabel(review), "completed", String.valueOf(review.completed),
-                        "total", String.valueOf(review.batchSize), "pending", String.valueOf(pending)))
-                + improvementBackendDetails(review.backendUsed)
-                + "\n" + ui("review.processing_time", "time", review.elapsed < 1000
-                        ? ui("review.less_than_one_second") : improvementDuration(review.elapsed))
-                + (review.error.isEmpty() ? "" : "\n" + review.error);
-        if (!current) {
-            showSheet(builder.setMessage(heading).setPositiveButton(ui("home.open"),
-                    (dialog, which) -> openImprovementVideo(review)));
-            return;
-        }
-        showImprovementList(review, heading);
-    }
-
-    private String improvementBackendDetails(String backend) {
-        return backend.isEmpty() ? "" : "\n" + ui("task.backend_actual") + " · " + displayFailure(backend);
-    }
-
-    private String improvementSkippedLabel(ImprovementReview review) {
-        return ui("review.skipped_manual", "skipped", String.valueOf(review.skipped),
-                "manual", String.valueOf(review.manual));
-    }
-
-    private void openImprovementVideo(ImprovementReview review) {
-        openImprovementVideo(review, false);
-    }
-
-    private void openImprovementVideo(ImprovementReview review, boolean retry) {
-        Uri video = Uri.parse(review.video);
-        if (!canResumeVideo(video) || session.busy || video.equals(work.transcriptMutation())) {
-            showStatus(ui("review.video_unavailable"));
-            return;
-        }
-        int request = ++openRequest;
-        savePlaybackSession();
-        sessionStore.load(video, restored -> {
-            if (destroyed || request != openRequest || session.busy) return;
-            if (restored == null || !review.identity.equals(java.util.Objects.toString(restored.identity, ""))) {
-                showStatus(ui("review.transcript_unavailable"));
-                return;
-            }
-            if (isCurrentImprovement(review) && video.equals(currentVideo)) showTaskVideo();
-            else openVideo(video, restored);
-            setTranscriptVisible(true);
-            if (!isCurrentImprovement(review)) showStatus(ui("review.language_changed"));
-            else if (retry && canStartImprovement(review.translation)) configureImprovement(review.translation);
-            else showImprovementDetails(review);
-        });
-    }
-
-    private void addImprovementText(LinearLayout item, String text, int icon, String description,
-                                    PlayerAppearance.IconRole color, Runnable edit) {
-        LinearLayout line = row(item);
-        android.widget.ImageView marker = new android.widget.ImageView(this);
-        marker.setImageResource(icon);
-        marker.setImageTintList(android.content.res.ColorStateList.valueOf(color.color(this)));
-        marker.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams iconLayout = new LinearLayout.LayoutParams(dp(18), dp(18));
-        iconLayout.setMarginEnd(dp(PlayerAppearance.CONTROL_GAP_DP));
-        line.addView(marker, iconLayout);
-        TextView label = processingLabel(line, text);
-        label.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        label.setContentDescription(description + ". " + text);
-        label.setOnClickListener(view -> edit.run());
-    }
-
-    private void editImprovementEntry(ImprovementReview review, ImprovementReview.Entry entry) {
-        if (!isCurrentImprovement(review) || session.busy) return;
-        if (!entry.matches(session.cues)) {
-            showStatus(ui("review.changed_sentence"));
-            return;
-        }
-        if (review.translation) editCueTranslation(session.cues.get(entry.index), true,
-                entry.hasProposal() ? entry.after : null);
-        else editImprovementSource(review, entry);
-    }
-
-    private void editImprovementSource(ImprovementReview review, ImprovementReview.Entry entry) {
-        TranscriptCue cue = session.cues.get(entry.index);
-        LinearLayout content = form();
-        processingLabel(content, ui("review.current_original") + "\n" + cue.sourceText);
-        EditText original = new EditText(this);
-        original.setHint(ui("review.edit_original"));
-        original.setText(entry.hasProposal() ? entry.after : cue.sourceText);
-        content.addView(original);
-        AlertDialog dialog = sheet(ui("review.edit_original_at", "time", TranscriptParser.formatTime(cue.startMs)), content)
-                .setNegativeButton(ui("common.close"), null).setNeutralButton(ui("common.hide_keyboard"), null).create();
-        LinearLayout actions = row(content);
-        button(actions, ui("player.replay"), () -> {
-            if (isCurrentSentence(entry.index, cue)) playImprovementCue(dialog, cue);
-        });
-        Button split = button(actions, ui("transcript.split"), () -> {
-            if (isCurrentSentence(entry.index, cue)) {
-                chooseSentenceSplitPoint(entry.index, cue, dialog::dismiss);
-            }
-        });
-        split.setEnabled(cue.endMs - cue.startMs >= 2 && cue.sourceText.length() >= 2);
-        LinearLayout saveActions = row(content);
-        LinearLayout.LayoutParams layout = (LinearLayout.LayoutParams) saveActions.getLayoutParams();
-        layout.topMargin = dp(PlayerAppearance.CONTROL_GAP_DP);
-        saveActions.setLayoutParams(layout);
-        content.setPaddingRelative(content.getPaddingStart(), content.getPaddingTop(), content.getPaddingEnd(), 0);
-        java.util.function.Consumer<Boolean> save = next -> {
-            if (!isCurrentImprovement(review) || !isCurrentSentence(entry.index, cue)) return;
-            String value = original.getText().toString().trim();
-            if (value.isEmpty()) return;
-            ImprovementReview.Entry nextEntry = null;
-            if (next && improvementList != null && improvementList.review == review) {
-                for (ImprovementReview.Entry candidate : improvementList.entries) {
-                    if (candidate.index > entry.index) {
-                        nextEntry = candidate;
-                        break;
-                    }
-                }
-            }
-            if (!value.equals(cue.sourceText)) {
-                TranscriptCue corrected = cue.copy();
-                corrected.sourceText = value;
-                corrected.wordStarts = null;
-                corrected.syncTranslationAfterSourceEdit();
-                List<TranscriptCue> edited = new ArrayList<>(session.cues);
-                edited.set(entry.index, corrected);
-                session.replaceSentences(edited);
-            }
-            dialog.dismiss();
-            if (nextEntry != null) editImprovementEntry(review, nextEntry);
-        };
-        stylePrimaryButton(button(saveActions, ui("review.save_original"), () -> save.accept(false)));
-        if (improvementList != null && improvementList.review == review
-                && improvementList.entries.stream().anyMatch(row -> row.index > entry.index)) {
-            button(saveActions, ui("review.save_next"), () -> save.accept(true));
-        }
-        showSentenceEditor(dialog);
-    }
-
-    private void playImprovementCue(AlertDialog dialog, TranscriptCue cue) {
+    private void playCuePreview(AlertDialog dialog, TranscriptCue cue) {
         if (!hasVideo || player.getCurrentMediaItem() == null) return;
-        if (improvementAudioStop != null) improvementAudioStop.cancel();
+        if (cuePreviewStop != null) cuePreviewStop.cancel();
         read = CueTimeline.Mode.OFF;
         speech.stop();
         updateControls(null);
         waitingForCaptionBuffer = false;
         player.seekTo(cue.startMs);
         if (cue.endMs > cue.startMs) {
-            improvementAudioStop = player.createMessage((type, payload) -> {
-                improvementAudioStop = null;
+            cuePreviewStop = player.createMessage((type, payload) -> {
+                cuePreviewStop = null;
                 player.pause();
             }).setPosition(cue.endMs).send();
         }
         dialog.setOnDismissListener(window -> {
-            if (improvementAudioStop == null) return;
-            improvementAudioStop.cancel();
-            improvementAudioStop = null;
+            if (cuePreviewStop == null) return;
+            cuePreviewStop.cancel();
+            cuePreviewStop = null;
             player.pause();
         });
         player.play();
     }
 
-    private androidx.media3.exoplayer.PlayerMessage improvementAudioStop;
-
-    private ImprovementList improvementList;
-
-    private void showImprovementList(ImprovementReview review, String heading) {
-        if (improvementList != null && improvementList.review == review) {
-            improvementList.heading.setText(heading);
-            if (!improvementList.dialog.isShowing()) showSheet(improvementList.dialog);
-            improvementList.refresh();
-            return;
-        }
-        if (improvementList != null) improvementList.dialog.dismiss();
-        ImprovementList screen = new ImprovementList(review, heading);
-        improvementList = screen;
-        showSheet(screen.dialog);
-        screen.refresh();
-    }
-
-    private enum ImprovementFilter { ISSUES, PROPOSALS, ERRORS, ALL }
-
-    private final class ImprovementList {
-        final ImprovementReview review;
-        final AlertDialog dialog;
-        final TextView heading;
-        final Spinner filters;
-        final ListView list = new ListView(MainActivity.this);
-        final List<ImprovementReview.Entry> entries = new ArrayList<>();
-        final java.util.Map<Integer, ImprovementReview.Entry> selected = new java.util.LinkedHashMap<>();
-        final List<ImprovementFilter> options = new ArrayList<>();
-        final Button generate;
-        final Button modelReview;
-        final Button apply;
-        final Button undo;
-        final Button retry;
-        final android.widget.BaseAdapter adapter;
-        ImprovementFilter filter = ImprovementFilter.ISSUES;
-        long version = -1;
-
-        ImprovementList(ImprovementReview review, String summary) {
-            this.review = review;
-            LinearLayout content = form();
-            LinearLayout header = row(content);
-            heading = processingLabel(header, summary);
-            heading.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-            if (!review.remaining.isEmpty()) {
-                boolean retry = review.stage == ImprovementReview.Stage.REVIEW;
-                iconButton(header, retry ? R.drawable.ic_control_refresh : R.drawable.ic_home_play, ui(retry
-                        ? "review.retry_errors" : "common.continue"), false, () -> {
-                    ContextModelStore model = work.models.contextModel(
-                            review.modelLabel.equals(work.models.contextModel(true).name));
-                    if (checkImprovementModel(model, () -> showImprovementDetails(review))) {
-                        runImprovementModel(review, model, new ArrayList<>(review.remaining));
-                    }
-                });
-            }
-            Button more = iconButton(header, R.drawable.ic_control_more, ui("review.options"), false, null);
-            more.setOnClickListener(view -> showOptions(more));
-            filters = selection(content, ui("review.display"), Collections.singletonList(ui("review.all")), 0);
-            int height = Math.min(320, getResources().getConfiguration().screenHeightDp / 2);
-            content.addView(list, new LinearLayout.LayoutParams(-1, dp(height)));
-            TextView empty = processingLabel(content, ui("review.empty_filter"));
-            list.setEmptyView(empty);
-            modelReview = button(row(content), ui("transcript.review_model"), () -> {
-                List<Integer> indices = selected.values().stream().filter(this::canReviewWithModel)
-                        .map(entry -> entry.index).collect(java.util.stream.Collectors.toList());
-                if (!indices.isEmpty()) chooseImprovementModel(review, indices);
-            });
-            LinearLayout actions = row(content);
-            generate = button(actions, ui("review.generate"), () -> {
-                List<Integer> indices = selected.values().stream().filter(this::canGenerate)
-                        .map(entry -> entry.index).collect(java.util.stream.Collectors.toList());
-                if (!indices.isEmpty()) chooseImprovementSource(review, indices);
-            });
-            apply = button(actions, ui("common.apply"), this::applySelected);
-            undo = button(actions, ui("transcript.undo"), () -> {
-                if (isCurrentImprovement(review) && session.canUndoImprovements(review.translation)) {
-                    session.undoImprovements();
-                    refresh();
-                }
-            });
-            retry = button(actions, ui("review.retry_errors"), () -> startImprovementBatch(
-                    review, review.modelSource, improvementIndices(review, true)));
-            dialog = new PlayerAppearance.DialogBuilder(MainActivity.this, settings)
-                    .setTitle(ui(review.titleKey())).setView(content).setNegativeButton(ui("common.close"), null).create();
-            adapter = new android.widget.BaseAdapter() {
-                @Override public int getCount() { return entries.size(); }
-                @Override public ImprovementReview.Entry getItem(int position) { return entries.get(position); }
-                @Override public long getItemId(int position) { return getItem(position).index; }
-
-                @Override public View getView(int position, View recycled, android.view.ViewGroup parent) {
-                    ImprovementReview.Entry entry = getItem(position);
-                    LinearLayout item = column();
-                    item.setPadding(0, 0, 0, dp(8));
-                    Runnable edit = () -> editImprovementEntry(review, entry);
-                    LinearLayout header = row(item);
-                    header.setGravity(Gravity.CENTER_VERTICAL);
-                    TextView time = processingLabel(header, ui("review.sentence", "number", Integer.toString(entry.index + 1))
-                            + " · " + TranscriptParser.formatTime(entry.time));
-                    time.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-                    time.setMinHeight(dp(48));
-                    time.setGravity(Gravity.CENTER_VERTICAL);
-                    time.setOnClickListener(view -> edit.run());
-                    List<String> issues = new ArrayList<>(Arrays.asList(entry.issue.split(" · ")));
-                    if (issues.remove(TranscriptImprovements.NUMBER_ISSUE)) {
-                        iconButton(header, R.drawable.ic_review_numbers, ui("transcript.check_numbers"), false,
-                                () -> showSheet(new PlayerAppearance.DialogBuilder(MainActivity.this, settings)
-                                        .setTitle(ui("transcript.check_numbers"))
-                                        .setMessage(ui("review.numbers_help"))
-                                        .setPositiveButton(ui("common.close"), null)));
-                    }
-                    if (!review.translation && issues.remove(TranscriptImprovements.REPEATED_WORD_ISSUE)) {
-                        iconButton(header, R.drawable.ic_review_hearing,
-                                ui("review.listen_repeat"), false, edit);
-                    }
-                    if (canGenerate(entry) || canApply(entry) || canReviewWithModel(entry)) {
-                        android.widget.CheckBox check = new android.widget.CheckBox(MainActivity.this);
-                        check.setButtonTintList(PlayerAppearance.controlIconTint(MainActivity.this));
-                        check.setContentDescription(ui("transcript.select_sentence", "number", Integer.toString(entry.index + 1)));
-                        check.setChecked(selected.containsKey(entry.index));
-                        check.setOnCheckedChangeListener((view, checked) -> {
-                            if (checked) selected.put(entry.index, entry);
-                            else selected.remove(entry.index);
-                            updateActions();
-                        });
-                        header.addView(check, new LinearLayout.LayoutParams(dp(48), dp(48)));
-                    }
-                    addImprovementText(item, review.translation ? entry.source : entry.before,
-                            R.drawable.ic_control_transcript, ui("review.current_original"), PlayerAppearance.IconRole.VIDEO, edit);
-                    if (review.translation) {
-                        addImprovementText(item, entry.before.isEmpty() ? ui("transcript.translation_missing") : entry.before,
-                                R.drawable.ic_control_translate, ui("review.current_translation"),
-                                PlayerAppearance.IconRole.TRANSCRIPT, edit);
-                    }
-                    if (entry.hasProposal()) {
-                        if (review.translation) {
-                            processingLabel(item, ui("review.suggestion_text", "text", entry.after))
-                                    .setOnClickListener(view -> edit.run());
-                        } else {
-                            addImprovementText(item, entry.after, R.drawable.ic_review_proposal, ui("review.suggestion"),
-                                    PlayerAppearance.IconRole.TRANSCRIPT, edit);
-                        }
-                    }
-                    String remainingIssues = issues.stream().map(MainActivity.this::reviewIssueLabel)
-                            .collect(java.util.stream.Collectors.joining(" · "));
-                    if (!remainingIssues.isEmpty()) processingLabel(item, remainingIssues)
-                            .setOnClickListener(view -> edit.run());
-                    if (!entry.error.isEmpty()) processingLabel(item, entry.error)
-                            .setOnClickListener(view -> edit.run());
-                    return item;
-                }
-            };
-            list.setAdapter(adapter);
-            filters.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-                @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view,
-                                                     int position, long id) {
-                    if (position >= options.size() || filter == options.get(position)) return;
-                    filter = options.get(position);
-                    selected.clear();
-                    rebuildRows();
-                    list.setSelection(0);
-                }
-                @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
-            });
-        }
-
-        private boolean canGenerate(ImprovementReview.Entry entry) {
-            return review.remaining.isEmpty() && review.translation && !review.running() && !session.busy && entry.matches(session.cues)
-                    && session.cues.get(entry.index).translationOrigin == TranscriptCue.TranslationOrigin.AUTOMATIC;
-        }
-
-        private boolean canReviewWithModel(ImprovementReview.Entry entry) {
-            if (!review.remaining.isEmpty() || review.running() || session.busy || !entry.matches(session.cues)) return false;
-            TranscriptCue cue = session.cues.get(entry.index);
-            return TranscriptImprovements.eligible(cue, review.translation);
-        }
-
-        private boolean canApply(ImprovementReview.Entry entry) {
-            return !review.running() && !session.busy && !review.remaining.contains(entry.index)
-                    && entry.hasProposal() && entry.matches(session.cues)
-                    && !(entry.issue.contains(TranscriptImprovements.NUMBER_ISSUE)
-                        && TranscriptImprovements.changesNumbersOrUnits(entry.before, entry.after));
-        }
-
-        private void updateActions() {
-            modelReview.setVisibility(improvementModelUnavailable() == null
-                    && selected.values().stream().anyMatch(this::canReviewWithModel)
-                    ? View.VISIBLE : View.GONE);
-            long generation = selected.values().stream().filter(this::canGenerate).count();
-            long application = selected.values().stream().filter(this::canApply).count();
-            generate.setText(getString(R.string.text_count, ui("review.generate"), generation));
-            generate.setVisibility(generation > 0 ? View.VISIBLE : View.GONE);
-            apply.setText(getString(R.string.text_count, ui("common.apply"), application));
-            apply.setVisibility(application > 0 ? View.VISIBLE : View.GONE);
-            undo.setVisibility(session.canUndoImprovements(review.translation) ? View.VISIBLE : View.GONE);
-            retry.setVisibility(review.remaining.isEmpty() && filter == ImprovementFilter.ERRORS
-                    && !improvementIndices(review, true).isEmpty() ? View.VISIBLE : View.GONE);
-        }
-
-        void refresh() {
-            if (!isCurrentImprovement(review)) {
-                dialog.dismiss();
-                return;
-            }
-            version = session.transcriptVersion();
-            selected.values().removeIf(entry -> !entry.matches(session.cues)
-                    || (review.entries.containsKey(entry.index) && review.entries.get(entry.index) != entry));
-            options.clear();
-            options.add(ImprovementFilter.ISSUES);
-            options.add(ImprovementFilter.PROPOSALS);
-            if (!improvementIndices(review, true).isEmpty()) options.add(ImprovementFilter.ERRORS);
-            options.add(ImprovementFilter.ALL);
-            if (!options.contains(filter)) filter = ImprovementFilter.ISSUES;
-            List<String> labels = new ArrayList<>();
-            for (ImprovementFilter option : options) {
-                switch (option) {
-                    case ISSUES: labels.add(review.translation ? ui("review.needs_review") : ui("review.needs_listening")); break;
-                    case PROPOSALS: labels.add(ui("review.has_suggestion")); break;
-                    case ERRORS: labels.add(ui("review.errors")); break;
-                    default: labels.add(ui("review.all"));
-                }
-            }
-            android.widget.ArrayAdapter<String> choices = new android.widget.ArrayAdapter<>(MainActivity.this,
-                    android.R.layout.simple_spinner_item, labels);
-            choices.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-            filters.setAdapter(choices);
-            filters.setSelection(options.indexOf(filter));
-            rebuildRows();
-        }
-
-        private void rebuildRows() {
-            int first = list.getFirstVisiblePosition();
-            View child = list.getChildAt(0);
-            int offset = child == null ? 0 : child.getTop();
-            entries.clear();
-            for (int i = 0; i < session.cues.size(); i++) {
-                ImprovementReview.Entry entry = review.entries.get(i);
-                boolean valid = entry != null && entry.matches(session.cues);
-                if (filter == ImprovementFilter.ALL) {
-                    entries.add(valid ? entry : new ImprovementReview.Entry(i, session.cues.get(i),
-                            review.translation, null));
-                } else if (valid && (filter == ImprovementFilter.ISSUES && !entry.issue.isEmpty()
-                        || filter == ImprovementFilter.PROPOSALS && entry.hasProposal()
-                        || filter == ImprovementFilter.ERRORS && !entry.error.isEmpty())) {
-                    entries.add(entry);
-                }
-            }
-            adapter.notifyDataSetChanged();
-            if (!entries.isEmpty()) list.setSelectionFromTop(Math.min(first, entries.size() - 1), offset);
-            updateActions();
-        }
-
-        private void applySelected() {
-            if (!isCurrentImprovement(review) || session.busy) return;
-            List<TranscriptImprovements.Suggestion> changes = new ArrayList<>();
-            for (ImprovementReview.Entry entry : selected.values()) {
-                if (canApply(entry)) changes.add(entry.suggestion());
-            }
-            if (changes.isEmpty()) return;
-            selected.clear();
-            for (TranscriptImprovements.Suggestion change : changes) review.entries.remove(change.index);
-            session.applyImprovements(session.transcriptVersion(), review.translation, changes);
-            saveImprovement(review);
-            updateImprovementStatus();
-            showImprovementDetails(review);
-        }
-
-        private void showOptions(View anchor) {
-            PlayerPopupMenu menu = new PlayerPopupMenu(anchor, settings);
-            if (!review.translation && entries.stream().anyMatch(entry ->
-                    canApply(entry) && !entry.contentChanged && entry.issue.isEmpty())) {
-                menu.add(ui("transcript.select_format_suggestions")).setOnMenuItemClickListener(item -> {
-                    for (ImprovementReview.Entry entry : entries) {
-                        if (canApply(entry) && !entry.contentChanged && entry.issue.isEmpty()) {
-                            selected.put(entry.index, entry);
-                        }
-                    }
-                    adapter.notifyDataSetChanged();
-                    updateActions();
-                    return true;
-                });
-            }
-            menu.add(review.stage == ImprovementReview.Stage.FAILED ? ui("transcript.retry_review") : ui("transcript.review_again"))
-                    .setOnMenuItemClickListener(item -> {
-                if (canStartImprovement(review.translation)) {
-                    dialog.dismiss();
-                    configureImprovement(review.translation);
-                }
-                return true;
-            });
-            List<Integer> pending = improvementIndices(review, false);
-            if (!pending.isEmpty()) {
-                menu.add(ui("transcript.resume_pending_sentences")).setOnMenuItemClickListener(item -> {
-                    startImprovementBatch(review, review.modelSource, pending);
-                    return true;
-                });
-            }
-            menu.show();
-        }
-    }
-
-    private void chooseImprovementSource(ImprovementReview review, List<Integer> indices) {
-        if (!isCurrentImprovement(review) || session.busy) return;
-        long version = session.transcriptVersion();
-        List<String> sources = new ArrayList<>(SOURCE_LANGUAGES);
-        sources.remove(review.language);
-        String preferred = review.modelSource.isEmpty() ? session.sourceLanguage : review.modelSource;
-        LinearLayout content = form();
-        Spinner source = languages(content, ui("transcript.source_language"), sources, preferred);
-        processingLabel(content, "M2M100 INT8 · " + ui("review.selected", "count", Integer.toString(indices.size())));
-        showSheet(sheet(ui("transcript.make_suggestion"), content).setNegativeButton(ui("common.cancel"), null)
-                .setPositiveButton(ui("common.start"), (window, button) -> {
-                    if (version != session.transcriptVersion()) {
-                        showStatus(ui("review.reselect_sentences"));
-                        return;
-                    }
-                    startImprovementBatch(review, sources.get(source.getSelectedItemPosition()), indices);
-                }));
-    }
-
-    private List<Integer> improvementIndices(ImprovementReview review, boolean failures) {
-        List<Integer> indices = new ArrayList<>();
-        for (ImprovementReview.Entry entry : review.entries.values()) {
-            if ((failures ? !entry.error.isEmpty() : entry.pending) && entry.matches(session.cues)) {
-                indices.add(entry.index);
-            }
-        }
-        return indices;
-    }
-
-    private void startImprovementBatch(ImprovementReview review, String source, List<Integer> indices) {
-        if (!isCurrentImprovement(review) || session.busy
-                || (activeImprovement != null && activeImprovement.running())) return;
-        if (!SOURCE_LANGUAGES.contains(source) || review.language.isEmpty() || source.equals(review.language)) {
-            showStatus(ui("review.different_languages"));
-            return;
-        }
-        if (!ContextModelStore.supported() || !work.models.m2m.installed() || work.models.m2mInstall(work.models.m2m).active) {
-            showSheet(new PlayerAppearance.DialogBuilder(this, settings).setTitle("M2M100 INT8")
-                    .setMessage(ui("review.m2m_requirements"))
-                    .setPositiveButton(ui("common.back"), (dialog, which) -> showImprovementDetails(review)));
-            return;
-        }
-        List<ImprovementReview.Entry> queue = new ArrayList<>();
-        for (int index : indices) {
-            if (index < 0 || index >= session.cues.size()) continue;
-            TranscriptCue cue = session.cues.get(index);
-            if (cue.translationOrigin != TranscriptCue.TranslationOrigin.AUTOMATIC) continue;
-            ImprovementReview.Entry entry = review.entries.get(index);
-            if (entry == null || !entry.matches(session.cues)) {
-                entry = new ImprovementReview.Entry(index, cue, true, null);
-                review.entries.put(index, entry);
-            }
-            entry.pending = true;
-            entry.error = "";
-            queue.add(entry);
-        }
-        if (queue.isEmpty()) {
-            showStatus(ui("review.no_eligible_sentence"));
-            showImprovementDetails(review);
-            return;
-        }
-        activeImprovement = review;
-        review.modelSource = source;
-        review.modelLabel = "";
-        review.backendUsed = "";
-        if (improvementList != null && improvementList.review == review) {
-            improvementList.selected.clear();
-        }
-        review.error = "";
-        review.stage = ImprovementReview.Stage.PREPARE;
-        review.started = review.stepStarted = android.os.SystemClock.elapsedRealtime();
-        review.batchSize = queue.size();
-        review.completed = review.timedSamples = 0;
-        review.completedTime = 0;
-        saveImprovement(review);
-        M2mTranslation engine = new M2mTranslation(work.models.m2m);
-        improvementEngine = engine;
-        String glossary = session.translationGlossary() + "\n" + review.rules;
-        watchImprovement(review, () -> {
-            review.error = ui("review.open_timeout");
-            finishImprovement(review, true);
-        });
-        engine.prepare().addOnCompleteListener(task -> {
-            if (improvementEngine != engine) return;
-            clearImprovementTimeout();
-            if (!task.isSuccessful()) {
-                review.error = ui("models.m2m_open_failed");
-                finishImprovement(review, true);
-                return;
-            }
-            review.stage = ImprovementReview.Stage.GENERATE;
-            generateImprovement(review, engine, queue, glossary);
-        });
-        showImprovementDetails(review);
-    }
-
-    private void generateImprovement(ImprovementReview review, M2mTranslation engine,
-                                     List<ImprovementReview.Entry> queue, String glossary) {
-        if (review.completed >= queue.size()) {
-            finishImprovement(review, false);
-            return;
-        }
-        ImprovementReview.Entry entry = queue.get(review.completed);
-        review.current = entry.index;
-        review.currentTime = entry.time;
-        review.stepStarted = android.os.SystemClock.elapsedRealtime();
-        watchImprovement(review, () -> {
-            entry.error = ui("review.suggestion_timeout");
-            entry.pending = false;
-            review.completed++;
-            review.error = ui("review.saved_continue");
-            finishImprovement(review, true);
-        });
-        engine.translate(review.modelSource, review.language, entry.source).addOnCompleteListener(task -> {
-            if (improvementEngine != engine) return;
-            clearImprovementTimeout();
-            String result = task.isSuccessful() ? task.getResult() : null;
-            if (result == null || result.trim().isEmpty()) {
-                entry.error = ui("review.no_m2m_suggestion");
-            } else {
-                entry.after = TranscriptImprovements.improveText(result, review.language, review.rules);
-                entry.contentChanged = true;
-                entry.generatedTranslation = true;
-                TranscriptCue candidate = new TranscriptCue(entry.time, entry.time, entry.source);
-                candidate.setTranslation(entry.after, TranscriptCue.TranslationOrigin.AUTOMATIC);
-                entry.issue = TranscriptImprovements.translationIssue(candidate, review.language, glossary);
-                review.completedTime += android.os.SystemClock.elapsedRealtime() - review.stepStarted;
-                review.timedSamples++;
-            }
-            entry.pending = false;
-            review.completed++;
-            saveImprovement(review);
-            generateImprovement(review, engine, queue, glossary);
-        });
-    }
+    private androidx.media3.exoplayer.PlayerMessage cuePreviewStop;
 
     private void refreshTranscript() {
-        if (improvementList != null && improvementList.dialog.isShowing()
-                && improvementList.version != session.transcriptVersion()) improvementList.refresh();
-        updateImprovementStatus();
         String remaining = displayFailure(session.translationWorkSummary());
         boolean interrupted = session.failedTask() == VideoSession.Task.TRANSLATION;
         boolean hasWork = !session.busy && (interrupted || !remaining.isEmpty());
@@ -9434,7 +7880,7 @@ public final class MainActivity extends ComponentActivity {
                                 session.replaceSentences(edited);
                             }).create();
                     listen.setOnClickListener(view -> {
-                        if (isCurrentSentence(index, sentence)) playImprovementCue(editor, sentence);
+                        if (isCurrentSentence(index, sentence)) playCuePreview(editor, sentence);
                     });
                     showSentenceEditor(editor);
                 }).setNegativeButton(ui("common.close"), null).show();
@@ -10912,8 +9358,7 @@ public final class MainActivity extends ComponentActivity {
             }
         }
         boolean preparing = buffering || (prebuffer && !ready);
-        if (preparing && currentVideo != null && !currentVideo.equals(work.transcriptMutation())
-                && (activeImprovement == null || !activeImprovement.running())) {
+        if (preparing && currentVideo != null && !currentVideo.equals(work.transcriptMutation())) {
             VideoSession.AudioTrack track = bufferedAudioTrack();
             session.captionBuffer.update(bufferStart, duration, aheadMs, track == null ? -1 : track.index,
                     captionSourceLanguage(track),
@@ -11231,8 +9676,7 @@ public final class MainActivity extends ComponentActivity {
 
     boolean canInstallAppUpdate() {
         return !player.getPlayWhenReady() && !session.busy && session.runningTask == null
-                && !storageWorkBusy && !modelSessionBusy && !videoDownloads.isDownloading()
-                && (activeImprovement == null || !activeImprovement.running());
+                && !storageWorkBusy && !modelSessionBusy && !videoDownloads.isDownloading();
     }
 
     @Override
@@ -11331,10 +9775,6 @@ public final class MainActivity extends ComponentActivity {
         appUpdates.close();
         destroyed = true;
         if (taskPage != null) taskPage.dismiss();
-        if (improvementList != null) improvementList.dialog.dismiss();
-        if (inlineImprovementDialog != null) inlineImprovementDialog.dismiss();
-        main.removeCallbacks(improvementClock);
-        if (activeImprovement != null && activeImprovement.running()) finishImprovement(activeImprovement, true);
         if (telegramContent != null) telegramContent.close();
         clearAudioSettings();
         cancelDecoderRetry();
@@ -11345,7 +9785,6 @@ public final class MainActivity extends ComponentActivity {
         work.detach(workObserver);
         sessionStore.close();
         storageIo.shutdownNow();
-        improvementScanWorker.shutdownNow();
         boolean retainTelegram = videoDownloads.detach(telegramSession);
         savedVideosDialog.close();
         home.close();

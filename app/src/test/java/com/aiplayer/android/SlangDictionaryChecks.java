@@ -26,7 +26,8 @@ public final class SlangDictionaryChecks {
         Map<String, SlangPack> packs = new LinkedHashMap<>();
         int entries = 0;
         for (String language : Arrays.asList("zh", "en", "ja", "ko", "vi")) {
-            String json = Files.readString(directory.resolve(language + ".json"));
+            String json = new String(Files.readAllBytes(directory.resolve(language + ".json")),
+                    java.nio.charset.StandardCharsets.UTF_8);
             SlangPack pack = new SlangPack(json, language);
             packs.put(language, pack);
             entries += pack.count;

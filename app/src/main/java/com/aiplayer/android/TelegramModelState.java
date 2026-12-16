@@ -4,7 +4,7 @@ enum TelegramModelState {
     UNSUPPORTED("models.requires_arm64", 0xffb43b36),
     MISSING("models.not_downloaded", 0xff888888),
     INSTALLING("telegram.downloading_translation_model", 0xff448aff),
-    UNLOADED("telegram.model_unloaded", 0xff888888),
+    UNLOADED("models.downloaded", 0xff888888),
     LOADING("telegram.model_loading", 0xffed9516),
     READY("models.added_ready", 0xff20a664),
     TRANSLATING("task.translating", 0xff448aff),

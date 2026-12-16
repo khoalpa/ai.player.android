@@ -29,28 +29,6 @@ final class VideoWork {
     private Consumer<String> observer;
     private Runnable modelObserver;
     private boolean serviceRequested;
-    ImprovementReview backgroundReview;
-    Runnable pauseReview;
-
-    boolean startReviewService(ImprovementReview review, Runnable pause) {
-        backgroundReview = review;
-        pauseReview = pause;
-        try {
-            context.startForegroundService(new Intent(context, VideoWorkService.class));
-            return true;
-        } catch (RuntimeException unavailable) {
-            backgroundReview = null;
-            pauseReview = null;
-            return false;
-        }
-    }
-
-    void endReviewService(ImprovementReview review) {
-        if (backgroundReview != review) return;
-        backgroundReview = null;
-        pauseReview = null;
-        VideoWorkService.refresh();
-    }
     private long savedVersion = -1;
     private String lastStatus;
     private boolean checkpointPending;
@@ -430,7 +408,6 @@ final class VideoWork {
 
     void serviceStopped() {
         serviceRequested = false;
-        if (pauseReview != null) pauseReview.run();
         if (session.busy) {
             stopBackgroundWork("task.background_stopped");
         }
@@ -442,10 +419,6 @@ final class VideoWork {
     }
 
     void stopBackgroundWork(String reasonKey) {
-        if (pauseReview != null) {
-            pauseReview.run();
-            if (!session.busy) return;
-        }
         cancelWork(UiText.label(reasonKey), false);
     }
 
@@ -540,7 +513,7 @@ final class VideoWork {
         // The last observer can detach between the file commit and the UI callback.
         WhisperTransfer.Result result = models.whisper.takeImportResult();
         if (result != null) {
-            String key = result == WhisperTransfer.Result.INSTALLED ? "models.added_ready" : "lid.failed";
+            String key = result == WhisperTransfer.Result.INSTALLED ? "models.downloaded" : "lid.failed";
             android.widget.Toast.makeText(context, new InterfaceLanguages(context).text(key),
                     android.widget.Toast.LENGTH_SHORT).show();
         }

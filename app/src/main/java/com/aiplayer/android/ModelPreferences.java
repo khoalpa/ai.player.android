@@ -7,10 +7,9 @@ import android.widget.Toast;
 import java.util.List;
 
 final class ModelPreferences {
-    static final String AUTO = "", ML = "ML Kit", LIGHT = "qwen-light", STANDARD = "qwen";
+    static final String AUTO = "", ML = "ML Kit";
     enum Task {
         DETECTION("lid.task"), TRANSCRIPT("transcript.create"), SENTENCE("transcript.translate_transcript"),
-        ORIGINAL("transcript.improve_original"), TRANSLATED("transcript.improve_translation"),
         SPEECH("models.play_speech"), CAPTIONS("models.play_translation"), TELEGRAM_ASR("telegram.asr_task"),
         TELEGRAM("models.post_translation");
 
@@ -29,7 +28,11 @@ final class ModelPreferences {
 
     String get(Task task) {
         String id = preferences.getString(task.name(), AUTO);
-        if ((task == Task.TELEGRAM_ASR && WhisperModel.from(id) != null) || ML.equals(id) || ((task == Task.TRANSCRIPT || task == Task.SPEECH) && isLegacySpeech(id))) {
+        if (LegacyModels.retiredTranslation(id)) {
+            set(task, AUTO);
+            return AUTO;
+        }
+        if ((task == Task.TELEGRAM_ASR && WhisperModel.from(id) != null) || (ML.equals(id) && task != Task.SENTENCE && task != Task.CAPTIONS && task != Task.TELEGRAM) || ((task == Task.TRANSCRIPT || task == Task.SPEECH) && isLegacySpeech(id))) {
             preferences.edit().putString(task.name(), AUTO).apply();
             return AUTO;
         }
@@ -86,8 +89,13 @@ final class ModelPreferences {
 
     M2mModelStore translation(Task task, OfflineModels models, String source, String target) {
         String id = get(task);
-        ModelRouting.Engine preferred = models.m2mLarge.id.equals(id) ? ModelRouting.Engine.LARGE
-                : ModelRouting.Engine.SMALL;
+        M2mModelStore selected = models.translationModel(id);
+        if (selected != null && selected.ml) {
+            // Keep an explicit selection so missing packs open setup rather than silently switching engines.
+            return selected;
+        }
+        ModelRouting.Engine preferred = models.m2m.id.equals(id) ? ModelRouting.Engine.SMALL
+                : ModelRouting.Engine.LARGE;
         boolean supported = ContextModelStore.supported() && M2mModelStore.supportsPair(source, target);
         ModelRouting.Engine chosen = ModelRouting.translation(preferred,
                 supported && models.readyForTranslation(models.m2m),

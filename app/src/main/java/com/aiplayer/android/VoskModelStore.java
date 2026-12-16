@@ -62,7 +62,10 @@ final class VoskModelStore {
         }
     }
 
-    VoskModelStore(Context context) {
+    private final java.util.function.Function<String, ModelRuntime> runtimes;
+
+    VoskModelStore(Context context, java.util.function.Function<String, ModelRuntime> runtimes) {
+        this.runtimes = runtimes;
         this.context = context.getApplicationContext();
         addedModels = this.context.getSharedPreferences("added_vosk_models", Context.MODE_PRIVATE);
     }
@@ -504,7 +507,23 @@ final class VoskModelStore {
     private void openModel(File modelDir, String assetName, Callback callback, String source) {
         try {
             checkCancelled(callback);
-            Model model = new Model(modelDir.getAbsolutePath());
+            ModelRuntime runtime = runtimes.apply(assetName);
+            runtime.begin();
+            Model model = null;
+            try {
+                model = new Model(modelDir.getAbsolutePath()) {
+                    private boolean released;
+
+                    @Override public synchronized void close() {
+                        if (released) return;
+                        released = true;
+                        super.close();
+                        runtime.release();
+                    }
+                };
+            } finally {
+                runtime.finish(model != null);
+            }
             loadErrors.remove(assetName);
             if (callback.isCancelled()) model.close();
             else callback.onReady(model, source);
@@ -518,7 +537,17 @@ final class VoskModelStore {
     }
 
     private File modelDir(String assetName) {
-        return new File(new File(context.getFilesDir(), "vosk_models"), assetName);
+        if (assetName == null || !assetName.matches("[a-z0-9][a-z0-9._~-]{0,159}")
+                || (!assetName.matches("model-[a-z0-9-]+") && !isAdded(assetName))) {
+            throw new IllegalArgumentException("Invalid Vosk model directory");
+        }
+        java.nio.file.Path root = context.getFilesDir().toPath().resolve("vosk_models");
+        java.nio.file.Path directory = root.resolve(assetName).normalize();
+        if (!directory.startsWith(root) || !root.equals(directory.getParent())
+                || java.nio.file.Files.isSymbolicLink(directory)) {
+            throw new IllegalArgumentException("Invalid Vosk model path");
+        }
+        return directory.toFile();
     }
 
     static String downloadPackage(String language) {

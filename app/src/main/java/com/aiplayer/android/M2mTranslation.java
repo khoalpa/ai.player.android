@@ -29,11 +29,20 @@ final class M2mTranslation {
     private static final int UNKNOWN = 3;
     private static final int MAX_OUTPUT_TOKENS = 256;
     private final M2mModelStore store;
+    private TranslationFallback mlClient;
+    private String mlPair;
     private final ExecutorService worker;
     private final boolean ownsWorker;
+    private final boolean cacheEnabled;
     private final Map<String, Integer> vocabulary = new HashMap<>();
     private final Map<Integer, String> outputPieces = new HashMap<>();
     private final Map<String, Integer> languages = new HashMap<>();
+    // Accessed only on the inference worker. A session owns exactly one model.
+    private final Map<String, String> fragmentCache = new java.util.LinkedHashMap<String, String>(64, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, String> entry) {
+            return size() > 128;
+        }
+    };
     private OrtEnvironment environment;
     private OrtSession encoder;
     private OrtSession decoder;
@@ -47,15 +56,22 @@ final class M2mTranslation {
     }
 
     M2mTranslation(M2mModelStore store, ExecutorService sharedWorker) {
+        this(store, sharedWorker, true);
+    }
+
+    M2mTranslation(M2mModelStore store, ExecutorService sharedWorker, boolean cacheEnabled) {
+        this.cacheEnabled = cacheEnabled;
         this.store = store;
         ownsWorker = sharedWorker == null;
         worker = ownsWorker ? Executors.newSingleThreadExecutor() : sharedWorker;
     }
 
     Task<Void> prepare() {
+        if (store.ml) return com.google.android.gms.tasks.Tasks.forResult(null);
         return ExecutorTasks.submit(worker, () -> {
             checkCancelled();
             if (options != null) return null;
+            store.runtime.begin();
             try {
                 System.loadLibrary("aiplayer_m2m");
                 readVocabulary();
@@ -92,6 +108,7 @@ final class M2mTranslation {
                         ? UiText.label("models.m2m_open_failed") : error.getMessage();
                 throw error;
             } finally {
+                store.runtime.finish(options != null);
                 if (options == null) releaseResources();
             }
         });
@@ -102,16 +119,28 @@ final class M2mTranslation {
     }
 
     Task<String> translateWithSlang(String source, String target, String text, SlangDictionaryStore.Snapshot slang) {
-        return translatePrepared(source, target, slang.normalize(source, text), true, 1);
+        return translatePrepared(source, target, text, slang, true, 1);
     }
 
     Task<String> translate(String source, String target, String text, boolean normalizeChinese, int beamWidth) {
-        return translatePrepared(source, target, SlangDictionaryStore.snapshot(store.app).normalize(source, text),
+        return translatePrepared(source, target, text, SlangDictionaryStore.snapshot(store.app),
                 normalizeChinese, beamWidth);
     }
 
-    private Task<String> translatePrepared(String source, String target, String text, boolean normalizeChinese, int beamWidth) {
+    private Task<String> translatePrepared(String source, String target, String raw, SlangDictionaryStore.Snapshot slang, boolean normalizeChinese, int beamWidth) {
+        if (store.ml) {
+            if (cancelled) return com.google.android.gms.tasks.Tasks.forCanceled();
+            String pair = source + ">" + target + ":" + slang.signature;
+            if (!pair.equals(mlPair)) {
+                if (mlClient != null) mlClient.close();
+                mlClient = new TranslationFallback(store.app, source, target, slang);
+                mlPair = pair;
+            }
+            return mlClient.backup(raw);
+        }
+        String text = slang.normalize(source, raw);
         return ExecutorTasks.submit(worker, () -> {
+            checkCancelled();
             Integer sourceId = languages.get("__" + source + "__");
             Integer targetId = languages.get("__" + target + "__");
             if (sourceId == null || targetId == null) throw new IOException(UiText.label("models.m2m_pair_unsupported"));
@@ -120,7 +149,15 @@ final class M2mTranslation {
                     ? ChineseTranslationInput.sentences(text) : Collections.singletonList(text);
             for (String sentence : sentences) {
                 for (String fragment : ContextTranslationClient.splitCue(sentence)) {
-                    results.add(translateFragment(sourceId, targetId, fragment, beamWidth));
+                    checkCancelled();
+                    String key = sourceId + ":" + targetId + ":" + beamWidth + ":" + fragment;
+                    String result = cacheEnabled ? fragmentCache.get(key) : null;
+                    if (result == null) {
+                        result = translateFragment(sourceId, targetId, fragment, beamWidth);
+                        checkCancelled();
+                        if (cacheEnabled && !result.trim().isEmpty()) fragmentCache.put(key, result);
+                    }
+                    results.add(result);
                 }
             }
             return String.join(" ", results);
@@ -311,10 +348,24 @@ final class M2mTranslation {
         return new JSONObject(new String(Files.readAllBytes(store.file(file).toPath()), StandardCharsets.UTF_8));
     }
 
+    boolean missingMlPacks() { return mlClient != null && mlClient.missing; }
+
+    boolean availableAfterPreparation() {
+        return !cancelled;
+    }
+
     synchronized Task<Void> recoverAfterTimeout() {
         if (cancelled) {
             return com.google.android.gms.tasks.Tasks.forException(new IOException("M2M100 đã đóng."));
         }
+        if (store.ml) {
+            if (mlClient != null) mlClient.close();
+            mlClient = null;
+            mlPair = null;
+            return com.google.android.gms.tasks.Tasks.forResult(null);
+        }
+        if (options == null) return com.google.android.gms.tasks.Tasks.forException(
+                new IOException("ONNX session unavailable"));
         sentenceCancelled = true;
         try {
             options.setTerminate(true);
@@ -339,6 +390,7 @@ final class M2mTranslation {
     synchronized void close() {
         if (cancelled) return;
         cancelled = true;
+        if (mlClient != null) mlClient.close();
         if (options != null) {
             try {
                 options.setTerminate(true);
@@ -355,6 +407,7 @@ final class M2mTranslation {
             if (options != null) {
                 options.close();
                 options = null;
+                store.runtime.release();
             }
         }
         try {
@@ -375,6 +428,7 @@ final class M2mTranslation {
             closeTokenizer(tokenizer);
             tokenizer = 0;
         }
+        fragmentCache.clear();
         vocabulary.clear();
         outputPieces.clear();
         languages.clear();

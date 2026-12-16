@@ -34,7 +34,6 @@ public final class VietnameseModelBenchmark extends Instrumentation {
     private String modelName;
     private boolean timingOnly;
     private boolean chineseTranslation;
-    private boolean improvementReview;
     private boolean speechPlayback;
     private boolean modelDefaults;
 
@@ -44,7 +43,6 @@ public final class VietnameseModelBenchmark extends Instrumentation {
         modelName = arguments.getString("model", "");
         timingOnly = "true".equals(arguments.getString("timingOnly"));
         chineseTranslation = "zh-vi".equals(arguments.getString("translation"));
-        improvementReview = "true".equals(arguments.getString("improvementReview"));
         modelDefaults = "true".equals(arguments.getString("modelDefaults"));
         speechPlayback = "true".equals(arguments.getString("speechPlayback"));
         start();
@@ -56,7 +54,6 @@ public final class VietnameseModelBenchmark extends Instrumentation {
         try {
             JSONObject report = modelDefaults ? ModelDefaultsCheck.run(this)
                     : speechPlayback ? checkSpeechPlayback()
-                    : improvementReview ? checkImprovementReview()
                     : chineseTranslation ? benchmarkChineseTranslation() : benchmark();
             result.putString("benchmark", report.toString());
             finish(android.app.Activity.RESULT_OK, result);
@@ -99,31 +96,6 @@ public final class VietnameseModelBenchmark extends Instrumentation {
         }
     }
 
-    private JSONObject checkImprovementReview() throws Exception {
-        List<TranscriptCue> cues = new java.util.ArrayList<>();
-        for (int index = 0; index < 74; index++) {
-            TranscriptCue cue = new TranscriptCue(index * 1000L, (index + 1L) * 1000, "你 放心");
-            cue.setTranslation("bạn  yên tâm", TranscriptCue.TranslationOrigin.AUTOMATIC);
-            cues.add(cue);
-        }
-        JSONArray runs = new JSONArray();
-        for (boolean translation : new boolean[]{false, true}) {
-            for (boolean customRules : new boolean[]{false, true}) {
-                String rules = customRules ? (translation ? "yên tâm = an tâm" : "放心 = 安心") : "";
-                String expected = translation ? (customRules ? "Bạn an tâm" : "Bạn yên tâm")
-                        : customRules ? "你安心" : "你放心";
-                List<TranscriptImprovements.Suggestion> proposals = TranscriptImprovements.scan(
-                        cues, translation, translation ? "vi" : "zh", rules, "");
-                if (proposals.size() != cues.size() || proposals.stream().anyMatch(row -> !expected.equals(row.after))) {
-                    throw new IOException("Unexpected review results for " + (translation ? "translation" : "source"));
-                }
-                runs.put(new JSONObject().put("translation", translation).put("customRules", customRules)
-                        .put("checked", proposals.size()));
-            }
-        }
-        return new JSONObject().put("improvementReview", runs);
-    }
-
     private JSONObject benchmarkChineseTranslation() throws Exception {
         String[][] corpus = {
                 {"你 放心", "Bạn yên tâm."},
@@ -136,14 +108,19 @@ public final class VietnameseModelBenchmark extends Instrumentation {
                 {"大 过年 的 人家 给 你 来 拜年 你 不 招待 人家 吃 顿 饭 就 把 人 送走",
                         "Ngày Tết người ta đến chúc Tết anh, anh chẳng mời người ta ăn một bữa đã tiễn về."}
         };
-        M2mModelStore model = new M2mModelStore(getTargetContext());
-        if (!model.installed()) throw new IOException("Install M2M100 INT8 before running this benchmark.");
+        if (!modelName.isEmpty() && !modelName.equals("m2m100") && !modelName.equals("m2m100-1.2b"))
+            throw new IllegalArgumentException("Use -e model m2m100 or m2m100-1.2b");
+        M2mModelStore model = new M2mModelStore(getTargetContext(), modelName.equals("m2m100-1.2b"));
+        if (!model.installed()) throw new IOException("Missing model: " + model.id);
         long initialPssKiB = Debug.getPss();
         JSONArray results = new JSONArray();
-        M2mTranslation engine = new M2mTranslation(model);
+        // Repeated fragments must not turn the comparison or cancellation probe into cache hits.
+        M2mTranslation engine = new M2mTranslation(model, null, false);
         ScheduledExecutorService memorySampler = Executors.newSingleThreadScheduledExecutor();
         try {
+            long loadStart = SystemClock.elapsedRealtime();
             com.google.android.gms.tasks.Tasks.await(engine.prepare(), 120, TimeUnit.SECONDS);
+            long loadMs = SystemClock.elapsedRealtime() - loadStart;
             for (String[] row : corpus) {
                 for (int mode = 0; mode < 3; mode++) {
                     JSONObject sample = new JSONObject().put("source", row[0]).put("reference", row[1])
@@ -179,7 +156,8 @@ public final class VietnameseModelBenchmark extends Instrumentation {
             } catch (java.util.concurrent.ExecutionException error) {
                 cancelled = true;
             }
-            return new JSONObject().put("initialPssKiB", initialPssKiB).put("samples", results)
+            return new JSONObject().put("model", model.id).put("loadMs", loadMs).put("cacheEnabled", false)
+                    .put("initialPssKiB", initialPssKiB).put("samples", results)
                     .put("cancelled", cancelled).put("cancelElapsedMs", SystemClock.elapsedRealtime() - cancelStart);
         } finally {
             memorySampler.shutdownNow();
