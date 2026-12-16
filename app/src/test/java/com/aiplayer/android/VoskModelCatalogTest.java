@@ -24,6 +24,18 @@ public class VoskModelCatalogTest {
     }
 
     @Test
+    public void languageSettingsIgnoreIncompleteAndInvalidDirectories() throws java.io.IOException {
+        for (String name : new String[]{"added~vi~partial.tmp", "added~vi~bad name",
+                "added~vi~bad.tmp.backup", "added~vi~ok", "added~vi~ok.backup", "model-en"}) {
+            java.io.File conf = files.newFolder("vosk_models", name, "conf");
+            java.nio.file.Files.write(conf.toPath().resolve("model.conf"), new byte[]{1});
+        }
+        files.newFolder("vosk_models", "added~vi~unfinished");
+        files.newFile("vosk_models/added~vi~file");
+        assertEquals(java.util.List.of("added~vi~ok"), VoskModelStore.installedAddedModels(files.getRoot()));
+    }
+
+    @Test
     public void knownPackagesReuseCatalogRows() {
         assertEquals("ja-large", VoskModelStore.keyForPackage("und", "vosk-model-ja-0.22"));
         assertEquals("ja", VoskModelStore.keyForPackage("ja", "vosk-model-small-ja-0.22.zip"));

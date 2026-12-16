@@ -1518,8 +1518,14 @@ final class TelegramContentScreen {
     private void asrChanged() {
         if (asrLabel == null || asr.key == null) return;
         renderAsr();
+        preloadTranslationIfIdle();
+    }
+
+    private void preloadTranslationIfIdle() {
         if (!preloadPaused && !asr.lowMemory && asr.state != TelegramModelState.LOADING
-                && postTranslation.current() == null) postTranslation.preload(channelModel);
+                && postTranslation.current() == null && !activity.isSystemMemoryLow()) {
+            postTranslation.preload(channelModel);
+        }
     }
 
     private void renderAsr() {
@@ -1661,7 +1667,7 @@ final class TelegramContentScreen {
 
     private void refreshInstallStatus() {
         if (modelLabel == null) return;
-        if (!preloadPaused && asr.state != TelegramModelState.LOADING && postTranslation.current() == null) postTranslation.preload(channelModel);
+        preloadTranslationIfIdle();
         renderModelStatus();
     }
 
@@ -1814,10 +1820,19 @@ final class TelegramContentScreen {
             }
             cards.add(card);
         }
-        if (anchor < 0) return;
+        if (anchor < 0 || preloadPaused || asr.lowMemory || activity.isSystemMemoryLow()) {
+            stopPrefetch();
+            return;
+        }
         enqueueNearbyTranslation(cards, anchor);
         enqueueNearbyTranslation(cards, anchor + scrollDirection);
         enqueueNearbyTranslation(cards, anchor - scrollDirection);
+        PostTranslationControls visible = translationControls.get(cards.get(anchor));
+        if (prefetchingPost != null && (!nearbyTranslations.contains(prefetchingPost)
+                || (visible != null && visible != prefetchingPost && visible.canPrefetch()
+                && activity.offlineModels().readyForTranslation(visible.model())))) {
+            stopPrefetch();
+        }
         translateNextNearbyPost();
     }
 
@@ -1829,6 +1844,11 @@ final class TelegramContentScreen {
 
     private void translateNextNearbyPost() {
         if (requestedTranslations != 0 || prefetchingTranslation != null) return;
+        if (preloadPaused || asr.lowMemory || asr.state == TelegramModelState.LOADING
+                || contentScroll == null || !contentScroll.hasWindowFocus() || activity.isSystemMemoryLow()) {
+            nearbyTranslations.clear();
+            return;
+        }
         while (!nearbyTranslations.isEmpty()) {
             PostTranslationControls next = nearbyTranslations.remove();
             if (!next.canPrefetch()) continue;

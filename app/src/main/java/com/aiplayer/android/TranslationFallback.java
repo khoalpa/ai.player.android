@@ -78,6 +78,7 @@ final class TranslationFallback {
         lastMl = false;
         if (closed) return Tasks.forCanceled();
         if (skipPrimary) return backup(text);
+        long started = android.os.SystemClock.elapsedRealtime();
         Task<String> attempt;
         try {
             attempt = primary.get();
@@ -88,11 +89,21 @@ final class TranslationFallback {
             if (closed || done.isCanceled() || done.getException() instanceof CancellationException)
                 return Tasks.forCanceled();
             if (done.isSuccessful() && valid(done.getResult())) return done;
+            String reason = done.isSuccessful() ? "empty" : done.getException().getClass().getSimpleName();
+            long switching = android.os.SystemClock.elapsedRealtime();
             if (shouldRelease(done.getException())) {
                 skipPrimary = true;
                 release.run();
             }
-            return backup(text);
+            Task<String> fallback = backup(text);
+            fallback.addOnCompleteListener(result -> {
+                if (closed || result.isCanceled()) return;
+                android.util.Log.i("TranslationFallback", "M2M100=" + reason
+                        + " primaryMs=" + (switching - started)
+                        + " mlKitMs=" + (android.os.SystemClock.elapsedRealtime() - switching)
+                        + " success=" + result.isSuccessful());
+            });
+            return fallback;
         });
     }
 

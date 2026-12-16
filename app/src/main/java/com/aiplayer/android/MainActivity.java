@@ -7145,28 +7145,35 @@ public final class MainActivity extends ComponentActivity {
         enabled.setOnCheckedChangeListener((view, checked) -> SlangDictionaryStore.enable(this, checked));
         for (String language : SlangDictionaryStore.LANGUAGES) {
             settingsHeading(form, languageName(language));
-            SlangPack pack = SlangDictionaryStore.pack(this, language);
+            android.content.Context app = getApplicationContext();
+            java.util.concurrent.Executor worker = SlangDictionaryStore.worker(language);
             android.widget.CheckBox active = new android.widget.CheckBox(this);
             active.setText(ui("slang.use"));
             active.setChecked(SlangDictionaryStore.active(this, language));
-            active.setEnabled(pack != null);
+            active.setEnabled(false);
             form.addView(active);
             active.setOnCheckedChangeListener((view, checked) ->
                     SlangDictionaryStore.activate(this, language, checked));
-            addLabel(form, pack == null ? ui("slang.unavailable") : ui("slang.version",
-                    "version", pack.version, "count", String.valueOf(pack.count)));
+            TextView status = addLabel(form, "…");
+            ExecutorTasks.submit(worker, () -> SlangDictionaryStore.pack(app, language))
+                    .addOnCompleteListener(result -> {
+                        if (isFinishing() || isDestroyed() || !form.isAttachedToWindow()) return;
+                        SlangPack pack = result.isSuccessful() ? result.getResult() : null;
+                        active.setChecked(SlangDictionaryStore.active(app, language));
+                        active.setEnabled(pack != null);
+                        status.setText(pack == null ? ui("slang.unavailable") : ui("slang.version",
+                                "version", pack.version, "count", String.valueOf(pack.count)));
+                    });
             LinearLayout actions = row(form);
             Button update = button(actions, ui("slang.update"), () -> {});
             update.setOnClickListener(view -> {
                 update.setEnabled(false);
                 update.setText(ui("slang.updating"));
-                java.util.concurrent.ExecutorService worker = java.util.concurrent.Executors.newSingleThreadExecutor();
                 com.google.android.gms.tasks.Task<Void> task = ExecutorTasks.submit(worker, () -> {
-                    SlangDictionaryStore.update(getApplicationContext(), language);
+                    SlangDictionaryStore.update(app, language);
                     return null;
                 });
                 task.addOnCompleteListener(result -> {
-                    worker.shutdown();
                     if (isFinishing() || isDestroyed()) return;
                     android.widget.Toast.makeText(this, ui(result.isSuccessful() ? "slang.updated" : "slang.failed"),
                             android.widget.Toast.LENGTH_LONG).show();
@@ -7178,8 +7185,17 @@ public final class MainActivity extends ComponentActivity {
                     .setMessage(ui("slang.remove_hint"))
                     .setNegativeButton(ui("common.cancel"), null)
                     .setPositiveButton(ui("slang.remove"), (dialog, which) -> {
-                        SlangDictionaryStore.remove(this, language);
-                        showSlangDictionaries();
+                        update.setEnabled(false);
+                        active.setEnabled(false);
+                        ExecutorTasks.submit(worker, () -> {
+                            SlangDictionaryStore.remove(app, language);
+                            return null;
+                        }).addOnCompleteListener(result -> {
+                            if (isFinishing() || isDestroyed() || !form.isAttachedToWindow()) return;
+                            if (!result.isSuccessful()) android.widget.Toast.makeText(this,
+                                    ui("slang.failed"), android.widget.Toast.LENGTH_LONG).show();
+                            showSlangDictionaries();
+                        });
                     }).show());
         }
     }
@@ -8197,11 +8213,12 @@ public final class MainActivity extends ComponentActivity {
         return seek;
     }
 
-    private void addLabel(LinearLayout form, String label) {
+    private TextView addLabel(LinearLayout form, String label) {
         TextView text = new TextView(this);
         text.setText(label);
         text.setTextSize(settings.textSize(12));
         form.addView(text);
+        return text;
     }
 
     private final Runnable taskClock = this::updateTaskClock;

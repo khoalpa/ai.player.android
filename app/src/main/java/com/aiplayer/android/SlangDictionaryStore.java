@@ -15,6 +15,16 @@ import java.util.Map;
 final class SlangDictionaryStore {
     static final List<String> LANGUAGES = java.util.Collections.unmodifiableList(Arrays.asList("zh", "en", "ja", "ko", "vi"));
     private static final Map<String, SlangPack> PACKS = new LinkedHashMap<>();
+    // Keep mutations and subsequent reads in submission order across screen recreation.
+    private static final Map<String, java.util.concurrent.Executor> WORKERS = new LinkedHashMap<>();
+    static java.util.concurrent.Executor worker(String language) {
+        if (!LANGUAGES.contains(language)) throw new IllegalArgumentException("Unsupported language");
+        synchronized (WORKERS) {
+            return WORKERS.computeIfAbsent(language, key -> new java.util.concurrent.ThreadPoolExecutor(
+                    0, 1, 30, java.util.concurrent.TimeUnit.SECONDS,
+                    new java.util.concurrent.LinkedBlockingQueue<>()));
+        }
+    }
     private static final String PREFIX = "slang.";
     private static SharedPreferences prefs(Context app) {
         return app.getSharedPreferences(AppSettings.PREFS, Context.MODE_PRIVATE);
