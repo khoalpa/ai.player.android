@@ -98,10 +98,19 @@ final class M2mTranslation {
     }
 
     Task<String> translate(String source, String target, String text) {
-        return translate(source, target, text, true, 1);
+        return translateWithSlang(source, target, text, SlangDictionaryStore.snapshot(store.app));
+    }
+
+    Task<String> translateWithSlang(String source, String target, String text, SlangDictionaryStore.Snapshot slang) {
+        return translatePrepared(source, target, slang.normalize(source, text), true, 1);
     }
 
     Task<String> translate(String source, String target, String text, boolean normalizeChinese, int beamWidth) {
+        return translatePrepared(source, target, SlangDictionaryStore.snapshot(store.app).normalize(source, text),
+                normalizeChinese, beamWidth);
+    }
+
+    private Task<String> translatePrepared(String source, String target, String text, boolean normalizeChinese, int beamWidth) {
         return ExecutorTasks.submit(worker, () -> {
             Integer sourceId = languages.get("__" + source + "__");
             Integer targetId = languages.get("__" + target + "__");

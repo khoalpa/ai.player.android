@@ -1393,6 +1393,19 @@
     "models.wifi_only": "Chỉ tải model qua Wi-Fi",
     "models.waiting_network": "Đang chờ kết nối mạng",
     "models.download_interrupted_status": "Tải model bị gián đoạn",
-    "models.resume_download": "Tiếp tục tải"
+    "models.resume_download": "Tiếp tục tải",
+    "slang.title": "Từ điển tiếng lóng",
+    "slang.summary": "Hỗ trợ dịch Telegram và phụ đề offline",
+    "slang.enable": "Hỗ trợ dịch tiếng lóng",
+    "slang.hint": "Thay đổi áp dụng cho lần dịch mới. Giữ nguyên văn bản gốc và mốc phụ đề. Mặc định bật gói khởi đầu Trung và Anh. Giữ nguyên biểu đạt chưa rõ nghĩa.",
+    "slang.use": "Sử dụng gói ngôn ngữ này",
+    "slang.version": "Phiên bản {version} · {count} mục từ",
+    "slang.unavailable": "Từ điển không khả dụng",
+    "slang.update": "Tải / cập nhật",
+    "slang.updating": "Đang tải…",
+    "slang.updated": "Đã cập nhật từ điển",
+    "slang.failed": "Không thể cập nhật. Từ điển trước đó vẫn được giữ lại.",
+    "slang.remove": "Xóa gói đã tải",
+    "slang.remove_hint": "Tắt gói ngôn ngữ và xóa dữ liệu đã tải. Bạn có thể bật lại gói khởi đầu có sẵn khi offline."
   }
 }
