@@ -1,0 +1,297 @@
+{
+  "schema": 1,
+  "language": "vi",
+  "version": "2026.12.16.1",
+  "license": "CC0-1.0",
+  "source": "AI Player original starter dictionary; authored mappings, no third-party definitions copied",
+  "entries": [
+    {
+      "forms": [
+        "khum"
+      ],
+      "standard": "không",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "khum"
+    },
+    {
+      "forms": [
+        "khum có"
+      ],
+      "standard": "không có",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "khum có"
+    },
+    {
+      "forms": [
+        "khum biết"
+      ],
+      "standard": "không biết",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "khum biết"
+    },
+    {
+      "forms": [
+        "hok"
+      ],
+      "standard": "không",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "hok"
+    },
+    {
+      "forms": [
+        "hông biết"
+      ],
+      "standard": "không biết",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "hông biết"
+    },
+    {
+      "forms": [
+        "hông có"
+      ],
+      "standard": "không có",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "hông có"
+    },
+    {
+      "forms": [
+        "đc"
+      ],
+      "standard": "được",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "đc"
+    },
+    {
+      "forms": [
+        "mn ơi"
+      ],
+      "standard": "mọi người ơi",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "mn ơi"
+    },
+    {
+      "forms": [
+        "mng"
+      ],
+      "standard": "mọi người",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "mng"
+    },
+    {
+      "forms": [
+        "mng ơi"
+      ],
+      "standard": "mọi người ơi",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "mng ơi"
+    },
+    {
+      "forms": [
+        "ib mình"
+      ],
+      "standard": "nhắn tin riêng cho mình",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ib mình"
+    },
+    {
+      "forms": [
+        "ib em"
+      ],
+      "standard": "nhắn tin riêng cho em",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ib em"
+    },
+    {
+      "forms": [
+        "rep mình"
+      ],
+      "standard": "trả lời mình",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "rep mình"
+    },
+    {
+      "forms": [
+        "rep em"
+      ],
+      "standard": "trả lời em",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "rep em"
+    },
+    {
+      "forms": [
+        "rep tin nhắn"
+      ],
+      "standard": "trả lời tin nhắn",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "rep tin nhắn"
+    },
+    {
+      "forms": [
+        "nt mình"
+      ],
+      "standard": "nhắn tin cho mình",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "nt mình"
+    },
+    {
+      "forms": [
+        "nt em"
+      ],
+      "standard": "nhắn tin cho em",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "nt em"
+    },
+    {
+      "forms": [
+        "kb với mình"
+      ],
+      "standard": "kết bạn với mình",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "kb với mình"
+    },
+    {
+      "forms": [
+        "cám ơn"
+      ],
+      "standard": "cảm ơn",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "cám ơn"
+    },
+    {
+      "forms": [
+        "iu quá"
+      ],
+      "standard": "yêu quá",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "iu quá"
+    },
+    {
+      "forms": [
+        "iu bạn"
+      ],
+      "standard": "yêu bạn",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "iu bạn"
+    },
+    {
+      "forms": [
+        "iu em"
+      ],
+      "standard": "yêu em",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "iu em"
+    },
+    {
+      "forms": [
+        "iu anh"
+      ],
+      "standard": "yêu anh",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "iu anh"
+    },
+    {
+      "forms": [
+        "iu đời"
+      ],
+      "standard": "yêu đời",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "iu đời"
+    }
+  ]
+}

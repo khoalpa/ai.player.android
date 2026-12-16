@@ -1,0 +1,249 @@
+{
+  "schema": 1,
+  "language": "ko",
+  "version": "2026.12.16.1",
+  "license": "CC0-1.0",
+  "source": "AI Player original starter dictionary; authored mappings, no third-party definitions copied",
+  "entries": [
+    {
+      "forms": [
+        "ㅋㅋㅋ"
+      ],
+      "standard": "하하하",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ㅋㅋㅋ"
+    },
+    {
+      "forms": [
+        "ㅋㅋㅋㅋ"
+      ],
+      "standard": "하하하",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ㅋㅋㅋㅋ"
+    },
+    {
+      "forms": [
+        "ㅋㅋㅋㅋㅋ"
+      ],
+      "standard": "하하하",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ㅋㅋㅋㅋㅋ"
+    },
+    {
+      "forms": [
+        "ㅎㅎㅎ"
+      ],
+      "standard": "하하하",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ㅎㅎㅎ"
+    },
+    {
+      "forms": [
+        "ㅎㅎㅎㅎ"
+      ],
+      "standard": "하하하",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ㅎㅎㅎㅎ"
+    },
+    {
+      "forms": [
+        "ㄱㅅ"
+      ],
+      "standard": "감사합니다",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ㄱㅅ"
+    },
+    {
+      "forms": [
+        "ㄱㅅㄱㅅ"
+      ],
+      "standard": "감사합니다",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ㄱㅅㄱㅅ"
+    },
+    {
+      "forms": [
+        "ㅊㅋ"
+      ],
+      "standard": "축하합니다",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ㅊㅋ"
+    },
+    {
+      "forms": [
+        "ㅊㅋㅊㅋ"
+      ],
+      "standard": "축하합니다",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ㅊㅋㅊㅋ"
+    },
+    {
+      "forms": [
+        "ㅈㅅ"
+      ],
+      "standard": "죄송합니다",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ㅈㅅ"
+    },
+    {
+      "forms": [
+        "ㅈㅅㅈㅅ"
+      ],
+      "standard": "죄송합니다",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ㅈㅅㅈㅅ"
+    },
+    {
+      "forms": [
+        "ㅇㅋ"
+      ],
+      "standard": "알겠습니다",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ㅇㅋ"
+    },
+    {
+      "forms": [
+        "ㅇㅋㅇㅋ"
+      ],
+      "standard": "알겠습니다",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ㅇㅋㅇㅋ"
+    },
+    {
+      "forms": [
+        "ㄱㄱ"
+      ],
+      "standard": "시작하자",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ㄱㄱ"
+    },
+    {
+      "forms": [
+        "ㄱㄱㄱ"
+      ],
+      "standard": "시작하자",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ㄱㄱㄱ"
+    },
+    {
+      "forms": [
+        "ㅂㅂ"
+      ],
+      "standard": "잘 가",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ㅂㅂ"
+    },
+    {
+      "forms": [
+        "ㅂㅂㅂ"
+      ],
+      "standard": "잘 가",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ㅂㅂㅂ"
+    },
+    {
+      "forms": [
+        "안물안궁"
+      ],
+      "standard": "묻지도 않았고 궁금하지도 않다",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "안물안궁"
+    },
+    {
+      "forms": [
+        "별다줄"
+      ],
+      "standard": "별것을 다 줄인다",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "별다줄"
+    },
+    {
+      "forms": [
+        "꾸안꾸"
+      ],
+      "standard": "꾸민 듯 안 꾸민 듯한 스타일",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "꾸안꾸"
+    }
+  ]
+}

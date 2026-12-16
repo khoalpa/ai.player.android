@@ -1393,6 +1393,19 @@
     "models.wifi_only": "Wi-Fi에서만 모델 다운로드",
     "models.waiting_network": "네트워크 연결 대기 중",
     "models.download_interrupted_status": "다운로드가 중단되었습니다",
-    "models.resume_download": "다운로드 계속"
+    "models.resume_download": "다운로드 계속",
+    "slang.title": "인터넷 속어 사전",
+    "slang.summary": "Telegram 및 자막 오프라인 번역 지원",
+    "slang.enable": "속어 번역 지원",
+    "slang.hint": "변경 사항은 다음 번역부터 적용됩니다. 원문과 자막 시간은 유지됩니다. 중국어와 영어 기본 사전이 활성화되어 있습니다. 뜻이 불명확한 표현은 유지합니다.",
+    "slang.use": "이 언어 팩 사용",
+    "slang.version": "버전 {version} · {count}개 항목",
+    "slang.unavailable": "사전을 사용할 수 없음",
+    "slang.update": "다운로드 / 업데이트",
+    "slang.updating": "다운로드 중…",
+    "slang.updated": "사전 업데이트 완료",
+    "slang.failed": "업데이트하지 못했습니다. 기존 사전은 유지됩니다.",
+    "slang.remove": "다운로드한 팩 삭제",
+    "slang.remove_hint": "언어 팩을 끄고 다운로드한 데이터를 삭제합니다. 내장 기본 사전은 오프라인으로 다시 켤 수 있습니다."
   }
 }

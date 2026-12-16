@@ -35,6 +35,7 @@ final class TranslationFallback {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final String source, target;
     private final boolean download;
+    private final SlangDictionaryStore.Snapshot slang;
     private Translator client;
     private Task<Void> preparation;
     private boolean closed;
@@ -43,6 +44,11 @@ final class TranslationFallback {
     Runnable changed = () -> {};
 
     TranslationFallback(Context app, String source, String target) {
+        this(app, source, target, SlangDictionaryStore.snapshot(app));
+    }
+
+    TranslationFallback(Context app, String source, String target, SlangDictionaryStore.Snapshot slang) {
+        this.slang = slang;
         this.source = TranslateLanguage.fromLanguageTag(source);
         this.target = TranslateLanguage.fromLanguageTag(target);
         download = prefs(app).getBoolean("mlAutoDownload", false);
@@ -111,7 +117,7 @@ final class TranslationFallback {
             preparation = download ? limit(client.downloadModelIfNeeded(), 120_000) : limit(checkPacks(), 10_000);
         }
         return preparation.onSuccessTask(ignored -> closed ? Tasks.<String>forCanceled()
-                : limit(client.translate(text), 30_000)).continueWithTask(done -> {
+                : limit(client.translate(slang.normalize(source, text)), 30_000)).continueWithTask(done -> {
             if (closed || done.isCanceled()) return Tasks.forCanceled();
             if (!done.isSuccessful()) {
                 Exception error = done.getException();

@@ -305,3 +305,7 @@ Trên màn hình chính, theo dõi tiến độ tạo transcript, dịch và c�
 - Thử video AAC/HE-AAC có sample rate đầu ra decoder khác metadata đầu vào, cùng video mono/stereo. Nhận dạng phải dùng sample rate PCM thực tế. Nếu sample rate thay đổi giữa luồng, tác vụ báo lỗi thay vì trả transcript sai thời gian.
 - Kiểm tra tạo transcript không có lời nói và hủy trong lúc nhận dạng; transcript hoàn chỉnh trước đó phải được giữ lại.
 - Unit test `ModelArchiveTest` kiểm tra đường dẫn ZIP thoát thư mục và thư mục cùng tiền tố. `ModelDownloadStreamTest` kiểm tra hủy đọc, Content-Length không xác định và đếm byte nén.
+
+### Từ điển tiếng lóng offline
+
+Trong **Cài đặt → Từ điển tiếng lóng**, bật hỗ trợ dịch và chọn gói Trung, Anh, Nhật, Hàn hoặc Việt. Gói khởi đầu có sẵn hoạt động offline; Trung và Anh được bật mặc định. Có thể tải/cập nhật dữ liệu riêng và xóa gói đã tải. Từ điển chỉ chuẩn hóa đầu vào cho M2M100/ML Kit, giữ nguyên bài viết, transcript gốc và mốc phụ đề. Thay đổi áp dụng cho lần dịch mới; dùng dịch lại nếu muốn cập nhật phụ đề đã lưu. Xem [cấu trúc gói và kiểm thử](docs/slang-dictionaries.md).

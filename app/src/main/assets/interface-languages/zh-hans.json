@@ -1393,6 +1393,19 @@
     "models.wifi_only": "仅通过 Wi-Fi 下载模型",
     "models.waiting_network": "正在等待网络连接",
     "models.download_interrupted_status": "下载已中断",
-    "models.resume_download": "继续下载"
+    "models.resume_download": "继续下载",
+    "slang.title": "网络用语词典",
+    "slang.summary": "辅助 Telegram 和字幕离线翻译",
+    "slang.enable": "辅助翻译网络用语",
+    "slang.hint": "更改从下次翻译开始生效。保留原文和字幕时间。默认启用中文和英文初始词典。含义不明确的表达保持不变。",
+    "slang.use": "使用此语言包",
+    "slang.version": "版本 {version} · {count} 条",
+    "slang.unavailable": "词典不可用",
+    "slang.update": "下载 / 更新",
+    "slang.updating": "正在下载…",
+    "slang.updated": "词典已更新",
+    "slang.failed": "无法更新。原词典仍然保留。",
+    "slang.remove": "删除已下载词典",
+    "slang.remove_hint": "停用此语言包并删除下载的数据。可以离线重新启用内置初始词典。"
   }
 }

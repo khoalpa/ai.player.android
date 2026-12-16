@@ -1,0 +1,213 @@
+{
+  "schema": 1,
+  "language": "ja",
+  "version": "2026.12.16.1",
+  "license": "CC0-1.0",
+  "source": "AI Player original starter dictionary; authored mappings, no third-party definitions copied",
+  "entries": [
+    {
+      "forms": [
+        "乙です"
+      ],
+      "standard": "お疲れ様です",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "乙です"
+    },
+    {
+      "forms": [
+        "乙でした"
+      ],
+      "standard": "お疲れ様でした",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "乙でした"
+    },
+    {
+      "forms": [
+        "おつです"
+      ],
+      "standard": "お疲れ様です",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "おつです"
+    },
+    {
+      "forms": [
+        "おつでした"
+      ],
+      "standard": "お疲れ様でした",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "おつでした"
+    },
+    {
+      "forms": [
+        "おなしゃす"
+      ],
+      "standard": "お願いします",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "おなしゃす"
+    },
+    {
+      "forms": [
+        "あざっす"
+      ],
+      "standard": "ありがとうございます",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "あざっす"
+    },
+    {
+      "forms": [
+        "あざます"
+      ],
+      "standard": "ありがとうございます",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "あざます"
+    },
+    {
+      "forms": [
+        "あざした"
+      ],
+      "standard": "ありがとうございました",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "あざした"
+    },
+    {
+      "forms": [
+        "りょーかい"
+      ],
+      "standard": "了解しました",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "りょーかい"
+    },
+    {
+      "forms": [
+        "それな"
+      ],
+      "standard": "その通りだね",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "それな"
+    },
+    {
+      "forms": [
+        "わかりみが深い"
+      ],
+      "standard": "とても共感する",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "わかりみが深い"
+    },
+    {
+      "forms": [
+        "わかりみ"
+      ],
+      "standard": "共感する",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "わかりみ"
+    },
+    {
+      "forms": [
+        "激おこぷんぷん丸"
+      ],
+      "standard": "とても怒っている",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "激おこぷんぷん丸"
+    },
+    {
+      "forms": [
+        "激おこ"
+      ],
+      "standard": "とても怒っている",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "激おこ"
+    },
+    {
+      "forms": [
+        "今北産業"
+      ],
+      "standard": "今来たので三行で説明してください",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "今北産業"
+    },
+    {
+      "forms": [
+        "うぽつ"
+      ],
+      "standard": "投稿ありがとうございます",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "うぽつ"
+    },
+    {
+      "forms": [
+        "うぽつです"
+      ],
+      "standard": "投稿ありがとうございます",
+      "standalone": true,
+      "ignoreCase": false,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "うぽつです"
+    }
+  ]
+}
