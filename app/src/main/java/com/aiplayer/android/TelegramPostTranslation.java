@@ -277,8 +277,8 @@ final class TelegramPostTranslation {
         pump();
     }
 
-    static boolean releaseOnCancel(boolean mlKit, boolean gguf) {
-        return mlKit || gguf;
+    static boolean releaseOnCancel(boolean mlKit) {
+        return mlKit;
     }
 
     void cancel(Job job) {
@@ -287,7 +287,7 @@ final class TelegramPostTranslation {
         if (job.fallback != null) job.fallback.close();
         if (running == job) {
             // Only ONNX can reset an active inference and reuse its session.
-            if (loaded == job.model && releaseOnCancel(loaded.ml, loaded.catalog != null)) release();
+            if (loaded == job.model && releaseOnCancel(loaded.ml)) release();
             else if (ready() && job.total > 0 && loaded == job.model) engine.recoverAfterTimeout();
             running = null;
         } else pending.remove(job);

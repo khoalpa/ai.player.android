@@ -154,6 +154,6 @@ final class TranslationOptionsDialog {
     private static M2mModelStore selectedModel(MainActivity.ModelPicker engine, OfflineModels models) {
         Object selected = engine.getSelectedItem();
         M2mModelStore model = models.translationModel(String.valueOf(selected));
-        return model == null ? models.m2m : model;
+        return model == null ? models.m2mLarge : model;
     }
 }

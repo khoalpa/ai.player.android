@@ -1,8 +1,8 @@
 # AI Player for Android
 
-AI Player phát video trên Android, nhận dạng lời thoại bằng Vosk và dịch từng câu bằng M2M100. Bạn có thể xem phụ đề, nghe lời gốc hoặc bản dịch bằng giọng đọc của thiết bị và dùng Qwen3 để rà soát văn bản.
+AI Player phát video trên Android, nhận dạng lời thoại bằng Vosk và dịch phụ đề bằng M2M100 hoặc ML Kit. Bạn có thể xem phụ đề và nghe lời gốc hoặc bản dịch bằng giọng đọc của thiết bị.
 
-Trong ứng dụng, chạm biểu tượng bánh răng rồi mở **Cài đặt → Hướng dẫn** (**Settings → Help**). Mã nguồn hiện tại dùng phiên bản **0.2.3** (`versionCode = 23`).
+Trong ứng dụng, chạm biểu tượng bánh răng rồi mở **Cài đặt → Hướng dẫn** (**Settings → Help**). Mã nguồn hiện tại dùng phiên bản **0.2.4** (`versionCode = 24`).
 
 [Bắt đầu với transcript](#transcript-bản-dịch-và-phụ-đề) · [Quản lý model](#tải-cài-lại-và-xuất-model) · [Ủng hộ tác giả](#ủng-hộ-tác-giả)
 
@@ -130,15 +130,11 @@ Trong thanh công cụ **Transcript**, mở **Dịch thủ công**.
 2. Chỉ thay lời thoại bằng bản dịch. Giữ dòng mã `AI-PLAYER`, mã từng câu và mốc thời gian. Nếu dùng tệp, lưu dưới dạng TXT UTF-8.
 3. Chọn **Dán bản dịch** hoặc **Nhập bản dịch (.txt)**. Chọn ngôn ngữ bản dịch, bấm **Kiểm tra**, rồi xem trước và áp dụng.
 
-### Dịch và cải thiện transcript ngoại tuyến
+### Dịch và chỉnh sửa transcript
 
-Chọn **Dịch**, rồi chọn **Model dịch** và **Ngôn ngữ đích** trong hộp thoại. **M2M100 418M INT8** là model mặc định và dịch trực tiếp trên Android ARM64 và cần khoảng 1,15 GB. Có thể chọn **M2M100 1.2B INT8** (khoảng 1,53 GB) cho từng lượt dịch khi cả nguồn và đích được M2M100 hỗ trợ. Bản 1.2B tải, nhập và xuất riêng. Model 1.2B của Meta dùng giấy phép MIT, với bản ONNX INT8 từ [gói NoBuds tại commit 3efcf0e](https://huggingface.co/burakaydinofficial/AudioProcessing/commit/3efcf0e77392fc4e8c44af0add8f5b6762c96607).
+Chọn **Dịch**, rồi chọn **Model dịch** và **Ngôn ngữ đích** trong hộp thoại. Chế độ **Tự động** ưu tiên M2M100 1.2B INT8 cho transcript, phụ đề khi phát và bài viết Telegram. Nếu chỉ cài bản 418M, ứng dụng dùng bản đó. Lựa chọn TranslateGemma và HY-MT trước đây chuyển về Tự động. ML Kit có thể dịch dự phòng khi M2M100 gặp lỗi và có đủ gói ngôn ngữ.
 
-Trong thanh công cụ **Transcript**, chọn **Cải thiện bản gốc** hoặc **Cải thiện bản dịch**. Cả hai tác vụ cần một gói Qwen3 đã cài. Ứng dụng kết hợp quy tắc với Qwen3 để rà soát từng câu hợp lệ, kể cả câu chưa có cảnh báo. Model nhận thêm ngữ cảnh từ tối đa 5 câu trước và 3 câu sau. Có thể lưu quy ước cho từng video và ngôn ngữ theo mẫu `cách viết cũ = cách viết chuẩn`.
-
-Khi Qwen3 đang chạy, chọn **Tạm dừng** để lưu tiến độ. Mở lại tác vụ trên cùng video và chọn **Tiếp tục**. Nếu thiết bị quá nóng, đợi máy nguội trước khi tiếp tục. Nếu đã chỉnh sửa nội dung, hãy bắt đầu lượt rà soát mới. Với các câu còn lỗi sau lần thử lại tự động, chọn **Thử lại câu lỗi**.
-
-Mở **Xem kết quả**, xem trước và chọn các câu cần áp dụng. Ứng dụng giữ mốc tua của từng câu và bỏ qua câu đã sửa tay. Chọn **Hoàn tác** trong màn rà soát ngay sau khi áp dụng nếu cần khôi phục.
+**M2M100 418M INT8** dịch trực tiếp trên Android ARM64 và cần khoảng 1,15 GB. Có thể chọn **M2M100 1.2B INT8** (khoảng 1,53 GB) cho từng lượt dịch khi cả nguồn và đích được M2M100 hỗ trợ. Bản 1.2B tải, nhập và xuất riêng. Model 1.2B của Meta dùng giấy phép MIT, với bản ONNX INT8 từ [gói NoBuds tại commit 3efcf0e](https://huggingface.co/burakaydinofficial/AudioProcessing/commit/3efcf0e77392fc4e8c44af0add8f5b6762c96607).
 
 Trong màn hình sửa lời gốc, chọn **Tách câu**, chạm vào điểm tách trên lời gốc rồi chọn **Tiếp tục** để chỉnh và nghe thử mốc tách trước khi lưu. Khi sửa văn bản, dùng **Ẩn bàn phím** để thu bàn phím mà vẫn giữ nội dung đang nhập.
 
@@ -164,7 +160,7 @@ Mỗi ngôn ngữ dùng một tệp JSON UTF-8. Khi chỉnh tệp bên ngoài AI
 
 ## Dữ liệu và bộ nhớ
 
-Trong **Cài đặt → Dữ liệu và bộ nhớ**, xem dung lượng còn trống, RAM khả dụng và thông tin lượt chạy Qwen gần nhất trong phiên nếu có.
+Trong **Cài đặt → Dữ liệu và bộ nhớ**, bạn có thể xem dung lượng trống và RAM khả dụng. Sau khi nâng cấp lên 0.2.4, nếu còn TranslateGemma, HY-MT, Qwen3 hoặc Gemma 3 IT, chọn **Xóa model cũ** rồi xác nhận để giải phóng dung lượng. Thao tác này giữ nguyên transcript và bản dịch đã lưu, kể cả các chỉnh sửa đã áp dụng.
 
 **Cài đặt → Khôi phục cài đặt gốc** đặt lại tùy chọn. Giao diện và ngôn ngữ đích về tiếng Việt, ngôn ngữ lời thoại về tiếng Trung. Ứng dụng dùng chủ đề hệ thống, giao diện nhỏ và phụ đề vàng nhạt 12 sp. Khi phát, ứng dụng tự tạo và dịch phụ đề, đệm trước 20 giây và ưu tiên chất lượng khi phát trực tuyến. Video, lịch sử, phụ đề đã lưu, model đã cài và phiên Telegram được giữ lại.
 
@@ -175,8 +171,7 @@ Mở **Cài đặt → Model và giọng đọc**. Nếu chưa thấy model cầ
 | Tab | Nhóm model | Cách chọn gói |
 | --- | --- | --- |
 | **Nhận dạng** | Vosk | Chọn gói đúng với ngôn ngữ lời thoại. |
-| **Dịch** | M2M100 | Kiểm tra cặp ngôn ngữ ở đầu tab. Nhấn **+** cạnh M2M100 để tải hoặc nhập model. |
-| **Cải thiện** | Qwen3 | Chọn model để rà soát lời gốc hoặc bản dịch. |
+| **Dịch** | M2M100, ML Kit | Kiểm tra cặp ngôn ngữ và chọn gói tương thích. |
 
 Trong tab **Mặc định**, chọn model riêng cho từng tác vụ video, nhận dạng và dịch khi phát, hoặc dịch bài viết Telegram. Nếu chưa có model, chọn **Tải gói dịch offline** và xác nhận tải hoặc nhập tệp model. Sau khi cài, có thể dịch transcript, phụ đề khi phát và bài Telegram đã tải khi tắt mạng. Chọn **Tự động** để ứng dụng tự chọn. Đổi mặc định không làm thay đổi transcript đã lưu.
 
@@ -204,9 +199,9 @@ Nếu tải năm tệp M2M100 bên dưới trên máy tính rồi chuyển sang 
 
 ## Build và kiểm thử
 
-Bản build chuẩn đóng gói bộ tách token M2M100, TDLib và bộ chạy Qwen CPU (`libaiplayer_context.so`). Vulkan là backend tùy chọn, không phải điều kiện để đóng gói Qwen. Cấu hình mặc định hiện là `OFF`; dùng `-PaiplayerVulkan=true` khi đã cài đủ công cụ Vulkan. Workflow Android build kiểm tra sự hiện diện của cả ba thư viện trong APK. Việc có thư viện trong APK không thay thế kiểm thử nạp model và chạy suy luận trên thiết bị.
+Bản build chuẩn đóng gói bộ tách token M2M100, Whisper và TDLib. CI kiểm tra cả ba thư viện trong APK.
 
-Kịch bản kiểm tra trên Redmi nằm trong [tài liệu nghiệm thu model và hiệu đính](docs/model-acceptance-ja-vi.md).
+Kịch bản kiểm tra trên Redmi nằm trong [tài liệu nghiệm thu model và nâng cấp](docs/model-acceptance-ja-vi.md).
 
 Để tự build từ GitHub, tải mã nguồn bằng Git.
 
@@ -215,7 +210,7 @@ git clone https://github.com/khoalpa/ai.player.android.git
 cd ai.player.android
 ```
 
-Cần JDK 21, Android SDK Platform 36, Build Tools 36.0.0, NDK 28.2.13676358 và CMake 3.22.1. Lần build native đầu tiên cần kết nối mạng để tải mã nguồn SentencePiece. Workflow Qwen Vulkan tải thêm llama.cpp. Để chạy APK, dùng thiết bị hoặc máy ảo ARM64 chạy Android 8.0 (API 26) trở lên. Trong Android Studio, chọn JDK 21 cho Gradle, mở thư mục gốc dự án, chọn `debug` trong **Build Variants**, rồi chọn thiết bị và bấm **Run**.
+Cần JDK 21, Android SDK Platform 36, Build Tools 36.0.0, NDK 28.2.13676358 và CMake 3.22.1. Lần build native đầu tiên cần kết nối mạng để tải mã nguồn SentencePiece và Whisper. Để chạy APK, dùng thiết bị hoặc máy ảo ARM64 chạy Android 8.0 (API 26) trở lên. Trong Android Studio, chọn JDK 21 cho Gradle, mở thư mục gốc dự án, chọn `debug` trong **Build Variants**, rồi chọn thiết bị và bấm **Run**.
 
 Để kiểm tra đăng nhập Telegram qua TDLib trên thiết bị `arm64-v8a`, cần đóng gói thư viện native tương ứng. Trên Linux hoặc WSL2 có Docker, chạy `bash scripts/build-tdlib-jsonjava.sh` trước khi build. Xem [hướng dẫn TDLib](docs/telegram-tdlib-integration.md).
 
@@ -231,7 +226,7 @@ Chạy từ thư mục gốc trên Windows. Trên Linux hoặc macOS, thay `.\gr
 .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
-Để nghiệm thu hai tác vụ cải thiện, mở video đã có bản dịch và tắt mạng. Kiểm tra bản xem trước, hủy khi đang rà soát, áp dụng một số câu và hoàn tác. Đối chiếu mốc tua, câu đã sửa tay và bản dịch được đánh dấu cần xem lại sau khi sửa nội dung câu gốc.
+Khi nâng cấp từ 0.2.3, kiểm tra lại các câu đã chỉnh sửa, mốc thời gian và bản dịch trước và sau khi xóa model cũ.
 
 APK debug nằm trong `app/build/outputs/apk/debug/`. Trên thiết bị, kiểm tra video có một, nhiều hoặc không có track âm thanh, nhập SRT/VTT, tải model lần đầu, dịch offline sau khi tải model, đổi video khi tác vụ đang chạy và tua/tạm dừng khi giọng đọc đang phát.
 
@@ -273,7 +268,7 @@ Workflow **Android build** khi chạy thủ công cũng xuất APK riêng cho th
 
 Tải video, tải model, tạo transcript và dịch có thể tiếp tục khi chuyển ứng dụng. Theo dõi tiến độ hoặc hủy qua thông báo khi có.
 
-Trên màn hình chính, theo dõi tiến độ tạo transcript, dịch và cải thiện trong **Tác vụ gần đây**. Chạm biểu tượng **Xem trạng thái** để mở chi tiết hoặc biểu tượng **Hủy** để dừng khi có. Khi tác vụ hoàn tất, chạm biểu tượng **Xem kết quả** để mở lại video hoặc xem đề xuất cải thiện.
+Trên màn hình chính, theo dõi tiến độ tạo transcript và dịch trong **Tác vụ gần đây**. Chạm biểu tượng **Xem trạng thái** để mở chi tiết hoặc biểu tượng **Hủy** để dừng khi có. Khi tác vụ hoàn tất, chạm biểu tượng **Xem kết quả** để mở lại video.
 
 - Định danh video được tính một lần khi mở rồi dùng lại cho cache trong phiên. Khi chọn/mở lại video, ứng dụng xác minh lại định danh để phát hiện thay đổi nội dung; không hỗ trợ thay nội dung tệp trong lúc tác vụ đang đọc chính tệp đó.
 - Truy vấn tên, metadata và hash chạy ở luồng nền. Đổi lựa chọn video hủy yêu cầu trước, gửi tín hiệu hủy tới provider và đóng luồng đọc đang mở. Provider cần hỗ trợ hủy/đóng luồng để ngắt được thao tác I/O đang bị chặn.
@@ -305,27 +300,3 @@ Trên màn hình chính, theo dõi tiến độ tạo transcript, dịch và c�
 - Thử video AAC/HE-AAC có sample rate đầu ra decoder khác metadata đầu vào, cùng video mono/stereo. Nhận dạng phải dùng sample rate PCM thực tế. Nếu sample rate thay đổi giữa luồng, tác vụ báo lỗi thay vì trả transcript sai thời gian.
 - Kiểm tra tạo transcript không có lời nói và hủy trong lúc nhận dạng; transcript hoàn chỉnh trước đó phải được giữ lại.
 - Unit test `ModelArchiveTest` kiểm tra đường dẫn ZIP thoát thư mục và thư mục cùng tiền tố. `ModelDownloadStreamTest` kiểm tra hủy đọc, Content-Length không xác định và đếm byte nén.
-
-
-### TranslateGemma và HY-MT trong Translation
-
-Tab Translation và các bộ chọn model dùng thứ tự **TranslateGemma → HY-MT → M2M100 → ML Kit**.
-Hai gói mới tải riêng ngoài APK: TranslateGemma 4B Q4_K_M (~2,49 GB) và HY-MT1.5-1.8B Q4_K_M (~1,13 GB).
-Nhấn **+** trong từng nhóm để tải hoặc nhập GGUF; menu **⋯** cho phép đặt mặc định riêng cho
-Dịch transcript, Dịch khi phát và Dịch bài Telegram. Lựa chọn mặc định cũ được giữ nguyên.
-Các bộ chọn tác vụ video chỉ liệt kê gói đã cài, ML Kit dùng các gói ngôn ngữ do ML Kit quản lý.
-
-Các gói GGUF chạy CPU ARM64 qua llama.cpp, dùng đúng prompt riêng của từng họ model;
-chỉ một gói GGUF dịch được giữ trong bộ nhớ giữa video và Telegram. Dừng tác vụ sẽ hủy suy luận
-trước khi giải phóng bộ nhớ. Gói tải/nhập được xác minh SHA-256; nhập lại dùng thư mục tạm để
-bảo toàn bản đang cài. Dịch dự phòng ML Kit tiếp tục tuân theo cài đặt hiện có.
-
-Nguồn model và điều khoản:
-- TranslateGemma: [Google model card](https://huggingface.co/google/translategemma-4b-it),
-  [GGUF cộng đồng](https://huggingface.co/mradermacher/translategemma-4b-it-GGUF),
-  [Gemma Terms](https://ai.google.dev/gemma/terms).
-- HY-MT: [Tencent model card](https://huggingface.co/tencent/HY-MT1.5-1.8B),
-  [GGUF chính thức](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF).
-
-Chưa có số đo chất lượng/độ trễ trên điện thoại cho hai gói mới; cần nghiệm thu Trung/Nhật/Anh → Việt
-trên thiết bị trước khi thay đổi mặc định phát hành.

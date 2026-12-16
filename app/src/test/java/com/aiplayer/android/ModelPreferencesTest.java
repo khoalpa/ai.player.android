@@ -9,14 +9,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 public class ModelPreferencesTest {
-    @Test public void improvementUsesFirstAvailableUnlessExplicitlySelected() {
-        List<String> models = List.of(ModelPreferences.GEMMA_IT, ModelPreferences.STANDARD, ModelPreferences.LIGHT);
-        assertEquals(0, ModelPreferences.resolve(ModelPreferences.AUTO, models, 0));
-        assertEquals(1, ModelPreferences.resolve(ModelPreferences.STANDARD, models, 0));
-        assertEquals(2, ModelPreferences.resolve(ModelPreferences.LIGHT, models, 0));
-        assertEquals(0, ModelPreferences.resolve(ModelPreferences.GEMMA_IT, models.subList(1, 3), 0));
-    }
-
     @Test public void automaticPreservesExistingPriority() {
         assertEquals(1, ModelPreferences.resolve("", List.of("ml", "large"), 1));
     }
@@ -36,6 +28,6 @@ public class ModelPreferencesTest {
         for (ModelPreferences.Task task : ModelPreferences.Task.values()) assertTrue(labels.add(task.label));
         assertTrue(labels.contains("lid.task"));
         assertTrue(labels.contains("telegram.asr_task"));
-        assertEquals(9, labels.size());
+        assertEquals(7, labels.size());
     }
 }

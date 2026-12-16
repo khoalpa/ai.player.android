@@ -296,7 +296,7 @@ final class TranslationClient {
         if (closed) {
             return;
         }
-        boolean chineseM2m = state.engine == Engine.M2M && m2mModel.catalog == null && !m2mModel.ml && languagePair.startsWith("zh>");
+        boolean chineseM2m = state.engine == Engine.M2M && !m2mModel.ml && languagePair.startsWith("zh>");
         if (state.remainingCharacters < 0) {
             state.remainingCharacters = cues.stream().map(cue -> chineseM2m
                             ? ChineseTranslationInput.normalize(cue.sourceText) : normalizeCueText(cue.sourceText))
@@ -369,7 +369,7 @@ final class TranslationClient {
                             return;
                         }
                         if (fallback == null && ex instanceof java.util.concurrent.TimeoutException) {
-                            if (state.engine == Engine.M2M && m2mModel.catalog == null && !m2mModel.ml) {
+                            if (state.engine == Engine.M2M && !m2mModel.ml) {
                                 state.failed++;
                                 state.timedOut++;
                                 callback.onInferenceProgress(0, 0, 0);

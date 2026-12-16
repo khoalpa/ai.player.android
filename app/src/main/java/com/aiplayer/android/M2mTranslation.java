@@ -29,14 +29,20 @@ final class M2mTranslation {
     private static final int UNKNOWN = 3;
     private static final int MAX_OUTPUT_TOKENS = 256;
     private final M2mModelStore store;
-    private final GgufTranslation gguf;
     private TranslationFallback mlClient;
     private String mlPair;
     private final ExecutorService worker;
     private final boolean ownsWorker;
+    private final boolean cacheEnabled;
     private final Map<String, Integer> vocabulary = new HashMap<>();
     private final Map<Integer, String> outputPieces = new HashMap<>();
     private final Map<String, Integer> languages = new HashMap<>();
+    // Accessed only on the inference worker. A session owns exactly one model.
+    private final Map<String, String> fragmentCache = new java.util.LinkedHashMap<String, String>(64, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, String> entry) {
+            return size() > 128;
+        }
+    };
     private OrtEnvironment environment;
     private OrtSession encoder;
     private OrtSession decoder;
@@ -50,8 +56,12 @@ final class M2mTranslation {
     }
 
     M2mTranslation(M2mModelStore store, ExecutorService sharedWorker) {
+        this(store, sharedWorker, true);
+    }
+
+    M2mTranslation(M2mModelStore store, ExecutorService sharedWorker, boolean cacheEnabled) {
+        this.cacheEnabled = cacheEnabled;
         this.store = store;
-        gguf = store.catalog == null ? null : new GgufTranslation(store);
         ownsWorker = sharedWorker == null;
         worker = ownsWorker ? Executors.newSingleThreadExecutor() : sharedWorker;
     }
@@ -60,11 +70,6 @@ final class M2mTranslation {
         if (store.ml) return com.google.android.gms.tasks.Tasks.forResult(null);
         return ExecutorTasks.submit(worker, () -> {
             checkCancelled();
-            if (gguf != null) {
-                try { gguf.prepare(); }
-                catch (Exception error) { if (!cancelled) store.loadError = error.getMessage(); throw error; }
-                return null;
-            }
             if (options != null) return null;
             store.runtime.begin();
             try {
@@ -126,7 +131,6 @@ final class M2mTranslation {
         }
         return ExecutorTasks.submit(worker, () -> {
             checkCancelled();
-            if (gguf != null) return gguf.translate(source, target, text);
             Integer sourceId = languages.get("__" + source + "__");
             Integer targetId = languages.get("__" + target + "__");
             if (sourceId == null || targetId == null) throw new IOException(UiText.label("models.m2m_pair_unsupported"));
@@ -135,7 +139,15 @@ final class M2mTranslation {
                     ? ChineseTranslationInput.sentences(text) : Collections.singletonList(text);
             for (String sentence : sentences) {
                 for (String fragment : ContextTranslationClient.splitCue(sentence)) {
-                    results.add(translateFragment(sourceId, targetId, fragment, beamWidth));
+                    checkCancelled();
+                    String key = sourceId + ":" + targetId + ":" + beamWidth + ":" + fragment;
+                    String result = cacheEnabled ? fragmentCache.get(key) : null;
+                    if (result == null) {
+                        result = translateFragment(sourceId, targetId, fragment, beamWidth);
+                        checkCancelled();
+                        if (cacheEnabled && !result.trim().isEmpty()) fragmentCache.put(key, result);
+                    }
+                    results.add(result);
                 }
             }
             return String.join(" ", results);
@@ -329,16 +341,12 @@ final class M2mTranslation {
     boolean missingMlPacks() { return mlClient != null && mlClient.missing; }
 
     boolean availableAfterPreparation() {
-        return !cancelled && (gguf == null || gguf.ready());
+        return !cancelled;
     }
 
     synchronized Task<Void> recoverAfterTimeout() {
         if (cancelled) {
             return com.google.android.gms.tasks.Tasks.forException(new IOException("M2M100 đã đóng."));
-        }
-        if (gguf != null) {
-            gguf.cancel();
-            return com.google.android.gms.tasks.Tasks.forException(new IOException("Translation timed out"));
         }
         if (store.ml) {
             if (mlClient != null) mlClient.close();
@@ -373,7 +381,6 @@ final class M2mTranslation {
         if (cancelled) return;
         cancelled = true;
         if (mlClient != null) mlClient.close();
-        if (gguf != null) gguf.cancel();
         if (options != null) {
             try {
                 options.setTerminate(true);
@@ -386,7 +393,6 @@ final class M2mTranslation {
     }
 
     private void releaseResources() {
-        if (gguf != null) gguf.close();
         synchronized (this) {
             if (options != null) {
                 options.close();
@@ -412,6 +418,7 @@ final class M2mTranslation {
             closeTokenizer(tokenizer);
             tokenizer = 0;
         }
+        fragmentCache.clear();
         vocabulary.clear();
         outputPieces.clear();
         languages.clear();

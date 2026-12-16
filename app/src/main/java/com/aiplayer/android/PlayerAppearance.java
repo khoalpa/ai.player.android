@@ -70,18 +70,16 @@ final class PlayerAppearance {
 
     static IconRole iconRole(int icon) {
         if (icon == R.drawable.ic_control_open || icon == R.drawable.ic_control_library
-                || icon == R.drawable.ic_control_telegram || icon == R.drawable.ic_home_play
-                || icon == R.drawable.ic_control_improve_source) {
+                || icon == R.drawable.ic_control_telegram || icon == R.drawable.ic_home_play) {
             return IconRole.VIDEO;
         }
         if (icon == R.drawable.ic_control_captions || icon == R.drawable.ic_control_transcript
                 || icon == R.drawable.ic_control_generate || icon == R.drawable.ic_control_translate
-                || icon == R.drawable.ic_control_follow || icon == R.drawable.ic_control_improve_translation) {
+                || icon == R.drawable.ic_control_follow) {
             return IconRole.TRANSCRIPT;
         }
         if (icon == R.drawable.ic_control_download) return IconRole.MODEL;
-        if (icon == R.drawable.ic_review_numbers || icon == R.drawable.ic_review_hearing
-                || icon == R.drawable.ic_control_follow_translation) {
+        if (icon == R.drawable.ic_control_follow_translation) {
             return IconRole.WARNING;
         }
         if (icon == R.drawable.ic_control_delete) return IconRole.DELETE;

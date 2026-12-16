@@ -7,6 +7,21 @@ import java.util.concurrent.TimeoutException;
 import static org.junit.Assert.*;
 
 public class TranslationFallbackTest {
+    @Test public void interruptedTranslationCanResumeWithBackupWhenPrimaryIsMissing() {
+        assertTrue(VideoTaskCheckpoint.canResumeTranslation(false, false, true));
+        assertFalse(VideoTaskCheckpoint.canResumeTranslation(false, false, false));
+        assertTrue(VideoTaskCheckpoint.canResumeTranslation(true, false, false));
+        assertFalse(VideoTaskCheckpoint.canResumeTranslation(false, true, true));
+    }
+
+    @Test public void retiredDefaultsDoNotIncludeSupportedEngines() {
+        assertTrue(LegacyModels.retiredTranslation("translategemma-4b"));
+        assertTrue(LegacyModels.retiredTranslation("hy-mt1.5-1.8b"));
+        for (String id : java.util.List.of("", "ML Kit", "m2m100", "m2m100-1.2b"))
+            assertFalse(LegacyModels.retiredTranslation(id));
+        assertFalse(LegacyModels.retiredTranslation(null));
+    }
+
     @Test public void englishDoesNotNeedAPack() {
         assertTrue(TranslationFallback.hasPacks(Set.of("vi"), "en", "vi"));
         assertTrue(TranslationFallback.hasPacks(Set.of("zh"), "zh", "en"));

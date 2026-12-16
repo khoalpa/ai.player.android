@@ -38,7 +38,7 @@ final class TranslationFallback {
     private Translator client;
     private Task<Void> preparation;
     private boolean closed;
-    private Runnable pendingDeadline;
+    private final java.util.Map<Runnable, Runnable> pending = new java.util.HashMap<>();
     boolean skipPrimary, used, lastMl, missing;
     Runnable changed = () -> {};
 
@@ -50,10 +50,16 @@ final class TranslationFallback {
 
     <T> Task<T> limit(Task<T> operation, long millis) {
         TaskCompletionSource<T> result = new TaskCompletionSource<>();
-        Runnable deadline = () -> result.trySetException(new TimeoutException());
-        pendingDeadline = deadline;
+        Runnable deadline = new Runnable() {
+            @Override public void run() {
+                pending.remove(this);
+                result.trySetException(new TimeoutException());
+            }
+        };
+        pending.put(deadline, () -> result.trySetException(new CancellationException()));
         main.postDelayed(deadline, millis);
         operation.addOnCompleteListener(done -> {
+            pending.remove(deadline);
             main.removeCallbacks(deadline);
             if (closed || done.isCanceled()) result.trySetException(new CancellationException());
             else if (done.isSuccessful()) result.trySetResult(done.getResult());
@@ -66,7 +72,13 @@ final class TranslationFallback {
         lastMl = false;
         if (closed) return Tasks.forCanceled();
         if (skipPrimary) return backup(text);
-        return limit(primary.get(), 60_000).continueWithTask(done -> {
+        Task<String> attempt;
+        try {
+            attempt = primary.get();
+        } catch (RuntimeException error) {
+            attempt = Tasks.forException(error);
+        }
+        return limit(attempt, 60_000).continueWithTask(done -> {
             if (closed || done.isCanceled() || done.getException() instanceof CancellationException)
                 return Tasks.forCanceled();
             if (done.isSuccessful() && valid(done.getResult())) return done;
@@ -103,6 +115,7 @@ final class TranslationFallback {
     }
 
     Task<String> backup(String text) {
+        if (closed) return Tasks.forCanceled();
         lastMl = true;
         changed.run();
         if (client == null) {
@@ -128,7 +141,11 @@ final class TranslationFallback {
 
     void close() {
         closed = true;
-        if (pendingDeadline != null) main.removeCallbacks(pendingDeadline);
+        for (java.util.Map.Entry<Runnable, Runnable> entry : pending.entrySet()) {
+            main.removeCallbacks(entry.getKey());
+            entry.getValue().run();
+        }
+        pending.clear();
         if (client != null) client.close();
     }
 }

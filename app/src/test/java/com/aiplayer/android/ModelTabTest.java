@@ -10,8 +10,11 @@ public class ModelTabTest {
         assertEquals(ModelTab.RECOGNITION, ModelTab.forDownload("vosk:ja"));
         assertEquals(ModelTab.TRANSLATION, ModelTab.forDownload("m2m100"));
         assertEquals(ModelTab.TRANSLATION, ModelTab.forDownload("m2m100-1.2b"));
-        assertEquals(ModelTab.IMPROVEMENT, ModelTab.forDownload("context:light"));
-        assertEquals(ModelTab.IMPROVEMENT, ModelTab.forDownload("context:standard"));
+        assertNull(ModelTab.forDownload("translategemma-4b"));
+        assertNull(ModelTab.forDownload("hy-mt1.5-1.8b"));
+        assertNull(ModelTab.forDownload("context:gemma-it"));
+        assertNull(ModelTab.forDownload("context:light"));
+        assertNull(ModelTab.forDownload("context:standard"));
     }
 
     @Test public void hidesMissingOrUnknownRequests() {

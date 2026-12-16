@@ -6,26 +6,16 @@ import static org.junit.Assert.*;
 
 public class TelegramTranslationTest {
     @Test public void onlyOnnxCanReuseSessionAfterCancellation() {
-        assertTrue(TelegramPostTranslation.releaseOnCancel(true, false));
-        assertTrue(TelegramPostTranslation.releaseOnCancel(false, true));
-        assertFalse(TelegramPostTranslation.releaseOnCancel(false, false));
+        assertTrue(TelegramPostTranslation.releaseOnCancel(true));
+        assertFalse(TelegramPostTranslation.releaseOnCancel(false));
     }
 
     @Test public void fallbackIsCachedUnderExplicitMlKitSelectionOnly() {
-        String fallback = TelegramPostTranslation.resultModel("gemma", true);
+        String fallback = TelegramPostTranslation.resultModel("m2m100", true);
         assertEquals(ModelPreferences.ML, fallback);
-        assertEquals("gemma", TelegramPostTranslation.resultModel("gemma", false));
-        assertNotEquals(TelegramPostTranslation.key("gemma", "post", "zh", "vi"),
+        assertEquals("m2m100", TelegramPostTranslation.resultModel("m2m100", false));
+        assertNotEquals(TelegramPostTranslation.key("m2m100", "post", "zh", "vi"),
                 TelegramPostTranslation.key(fallback, "post", "zh", "vi"));
-    }
-
-    @Test public void cancelledGgufSessionCannotReopen() throws Exception {
-        GgufTranslation session = new GgufTranslation(null);
-        session.cancel();
-        assertFalse(session.ready());
-        assertThrows(java.io.InterruptedIOException.class, session::prepare);
-        session.close();
-        assertFalse(session.ready());
     }
 
     @Test public void pendingPostCannotMakeLoadingModelReady() {

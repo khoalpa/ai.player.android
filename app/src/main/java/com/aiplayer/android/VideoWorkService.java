@@ -61,8 +61,6 @@ public final class VideoWorkService extends Service {
         VideoWork work = VideoWork.existing();
         if (intent != null && CANCEL.equals(intent.getAction()) && work != null && work.session.busy) {
             work.cancelWork(UiText.brief(UiText.label("task.stopped")));
-        } else if (intent != null && CANCEL.equals(intent.getAction()) && work != null && work.pauseReview != null) {
-            work.pauseReview.run();
         }
         refresh();
         return START_NOT_STICKY;
@@ -71,7 +69,7 @@ public final class VideoWorkService extends Service {
     static void refresh() {
         if (running == null) return;
         VideoWork work = VideoWork.existing();
-        if (work == null || (!work.session.busy && !work.savingResult() && work.backgroundReview == null)) {
+        if (work == null || (!work.session.busy && !work.savingResult())) {
             VideoWorkService service = running;
             running = null;
             service.stopping = true;
@@ -95,13 +93,6 @@ public final class VideoWorkService extends Service {
                         ? "task.creating_transcript" : "task.translating";
         String video = work == null ? null : work.session.videoName;
         int progress = work == null || !work.session.busy ? -1 : work.session.backgroundProgress();
-        ImprovementReview review = work == null || work.session.busy ? null : work.backgroundReview;
-        if (review != null) {
-            stage = review.titleKey();
-            message = review.modelLabel + " · " + review.completed + "/" + review.batchSize;
-            video = review.name;
-            progress = 100 * review.completed / Math.max(1, review.batchSize);
-        }
         PendingIntent cancel = PendingIntent.getService(this, 1,
                 new Intent(this, VideoWorkService.class).setAction(CANCEL),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -110,9 +101,7 @@ public final class VideoWorkService extends Service {
                 .setContentTitle(notificationLanguages.text(stage)).setContentText(message)
                 .setSubText(video).setProgress(100, Math.max(0, progress), progress < 0)
                 .setContentIntent(openWork(this, 0, 0)).setOngoing(true).setOnlyAlertOnce(true);
-        if (review != null) {
-            builder.addAction(new Notification.Action.Builder(null, notificationLanguages.text("player.stream_pause"), cancel).build());
-        } else if (work != null && work.session.busy) {
+        if (work != null && work.session.busy) {
             String details = TaskDetails.withModel(message, work.session.runningModel());
             String remaining = UiText.render(work.session.remainingTaskTime(), notificationLanguages::text);
             if (remaining != null) details += "\n" + remaining;

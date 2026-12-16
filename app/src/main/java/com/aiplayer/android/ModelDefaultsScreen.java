@@ -32,9 +32,6 @@ final class ModelDefaultsScreen {
             }
         }
         defaultPicker(modelForm, Task.SENTENCE, translations);
-        List<String> qwen = activity.enhancementKeys();
-        defaultPicker(modelForm, Task.ORIGINAL, qwen);
-        defaultPicker(modelForm, Task.TRANSLATED, qwen);
         activity.modelText(activity.ui("models.during_playback"), true);
         LinearLayout playback = activity.column();
         modelForm.addView(playback);

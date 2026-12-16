@@ -1,4 +1,4 @@
-# Nghiệm thu nhận dạng, dịch theo câu và hiệu đính
+# Nghiệm thu nhận dạng và dịch theo câu
 
 Thực hiện trên Redmi Turbo 4 Pro với APK debug. Ghi mã build trong **Cài đặt → Thông tin ứng dụng**.
 
@@ -58,8 +58,27 @@ Dùng [phụ đề kiểm thử](../samples/translation/ja-vi-review.srt) và ha
 
 Ghi điểm 0–2 riêng cho độ đúng nghĩa và độ tự nhiên khi đọc. Đánh dấu lỗi tên riêng, xưng hô, số liệu, phủ định hoặc mất điều kiện. Mở rộng sang clip thực tế và các cặp Hàn → Việt, Anh → Việt nếu kết quả Nhật → Việt cho thấy cải thiện rõ.
 
-## Cải thiện bản gốc và bản dịch
+## Đo M2M100 Trung → Việt trên thiết bị
 
-1. Trong thanh công cụ transcript, mở **⋮ → Cải thiện bản gốc**. Dùng video thử có từ nhận dạng sai hoặc từ lặp. Thêm quy ước cho video nếu cần, chạy rà soát và áp dụng một đề xuất. Kiểm tra các câu khác, câu đã sửa tay và mốc tua vẫn giữ đúng. Dùng **Hoàn tác cải thiện** rồi kiểm tra văn bản đã trở về trạng thái trước khi áp dụng.
-2. Sau khi dịch, mở **⋮ → Cải thiện bản dịch**. Dùng mẫu có tên riêng, số liệu và đơn vị. Kiểm tra các mục được gắn cờ. Với M2M100 đã cài, chọn câu cần xử lý, bấm **Tạo đề xuất**, xác nhận ngôn ngữ nguồn và kiểm tra tiến độ. Chọn một đề xuất để áp dụng và kiểm tra câu đó trong danh sách song ngữ.
-3. Hủy một lượt tạo đề xuất đang chạy rồi mở lại màn hình rà soát. Kiểm tra các đề xuất đã hoàn tất và khả năng tiếp tục các câu đang chờ. Xuất lại SRT và đối chiếu mốc thời gian với bản trước khi hiệu đính.
+Cài APK debug và APK androidTest cùng bản build trên máy thử. Tải cả hai gói INT8. Chạy lần lượt khi không có tác vụ khác đang xử lý.
+
+```powershell
+$runner = "com.aiplayer.android.test/com.aiplayer.android.VietnameseModelBenchmark"
+adb shell am instrument -w -r -e modelDefaults true $runner
+foreach ($model in "m2m100", "m2m100-1.2b") {
+    adb shell am instrument -w -r -e translation zh-vi -e model $model $runner
+}
+```
+
+Kiểm tra đúng mã model trong JSON. Tách thời gian nạp (`loadMs`) khỏi thời gian dịch (`elapsedMs`). So sánh cùng câu, cùng chuẩn hóa và cùng beamWidth. Ghi nhận cả lỗi, đỉnh PSS lấy mẫu và kết quả hủy. Phép đo này tắt bộ nhớ đệm câu và không bao gồm thời gian nhận dạng video.
+
+Khi thử Telegram trong 30–60 phút, phát video có phụ đề tự động, đổi bài và chuyển ứng dụng rồi quay lại. Ghi TOTAL PSS bằng `adb shell dumpsys meminfo com.aiplayer.android` lúc mở, sau khi nhận diện ngôn ngữ, khi dịch và mỗi 5 phút. Kiểm tra độ lệch TTS sau khi tua và khả năng giải phóng RAM khi thoát trình phát.
+
+## Nâng cấp từ 0.2.3
+
+Thử tiếp tục tác vụ cũ của từng model đã gỡ với M2M100 1.2B, chỉ 418M và chỉ ML Kit. Khi không có M2M100, thử cả bật và tắt dự phòng, có và thiếu gói ML Kit. Nếu tắt dự phòng và chọn Tự động, ứng dụng cần hướng dẫn cài model. Nếu chọn ML Kit trực tiếp, giữ lựa chọn đó. Kiểm tra các câu đã dịch trước khi gián đoạn.
+
+1. Mở lại video đã lưu. So sánh lời gốc, bản dịch, các chỉnh sửa đã áp dụng và mốc thời gian.
+2. Kiểm tra thanh công cụ transcript, lịch sử tác vụ và danh sách model không còn tác vụ Cải thiện. Thử sửa tay, dịch tiếp và nghe từng câu.
+3. Nếu còn TranslateGemma, HY-MT, Qwen3 hoặc Gemma 3 IT, mở Dữ liệu và bộ nhớ → Xóa model cũ. Hủy rồi kiểm tra dung lượng không đổi. Mở lại, xác nhận và kiểm tra dung lượng đã giảm.
+4. Mở lại video và kiểm tra dữ liệu như bước 1. Kiểm tra lựa chọn TranslateGemma và HY-MT cũ chuyển về Tự động. Thử dịch bằng M2M100 và kiểm tra ML Kit dự phòng.

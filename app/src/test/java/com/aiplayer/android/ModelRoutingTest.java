@@ -16,7 +16,8 @@ public class ModelRoutingTest {
         assertEquals(LARGE, ModelRouting.translation(SMALL, false, true));
     }
 
-    @Test public void noInstalledModelOffersStandardDownload() {
-        assertEquals(SMALL, ModelRouting.translation(LARGE, false, false));
+    @Test public void noInstalledModelOffersPreferredDownload() {
+        assertEquals(LARGE, ModelRouting.translation(LARGE, false, false));
+        assertEquals(SMALL, ModelRouting.translation(SMALL, false, false));
     }
 }
