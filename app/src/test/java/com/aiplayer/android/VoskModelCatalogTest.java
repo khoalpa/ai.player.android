@@ -8,6 +8,21 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 public class VoskModelCatalogTest {
+    @org.junit.Rule public final org.junit.rules.TemporaryFolder files = new org.junit.rules.TemporaryFolder();
+
+    @Test
+    public void languageSettingsScanMissingAndRestoredModels() throws java.io.IOException {
+        assertTrue(VoskModelStore.installedAddedModels(files.getRoot()).isEmpty());
+        String key = "added~vi~vosk-model-vi";
+        java.io.File conf = files.newFolder("vosk_models", key + ".backup", "conf");
+        java.nio.file.Files.write(conf.toPath().resolve("model.conf"), new byte[]{1});
+        assertEquals(java.util.List.of(key), VoskModelStore.installedAddedModels(files.getRoot()));
+        java.io.File current = files.newFolder("vosk_models", key, "conf");
+        assertTrue(VoskModelStore.installedAddedModels(files.getRoot()).isEmpty());
+        java.nio.file.Files.write(current.toPath().resolve("model.conf"), new byte[]{1});
+        assertEquals(java.util.List.of(key), VoskModelStore.installedAddedModels(files.getRoot()));
+    }
+
     @Test
     public void knownPackagesReuseCatalogRows() {
         assertEquals("ja-large", VoskModelStore.keyForPackage("und", "vosk-model-ja-0.22"));

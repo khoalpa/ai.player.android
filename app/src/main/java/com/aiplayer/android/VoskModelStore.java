@@ -110,12 +110,21 @@ final class VoskModelStore {
     }
 
     List<String> installedAddedModels() {
+        return installedAddedModels(context.getFilesDir());
+    }
+
+    static List<String> installedAddedModels(File filesDir) {
         java.util.Set<String> keys = new java.util.TreeSet<>();
-        File[] directories = modelDir("").listFiles();
+        File root = modelsRoot(filesDir);
+        File[] directories = root.listFiles();
         if (directories != null) for (File file : directories) {
+            if (java.nio.file.Files.isSymbolicLink(file.toPath())) continue;
             String key = file.getName();
-            if (key.endsWith(".backup")) key = key.substring(0, key.length() - 7);
-            if (isAdded(key) && isModelReady(readableModelDir(key))) keys.add(key);
+            if (key.endsWith(".backup")) {
+                key = key.substring(0, key.length() - 7);
+                if (new File(root, key).exists()) continue;
+            }
+            if (isAdded(key) && isModelReady(file)) keys.add(key);
         }
         return new ArrayList<>(keys);
     }
@@ -536,12 +545,16 @@ final class VoskModelStore {
         }
     }
 
+    private static File modelsRoot(File filesDir) {
+        return new File(filesDir, "vosk_models");
+    }
+
     private File modelDir(String assetName) {
         if (assetName == null || !assetName.matches("[a-z0-9][a-z0-9._~-]{0,159}")
                 || (!assetName.matches("model-[a-z0-9-]+") && !isAdded(assetName))) {
             throw new IllegalArgumentException("Invalid Vosk model directory");
         }
-        java.nio.file.Path root = context.getFilesDir().toPath().resolve("vosk_models");
+        java.nio.file.Path root = modelsRoot(context.getFilesDir()).toPath();
         java.nio.file.Path directory = root.resolve(assetName).normalize();
         if (!directory.startsWith(root) || !root.equals(directory.getParent())
                 || java.nio.file.Files.isSymbolicLink(directory)) {
@@ -572,7 +585,7 @@ final class VoskModelStore {
     }
 
     long downloadedBytes() {
-        File[] models = new File(context.getFilesDir(), "vosk_models").listFiles(
+        File[] models = modelsRoot(context.getFilesDir()).listFiles(
                 file -> file.isDirectory() && !file.getName().endsWith(".tmp") && isModelReady(file));
         long bytes = 0;
         if (models != null) for (File model : models) bytes += directoryBytes(model);
@@ -587,7 +600,7 @@ final class VoskModelStore {
         return bytes;
     }
 
-    private boolean isModelReady(File dir) {
+    private static boolean isModelReady(File dir) {
         File configuration = new File(dir, "conf/model.conf");
         return configuration.isFile() && configuration.length() > 0;
     }
