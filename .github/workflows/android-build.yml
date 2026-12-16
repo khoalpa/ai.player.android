@@ -19,6 +19,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
       # GitHub's Ubuntu Android runner already provides command-line SDK tools.
       # Avoid setup-android@v3 installing the obsolete 'tools' SDK package.
       - name: Configure Android SDK
@@ -53,8 +54,9 @@ jobs:
           PY
       - name: Build, unit tests and lint
         run: >-
-          ./gradlew --no-daemon --stacktrace
+          ./gradlew --no-daemon --stacktrace --continue
           :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:lintRelease
+          :app:bundleRelease :app:assembleRelease
       - name: Verify native libraries are packaged in the standard APK
         run: |
           apk="app/build/outputs/apk/debug/app-debug.apk"
@@ -62,13 +64,17 @@ jobs:
           unzip -l "$apk" | grep -F 'lib/arm64-v8a/libaiplayer_m2m.so'
           unzip -Z -1 "$apk" | grep -Fx 'lib/arm64-v8a/libaiplayer_whisper.so'
           "${ANDROID_HOME}/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk"
-      - name: Build unsigned release packages
-        if: github.event_name == 'workflow_dispatch'
-        run: >-
-          ./gradlew --no-daemon --stacktrace
-          :app:bundleRelease :app:assembleRelease
+      - name: Verify unsigned release packages
+        run: |
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          bundle=app/build/outputs/bundle/release/app-release.aab
+          "${ANDROID_HOME}/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
+          for lib in tdjsonjava aiplayer_m2m aiplayer_whisper; do
+            unzip -Z1 "$apk" | grep -Fx "lib/arm64-v8a/lib$lib.so"
+            unzip -Z1 "$bundle" | grep -Fx "base/lib/arm64-v8a/lib$lib.so"
+          done
       - name: Upload unsigned release packages
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ai-player-unsigned-release-${{ github.sha }}
@@ -115,6 +121,7 @@ jobs:
           if-no-files-found: ignore
           path: |
             app/build/reports/**
+            build/reports/problems/**
             app/build/test-results/**
             app/build/outputs/lint-results-*.*
             app/build/intermediates/lint_intermediate_text_report/**

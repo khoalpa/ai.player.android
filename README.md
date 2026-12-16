@@ -226,6 +226,18 @@ Chạy từ thư mục gốc trên Windows. Trên Linux hoặc macOS, thay `.\gr
 .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
+### Build đầy đủ trên Windows
+
+Chuẩn bị JDK 21, Android SDK 36, NDK 28.2.13676358, CMake 3.22.1 và `app/src/main/jniLibs/arm64-v8a/libtdjsonjava.so`. Nếu thiếu TDLib, dùng workflow **Android build** để biên dịch thư viện từ mã nguồn.
+
+```powershell
+.\scripts\build-full.ps1
+```
+
+Script chạy Unit Test Debug, Lint Debug và Release, tạo APK Debug cùng APK và AAB Release chưa ký. Dùng `-JdkHome` để chỉ định JDK và `-GradleHome` để đổi thư mục cache mặc định `.gradle/full-build`. Tùy chọn `-Offline` yêu cầu có sẵn Gradle đúng phiên bản và các phụ thuộc. Xem báo cáo trong `app/build/reports`.
+
+Trước khi ký, xác nhận bước **android-checks** thành công trên đúng commit phát hành. CI kiểm tra cả hai cấu hình cho PR vào `main`, push lên `main` và lần chạy thủ công. APK và AAB Release chưa ký được lưu 14 ngày khi push lên `main` hoặc chạy thủ công. APK riêng cho ARM64 chỉ được tạo khi chạy thủ công.
+
 Khi nâng cấp từ 0.2.3, kiểm tra lại các câu đã chỉnh sửa, mốc thời gian và bản dịch trước và sau khi xóa model cũ.
 
 APK debug nằm trong `app/build/outputs/apk/debug/`. Trên thiết bị, kiểm tra video có một, nhiều hoặc không có track âm thanh, nhập SRT/VTT, tải model lần đầu, dịch offline sau khi tải model, đổi video khi tác vụ đang chạy và tua/tạm dừng khi giọng đọc đang phát.
