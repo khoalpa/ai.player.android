@@ -1,6 +1,6 @@
 {
-    "versionCode":  22,
-    "versionName":  "0.2.2",
+    "versionCode":  24,
+    "versionName":  "0.2.4",
     "apk":  "app-standalone-release.apk",
-    "sha256":  "553c8a2278dd18252799fd077a08a40f6e2667fdb60da3b0d79daa3d11e3ec16"
+    "sha256":  "90951684040264ac833a9a53d093a5dedfc4179bb883348edb70e7dd3f4a4399"
 }
