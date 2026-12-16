@@ -154,7 +154,8 @@ final class TranslationClient {
                         callback.onFinished(accepted, UiText.label("task.translation_same_language"));
                         return;
                     }
-                    String languagePair = sourceLanguage + ">" + targetLanguage;
+                    SlangDictionaryStore.Snapshot slang = SlangDictionaryStore.snapshot(m2mModel.app);
+                    String languagePair = sourceLanguage + ">" + targetLanguage + ":" + slang.signature;
                     if (!m2mModel.supports(sourceLanguage, targetLanguage)) {
                         callback.onFinished(0, UiText.label("models.m2m_pair_unsupported"));
                         return;
@@ -164,7 +165,7 @@ final class TranslationClient {
                         return;
                     }
                     if (!m2mModel.ml && TranslationFallback.enabled(m2mModel.app, sourceLanguage, targetLanguage)) {
-                        TranslationFallback route = new TranslationFallback(m2mModel.app, sourceLanguage, targetLanguage);
+                        TranslationFallback route = new TranslationFallback(m2mModel.app, sourceLanguage, targetLanguage, slang);
                         fallback = route;
                         if (lowMemory && m2mEngine != null) {
                             m2mEngine.close();
@@ -183,7 +184,7 @@ final class TranslationClient {
                             if (closed) return;
                             callback.onModelPreparing(false);
                             translateNext(text -> route.translate(text,
-                                    () -> primary.translate(sourceLanguage, targetLanguage, text), release),
+                                    () -> primary.translateWithSlang(sourceLanguage, targetLanguage, text, slang), release),
                                     languagePair, cues, callback, state);
                         };
                         if (route.skipPrimary) start.run();
@@ -211,7 +212,7 @@ final class TranslationClient {
                     bounded(engine::prepare, MODEL_SETUP_MS).addOnSuccessListener(ignored -> {
                         if (closed) return;
                         callback.onModelPreparing(false);
-                        translateNext(text -> engine.translate(sourceLanguage, targetLanguage, text),
+                        translateNext(text -> engine.translateWithSlang(sourceLanguage, targetLanguage, text, slang),
                                 languagePair, cues, callback, new TranslationState(cues.size(), Engine.M2M));
                     }).addOnFailureListener(error -> {
                         if (!closed) callback.onFinished(0, UiText.label("models.open_named_failed",

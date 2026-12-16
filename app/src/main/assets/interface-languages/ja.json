@@ -1297,6 +1297,19 @@
     "models.wifi_only": "Wi-Fi 接続時のみモデルをダウンロード",
     "models.waiting_network": "ネットワーク接続を待機中",
     "models.download_interrupted_status": "ダウンロードが中断されました",
-    "models.resume_download": "ダウンロードを再開"
+    "models.resume_download": "ダウンロードを再開",
+    "slang.title": "ネットスラング辞書",
+    "slang.summary": "Telegramと字幕のオフライン翻訳を補助",
+    "slang.enable": "スラング翻訳を補助",
+    "slang.hint": "変更は次回の翻訳から適用されます。原文と字幕の時刻は保持されます。中国語と英語は初期設定で有効です。曖昧な表現は変更しません。",
+    "slang.use": "この言語パックを使用",
+    "slang.version": "バージョン {version} · {count} 件",
+    "slang.unavailable": "辞書を利用できません",
+    "slang.update": "ダウンロード / 更新",
+    "slang.updating": "ダウンロード中…",
+    "slang.updated": "辞書を更新しました",
+    "slang.failed": "更新できませんでした。以前の辞書は保持されています。",
+    "slang.remove": "ダウンロードしたパックを削除",
+    "slang.remove_hint": "言語パックを無効にし、ダウンロードしたデータを削除します。内蔵の初期辞書はオフラインで再び有効にできます。"
   }
 }

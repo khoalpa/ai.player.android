@@ -1,0 +1,441 @@
+{
+  "schema": 1,
+  "language": "zh",
+  "version": "2026.12.16.1",
+  "license": "CC0-1.0",
+  "source": "AI Player original starter dictionary; authored mappings, no third-party definitions copied",
+  "entries": [
+    {
+      "forms": [
+        "yyds"
+      ],
+      "standard": "非常出色",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "yyds"
+    },
+    {
+      "forms": [
+        "绝绝子"
+      ],
+      "standard": "非常出色",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "绝绝子"
+    },
+    {
+      "forms": [
+        "不明觉厉"
+      ],
+      "standard": "虽然不明白，但是觉得很厉害",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "不明觉厉"
+    },
+    {
+      "forms": [
+        "喜大普奔"
+      ],
+      "standard": "非常令人高兴，值得告诉大家",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "喜大普奔"
+    },
+    {
+      "forms": [
+        "人艰不拆"
+      ],
+      "standard": "生活已经很艰难了，请不要再揭穿",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "人艰不拆"
+    },
+    {
+      "forms": [
+        "累觉不爱"
+      ],
+      "standard": "太累了，感觉不会再爱了",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "累觉不爱"
+    },
+    {
+      "forms": [
+        "细思极恐"
+      ],
+      "standard": "仔细想想，觉得非常可怕",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "细思极恐"
+    },
+    {
+      "forms": [
+        "爷青回"
+      ],
+      "standard": "让我想起了青春时代",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "爷青回"
+    },
+    {
+      "forms": [
+        "爷青结"
+      ],
+      "standard": "我的青春结束了",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "爷青结"
+    },
+    {
+      "forms": [
+        "有生之年系列"
+      ],
+      "standard": "没想到这辈子还能看到",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "有生之年系列"
+    },
+    {
+      "forms": [
+        "前方高能"
+      ],
+      "standard": "接下来的内容很震撼",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "前方高能"
+    },
+    {
+      "forms": [
+        "高能预警"
+      ],
+      "standard": "提醒：接下来的内容很震撼",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "高能预警"
+    },
+    {
+      "forms": [
+        "一整个无语住了"
+      ],
+      "standard": "完全不知道该说什么了",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "一整个无语住了"
+    },
+    {
+      "forms": [
+        "无语子"
+      ],
+      "standard": "无话可说",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "无语子"
+    },
+    {
+      "forms": [
+        "笑不活了"
+      ],
+      "standard": "太好笑了",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "笑不活了"
+    },
+    {
+      "forms": [
+        "笑死我了"
+      ],
+      "standard": "让我笑得停不下来",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "笑死我了"
+    },
+    {
+      "forms": [
+        "笑发财了"
+      ],
+      "standard": "太好笑了",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "笑发财了"
+    },
+    {
+      "forms": [
+        "笑拉了"
+      ],
+      "standard": "太好笑了",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "笑拉了"
+    },
+    {
+      "forms": [
+        "蚌埠住了"
+      ],
+      "standard": "实在忍不住了",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "蚌埠住了"
+    },
+    {
+      "forms": [
+        "不懂就问"
+      ],
+      "standard": "不明白，所以想请教",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "不懂就问"
+    },
+    {
+      "forms": [
+        "尊嘟假嘟"
+      ],
+      "standard": "真的假的",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "尊嘟假嘟"
+    },
+    {
+      "forms": [
+        "尊嘟"
+      ],
+      "standard": "真的",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "尊嘟"
+    },
+    {
+      "forms": [
+        "假嘟"
+      ],
+      "standard": "假的",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "假嘟"
+    },
+    {
+      "forms": [
+        "芭比Q了"
+      ],
+      "standard": "这下糟糕了",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "芭比Q了"
+    },
+    {
+      "forms": [
+        "给跪了"
+      ],
+      "standard": "实在佩服",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "给跪了"
+    },
+    {
+      "forms": [
+        "跪求"
+      ],
+      "standard": "恳切请求",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "跪求"
+    },
+    {
+      "forms": [
+        "萌萌哒"
+      ],
+      "standard": "非常可爱",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "萌萌哒"
+    },
+    {
+      "forms": [
+        "么么哒"
+      ],
+      "standard": "亲亲",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "么么哒"
+    },
+    {
+      "forms": [
+        "酱紫"
+      ],
+      "standard": "这样子",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "酱紫"
+    },
+    {
+      "forms": [
+        "酿紫"
+      ],
+      "standard": "那样子",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "酿紫"
+    },
+    {
+      "forms": [
+        "泥萌"
+      ],
+      "standard": "你们",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "泥萌"
+    },
+    {
+      "forms": [
+        "集美们"
+      ],
+      "standard": "姐妹们",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "集美们"
+    },
+    {
+      "forms": [
+        "小伙伴们"
+      ],
+      "standard": "朋友们",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "小伙伴们"
+    },
+    {
+      "forms": [
+        "求扩散"
+      ],
+      "standard": "请大家帮忙传播",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "求扩散"
+    },
+    {
+      "forms": [
+        "求转发"
+      ],
+      "standard": "请帮忙转发",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "求转发"
+    },
+    {
+      "forms": [
+        "在线等挺急的"
+      ],
+      "standard": "请尽快回复，我很着急",
+      "standalone": false,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "在线等挺急的"
+    }
+  ]
+}

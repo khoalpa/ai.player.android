@@ -3807,6 +3807,8 @@ public final class MainActivity extends ComponentActivity {
                 ui("settings.audio_summary", "video", String.valueOf(settings.sourceVolume),
                         "voice", String.valueOf(settings.dubbingVolume)),
                 this::showAudioSettings);
+        settingsEntry(form, R.drawable.ic_control_captions, ui("slang.title"),
+                ui("slang.summary"), this::showSlangDictionaries);
         settingsHeading(form, ui("settings.group_data"));
         settingsEntry(form, R.drawable.ic_control_download, ui("settings.models"),
                 ui("models.recognition") + " · " + ui("models.offline") + " · " + ui("models.voices"), this::showModels);
@@ -7130,6 +7132,56 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.setMargins(0, dp(4), 0, dp(8));
         form.addView(surface, index, params);
+    }
+
+    private void showSlangDictionaries() {
+        LinearLayout form = form();
+        settingsPage(ui("slang.title"), form, true);
+        android.widget.CheckBox enabled = new android.widget.CheckBox(this);
+        enabled.setText(ui("slang.enable"));
+        enabled.setChecked(SlangDictionaryStore.enabled(this));
+        form.addView(enabled);
+        addLabel(form, ui("slang.hint"));
+        enabled.setOnCheckedChangeListener((view, checked) -> SlangDictionaryStore.enable(this, checked));
+        for (String language : SlangDictionaryStore.LANGUAGES) {
+            settingsHeading(form, languageName(language));
+            SlangPack pack = SlangDictionaryStore.pack(this, language);
+            android.widget.CheckBox active = new android.widget.CheckBox(this);
+            active.setText(ui("slang.use"));
+            active.setChecked(SlangDictionaryStore.active(this, language));
+            active.setEnabled(pack != null);
+            form.addView(active);
+            active.setOnCheckedChangeListener((view, checked) ->
+                    SlangDictionaryStore.activate(this, language, checked));
+            addLabel(form, pack == null ? ui("slang.unavailable") : ui("slang.version",
+                    "version", pack.version, "count", String.valueOf(pack.count)));
+            LinearLayout actions = row(form);
+            Button update = button(actions, ui("slang.update"), () -> {});
+            update.setOnClickListener(view -> {
+                update.setEnabled(false);
+                update.setText(ui("slang.updating"));
+                java.util.concurrent.ExecutorService worker = java.util.concurrent.Executors.newSingleThreadExecutor();
+                com.google.android.gms.tasks.Task<Void> task = ExecutorTasks.submit(worker, () -> {
+                    SlangDictionaryStore.update(getApplicationContext(), language);
+                    return null;
+                });
+                task.addOnCompleteListener(result -> {
+                    worker.shutdown();
+                    if (isFinishing() || isDestroyed()) return;
+                    android.widget.Toast.makeText(this, ui(result.isSuccessful() ? "slang.updated" : "slang.failed"),
+                            android.widget.Toast.LENGTH_LONG).show();
+                    if (update.isAttachedToWindow()) showSlangDictionaries();
+                });
+            });
+            button(actions, ui("slang.remove"), () -> new AlertDialog.Builder(this)
+                    .setTitle(ui("slang.remove"))
+                    .setMessage(ui("slang.remove_hint"))
+                    .setNegativeButton(ui("common.cancel"), null)
+                    .setPositiveButton(ui("slang.remove"), (dialog, which) -> {
+                        SlangDictionaryStore.remove(this, language);
+                        showSlangDictionaries();
+                    }).show());
+        }
     }
 
     private void showLanguageSettings() {

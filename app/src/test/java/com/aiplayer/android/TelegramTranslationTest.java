@@ -36,6 +36,18 @@ public class TelegramTranslationTest {
         assertTrue(TelegramPostTranslation.hasText("今日のニュース https://t.me/news"));
     }
 
+    @Test public void doNotTranslateCodeEmailsOrFileIdentifiers() {
+        assertFalse(TelegramPostTranslation.hasText("`idk thx`"));
+        assertFalse(TelegramPostTranslation.hasText("```java\nidk thx\n```"));
+        assertFalse(TelegramPostTranslation.hasText("idk@example.com src/idk idk.java"));
+        assertTrue(TelegramPostTranslation.hasText("idk `thx`"));
+    }
+
+    @Test public void dictionaryRevisionParticipatesInTranslationKeys() {
+        assertNotEquals(TelegramPostTranslation.key("m2m:slang-v1:en:old", "post", "en", "vi"),
+                TelegramPostTranslation.key("m2m:slang-v1:en:new", "post", "en", "vi"));
+    }
+
     @Test public void isolateModelLanguageAndPost() {
         String key = TelegramPostTranslation.key("small", "post", "ja", "vi");
         assertNotEquals(key, TelegramPostTranslation.key("large", "post", "ja", "vi"));

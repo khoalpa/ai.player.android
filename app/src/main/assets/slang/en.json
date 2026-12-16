@@ -1,0 +1,609 @@
+{
+  "schema": 1,
+  "language": "en",
+  "version": "2026.12.16.1",
+  "license": "CC0-1.0",
+  "source": "AI Player original starter dictionary; authored mappings, no third-party definitions copied",
+  "entries": [
+    {
+      "forms": [
+        "idk"
+      ],
+      "standard": "I do not know",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "idk"
+    },
+    {
+      "forms": [
+        "idc"
+      ],
+      "standard": "I do not care",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "idc"
+    },
+    {
+      "forms": [
+        "ikr"
+      ],
+      "standard": "I know, right",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ikr"
+    },
+    {
+      "forms": [
+        "imo"
+      ],
+      "standard": "in my opinion",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "imo"
+    },
+    {
+      "forms": [
+        "imho"
+      ],
+      "standard": "in my humble opinion",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "imho"
+    },
+    {
+      "forms": [
+        "tbh"
+      ],
+      "standard": "to be honest",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "tbh"
+    },
+    {
+      "forms": [
+        "ngl"
+      ],
+      "standard": "to be honest",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ngl"
+    },
+    {
+      "forms": [
+        "btw"
+      ],
+      "standard": "by the way",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "btw"
+    },
+    {
+      "forms": [
+        "brb"
+      ],
+      "standard": "I will be right back",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "brb"
+    },
+    {
+      "forms": [
+        "bbl"
+      ],
+      "standard": "I will be back later",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "bbl"
+    },
+    {
+      "forms": [
+        "ttyl"
+      ],
+      "standard": "talk to you later",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ttyl"
+    },
+    {
+      "forms": [
+        "gtg"
+      ],
+      "standard": "I have to go",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "gtg"
+    },
+    {
+      "forms": [
+        "g2g"
+      ],
+      "standard": "I have to go",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "g2g"
+    },
+    {
+      "forms": [
+        "afk"
+      ],
+      "standard": "away from the keyboard",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "afk"
+    },
+    {
+      "forms": [
+        "fyi"
+      ],
+      "standard": "for your information",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "fyi"
+    },
+    {
+      "forms": [
+        "fwiw"
+      ],
+      "standard": "for what it is worth",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "fwiw"
+    },
+    {
+      "forms": [
+        "iirc"
+      ],
+      "standard": "if I remember correctly",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "iirc"
+    },
+    {
+      "forms": [
+        "afaik"
+      ],
+      "standard": "as far as I know",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "afaik"
+    },
+    {
+      "forms": [
+        "asap"
+      ],
+      "standard": "as soon as possible",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "asap"
+    },
+    {
+      "forms": [
+        "omw"
+      ],
+      "standard": "on my way",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "omw"
+    },
+    {
+      "forms": [
+        "nvm"
+      ],
+      "standard": "never mind",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "nvm"
+    },
+    {
+      "forms": [
+        "ofc"
+      ],
+      "standard": "of course",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ofc"
+    },
+    {
+      "forms": [
+        "frfr"
+      ],
+      "standard": "seriously",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "frfr"
+    },
+    {
+      "forms": [
+        "smh"
+      ],
+      "standard": "I am shaking my head in disapproval",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "smh"
+    },
+    {
+      "forms": [
+        "lol"
+      ],
+      "standard": "that is funny",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "lol"
+    },
+    {
+      "forms": [
+        "lmao"
+      ],
+      "standard": "that is extremely funny",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "lmao"
+    },
+    {
+      "forms": [
+        "rofl"
+      ],
+      "standard": "that is extremely funny",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "rofl"
+    },
+    {
+      "forms": [
+        "ily"
+      ],
+      "standard": "I love you",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ily"
+    },
+    {
+      "forms": [
+        "ily2"
+      ],
+      "standard": "I love you too",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ily2"
+    },
+    {
+      "forms": [
+        "tysm"
+      ],
+      "standard": "thank you so much",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "tysm"
+    },
+    {
+      "forms": [
+        "thx"
+      ],
+      "standard": "thanks",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "thx"
+    },
+    {
+      "forms": [
+        "tyvm"
+      ],
+      "standard": "thank you very much",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "tyvm"
+    },
+    {
+      "forms": [
+        "yw"
+      ],
+      "standard": "you are welcome",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "yw"
+    },
+    {
+      "forms": [
+        "pls"
+      ],
+      "standard": "please",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "pls"
+    },
+    {
+      "forms": [
+        "plz"
+      ],
+      "standard": "please",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "plz"
+    },
+    {
+      "forms": [
+        "sry"
+      ],
+      "standard": "sorry",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "sry"
+    },
+    {
+      "forms": [
+        "ppl"
+      ],
+      "standard": "people",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "ppl"
+    },
+    {
+      "forms": [
+        "bcuz"
+      ],
+      "standard": "because",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "bcuz"
+    },
+    {
+      "forms": [
+        "b4"
+      ],
+      "standard": "before",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "b4"
+    },
+    {
+      "forms": [
+        "l8r"
+      ],
+      "standard": "later",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "l8r"
+    },
+    {
+      "forms": [
+        "gr8"
+      ],
+      "standard": "great",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "gr8"
+    },
+    {
+      "forms": [
+        "dm me"
+      ],
+      "standard": "send me a private message",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "dm me"
+    },
+    {
+      "forms": [
+        "tldr"
+      ],
+      "standard": "brief summary",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "tldr"
+    },
+    {
+      "forms": [
+        "tl;dr"
+      ],
+      "standard": "brief summary",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "tl;dr"
+    },
+    {
+      "forms": [
+        "wym"
+      ],
+      "standard": "what do you mean",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "wym"
+    },
+    {
+      "forms": [
+        "wdym"
+      ],
+      "standard": "what do you mean",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "wdym"
+    },
+    {
+      "forms": [
+        "hbu"
+      ],
+      "standard": "how about you",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "hbu"
+    },
+    {
+      "forms": [
+        "wbu"
+      ],
+      "standard": "what about you",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "wbu"
+    },
+    {
+      "forms": [
+        "hmu"
+      ],
+      "standard": "contact me",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "hmu"
+    },
+    {
+      "forms": [
+        "fomo"
+      ],
+      "standard": "fear of missing out",
+      "standalone": true,
+      "ignoreCase": true,
+      "context": [],
+      "exclude": [],
+      "review": "conservative",
+      "example": "fomo"
+    }
+  ]
+}

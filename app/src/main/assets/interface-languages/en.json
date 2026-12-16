@@ -1297,6 +1297,19 @@
     "models.wifi_only": "Download models on Wi-Fi only",
     "models.waiting_network": "Waiting for network",
     "models.download_interrupted_status": "Download interrupted",
-    "models.resume_download": "Resume download"
+    "models.resume_download": "Resume download",
+    "slang.title": "Slang dictionaries",
+    "slang.summary": "Offline support for Telegram and subtitle translation",
+    "slang.enable": "Support slang translation",
+    "slang.hint": "Changes apply to new translations. Original text and subtitle timing are preserved. Chinese and English starter packs are enabled by default. Ambiguous expressions are left unchanged.",
+    "slang.use": "Use this language pack",
+    "slang.version": "Version {version} · {count} entries",
+    "slang.unavailable": "Dictionary unavailable",
+    "slang.update": "Download / update",
+    "slang.updating": "Downloading…",
+    "slang.updated": "Dictionary updated",
+    "slang.failed": "Could not update. The previous dictionary is still available.",
+    "slang.remove": "Remove downloaded pack",
+    "slang.remove_hint": "This disables the language pack and removes its downloaded data. You can enable the built-in starter pack again offline."
   }
 }

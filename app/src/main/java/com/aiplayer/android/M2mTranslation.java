@@ -115,20 +115,30 @@ final class M2mTranslation {
     }
 
     Task<String> translate(String source, String target, String text) {
-        return translate(source, target, text, true, 1);
+        return translateWithSlang(source, target, text, SlangDictionaryStore.snapshot(store.app));
+    }
+
+    Task<String> translateWithSlang(String source, String target, String text, SlangDictionaryStore.Snapshot slang) {
+        return translatePrepared(source, target, text, slang, true, 1);
     }
 
     Task<String> translate(String source, String target, String text, boolean normalizeChinese, int beamWidth) {
+        return translatePrepared(source, target, text, SlangDictionaryStore.snapshot(store.app),
+                normalizeChinese, beamWidth);
+    }
+
+    private Task<String> translatePrepared(String source, String target, String raw, SlangDictionaryStore.Snapshot slang, boolean normalizeChinese, int beamWidth) {
         if (store.ml) {
             if (cancelled) return com.google.android.gms.tasks.Tasks.forCanceled();
-            String pair = source + ">" + target;
+            String pair = source + ">" + target + ":" + slang.signature;
             if (!pair.equals(mlPair)) {
                 if (mlClient != null) mlClient.close();
-                mlClient = new TranslationFallback(store.app, source, target);
+                mlClient = new TranslationFallback(store.app, source, target, slang);
                 mlPair = pair;
             }
-            return mlClient.backup(text);
+            return mlClient.backup(raw);
         }
+        String text = slang.normalize(source, raw);
         return ExecutorTasks.submit(worker, () -> {
             checkCancelled();
             Integer sourceId = languages.get("__" + source + "__");

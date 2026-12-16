@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
 final class TelegramPostTranslation {
     // Keep line breaks, visible URLs, tags, mentions and emoji sequences out of the model.
     private static final Pattern PROTECTED = Pattern.compile(
-            "(?i)(?:https?://|tg://|www\\.|t\\.me/)\\S+|[#@][\\p{L}\\p{M}\\p{N}_]+"
+            SlangNormalizer.PROTECTED.pattern()
             + "|\\R|[0-9#*]\\uFE0F?\\u20E3|[\\p{So}\\uFE0F\\u200D\\x{1F3FB}-\\x{1F3FF}"
             + "\\x{E0020}-\\x{E007F}]+");
 
@@ -40,6 +40,7 @@ final class TelegramPostTranslation {
         final TaskCompletionSource<String> result = new TaskCompletionSource<>();
         final String url, text, source, target;
         final M2mModelStore model;
+        final SlangDictionaryStore.Snapshot slang;
         boolean cancelled, partial, succeeded, missingPacks, usedPrimary, usedBackup;
 
         void accepted() {
@@ -66,6 +67,7 @@ final class TelegramPostTranslation {
             this.source = source;
             this.target = target;
             this.model = model;
+            this.slang = SlangDictionaryStore.snapshot(model.app);
         }
 
         Task<String> task() { return result.getTask(); }
@@ -117,7 +119,8 @@ final class TelegramPostTranslation {
     }
 
     String cached(String url, String text, String source, String target, M2mModelStore model) {
-        return cachedValue(key(model.id, url, source, target), text);
+        String signature = SlangDictionaryStore.snapshot(model.app).signature;
+        return cachedValue(key(model.id + ":" + signature, url, source, target), text);
     }
 
     static String key(String modelId, String url, String source, String target) {
@@ -133,7 +136,7 @@ final class TelegramPostTranslation {
     }
 
     private void save(Job job, String value) {
-        String k = key(resultModel(job.model.id, job.usedBackup),
+        String k = key(resultModel(job.model.id, job.usedBackup) + ":" + job.slang.signature,
                 job.url, job.source, job.target);
         String entry = fingerprint(job.text) + "\n" + value;
         SharedPreferences.Editor editor = cache.edit();
@@ -229,7 +232,7 @@ final class TelegramPostTranslation {
         job.log("queue", job.created);
         long preparing = android.os.SystemClock.elapsedRealtime();
         if (!job.model.ml && TranslationFallback.enabled(job.model.app, job.source, job.target)) {
-            TranslationFallback route = new TranslationFallback(job.model.app, job.source, job.target);
+            TranslationFallback route = new TranslationFallback(job.model.app, job.source, job.target, job.slang);
             job.fallback = route;
             route.changed = () -> job.update.run();
             boolean available = offline.readyForTranslation(job.model) && failed != job.model;
@@ -240,7 +243,7 @@ final class TelegramPostTranslation {
                 route.skipPrimary = !available || !done.isSuccessful();
                 if (available && !done.isSuccessful() && engine == primary) release();
                 return translateText(job, part -> route.translate(part,
-                        () -> primary.translate(job.source, job.target, part), this::release), job.text);
+                        () -> primary.translateWithSlang(job.source, job.target, part, job.slang), this::release), job.text);
             }).addOnCompleteListener(result -> finish(job, result));
             return;
         }
@@ -252,7 +255,7 @@ final class TelegramPostTranslation {
         M2mTranslation session = engine;
         ready.addOnCompleteListener(done -> job.log("prepare", preparing));
         ready.onSuccessTask(ignored -> job.cancelled ? Tasks.<String>forCanceled()
-                : translateText(job, part -> session.translate(job.source, job.target, part), job.text))
+                : translateText(job, part -> session.translateWithSlang(job.source, job.target, part, job.slang), job.text))
                 .addOnCompleteListener(result -> finish(job, result));
     }
 
