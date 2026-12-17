@@ -2,15 +2,11 @@ package com.aiplayer.android;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Builds reading rows from source text without modifying subtitle cues. */
 final class TranscriptSentences {
-    private static final long SENTENCE_GAP_MS = 700;
-    private static final long MAX_UNPUNCTUATED_MS = 8_000;
-    private static final int MAX_UNPUNCTUATED_CHARS = 120;
     private static final Pattern WORD_GAP = Pattern.compile("\\s+");
     private static final Pattern PUNCTUATION = Pattern.compile(
             "[.!?]+[\\p{Pe}\\p{Pf}\"']*(?=\\s|$)|[\\u3002\\uFF01\\uFF1F]+[\\p{Pe}\\p{Pf}]*");
@@ -69,7 +65,7 @@ final class TranscriptSentences {
 
     static List<Row> rows(List<TranscriptCue> cues, String language) {
         List<Row> rows = new ArrayList<>();
-        boolean english = language != null && "en".equals(Locale.forLanguageTag(language).getLanguage());
+        LanguageSegmentationProfile profile = LanguageSegmentationProfile.of(language);
         List<Integer> offsets = new ArrayList<>();
         List<TranscriptCue> blockCues = new ArrayList<>();
         StringBuilder block = new StringBuilder();
@@ -77,91 +73,74 @@ final class TranscriptSentences {
             String text = cue.sourceText.trim();
             if (text.isEmpty()) continue;
             if (!blockCues.isEmpty()
-                    && cue.startMs - blockCues.get(blockCues.size() - 1).endMs >= SENTENCE_GAP_MS) {
-                split(rows, block.toString(), offsets, blockCues, english);
+                    && (blockCues.get(blockCues.size() - 1).sentence
+                    || cue.startMs - blockCues.get(blockCues.size() - 1).endMs >= profile.pauseMs)) {
+                split(rows, block.toString(), offsets, blockCues, profile);
                 block.setLength(0);
                 offsets.clear();
                 blockCues.clear();
             }
-            if (block.length() > 0) block.append(' ');
+            if (!blockCues.isEmpty() && !MultilingualSentenceSegmenter.joinDirectly(
+                    blockCues.get(blockCues.size() - 1).sourceText.trim(), text)) block.append(' ');
             offsets.add(block.length());
             blockCues.add(cue);
             block.append(text);
         }
-        split(rows, block.toString(), offsets, blockCues, english);
+        split(rows, block.toString(), offsets, blockCues, profile);
         return rows;
     }
 
     private static void split(List<Row> rows, String text, List<Integer> offsets,
-                              List<TranscriptCue> cues, boolean english) {
-        Matcher punctuation = PUNCTUATION.matcher(text);
+                              List<TranscriptCue> cues, LanguageSegmentationProfile profile) {
+        boolean english = "en".equals(profile.locale.getLanguage());
         int start = 0;
-        while (punctuation.find()) {
-            appendRow(rows, text, start, punctuation.end(), offsets, cues, false, false);
-            start = punctuation.end();
-        }
-        splitUnpunctuated(rows, text, start, text.length(), offsets, cues, english);
-    }
-
-    private static void splitUnpunctuated(List<Row> rows, String text, int start, int end,
-                                         List<Integer> offsets, List<TranscriptCue> cues, boolean english) {
+        int end = text.length();
         boolean question = false;
         if (english) {
             Matcher starters = ENGLISH_START.matcher(text).region(start, end);
             while (starters.find()) {
-                appendBounded(rows, text, start, starters.start(), offsets, cues, true, question);
+                appendBounded(rows, text, start, starters.start(), offsets, cues, profile, question);
                 start = starters.start();
                 question = starters.start("question") >= 0;
             }
         }
-        appendBounded(rows, text, start, end, offsets, cues, english, question);
+        appendBounded(rows, text, start, end, offsets, cues, profile, question);
     }
 
     private static void appendBounded(List<Row> rows, String text, int start, int end,
                                       List<Integer> offsets, List<TranscriptCue> cues,
-                                      boolean english, boolean question) {
-        Matcher gaps = WORD_GAP.matcher(text).region(start, end);
-        int previousGap = -1;
-        int cueGap = -1;
-        while (gaps.find()) {
-            if (gaps.start() <= start) {
-                start = gaps.end();
-                continue;
-            }
-            boolean overLimit = gaps.start() - start > MAX_UNPUNCTUATED_CHARS
-                    || timeAt(gaps.start(), offsets, cues) - timeAt(start, offsets, cues) > MAX_UNPUNCTUATED_MS;
-            if (overLimit) {
-                int cut = cueGap > start ? cueGap : previousGap;
-                if (cut <= start) cut = gaps.start();
-                appendRow(rows, text, start, cut, offsets, cues, false, false);
-                start = cut;
-                while (start < end && Character.isWhitespace(text.charAt(start))) start++;
-                cueGap = -1;
-            }
-            previousGap = gaps.start();
-            if (gaps.start() - start >= MAX_UNPUNCTUATED_CHARS / 2
-                    && java.util.Collections.binarySearch(offsets, gaps.end()) >= 0) {
-                cueGap = gaps.start();
-            }
+                                      LanguageSegmentationProfile profile, boolean question) {
+        int previous = start;
+        for (int cut : MultilingualSentenceSegmenter.boundaries(text.substring(start, end), profile,
+                "zh".equals(profile.locale.getLanguage()) ? 48 : profile.chars, offset -> timeAt(start + offset, offsets, cues), true)) {
+            int next = start + cut;
+            boolean restore = "en".equals(profile.locale.getLanguage()) && next == end
+                    && !PUNCTUATION.matcher(text.substring(previous, next)).find();
+            appendRow(rows, text, previous, next, offsets, cues, restore, question, profile);
+            previous = next;
         }
-        if (start < end && previousGap > start && (end - start > MAX_UNPUNCTUATED_CHARS
-                || timeAt(end - 1, offsets, cues) - timeAt(start, offsets, cues) > MAX_UNPUNCTUATED_MS)) {
-            int cut = cueGap > start ? cueGap : previousGap;
-            appendRow(rows, text, start, cut, offsets, cues, false, false);
-            start = cut;
-        }
-        appendRow(rows, text, start, end, offsets, cues, english, question);
     }
 
     private static void appendRow(List<Row> rows, String text, int start, int end,
                                   List<Integer> offsets, List<TranscriptCue> cues,
-                                  boolean english, boolean question) {
+                                  boolean english, boolean question, LanguageSegmentationProfile profile) {
         while (start < end && Character.isWhitespace(text.charAt(start))) start++;
         if (start == end) return;
         String sentence = text.substring(start, end).trim();
         if (english) {
             sentence = Character.toUpperCase(sentence.charAt(0)) + sentence.substring(1);
             if (!PUNCTUATION.matcher(sentence).find()) sentence += question ? "?" : ".";
+        } else if ("ko".equals(profile.locale.getLanguage())) {
+            sentence = KoreanPunctuationRestorer.restore(sentence, KoreanDialogueDetector.answerAt(text, end));
+        } else if ("ja".equals(profile.locale.getLanguage())) {
+            sentence = JapanesePunctuationRestorer.restore(sentence);
+        } else if (sentence.length() >= 3) {
+            String lang = profile.locale.getLanguage();
+            if ("zh".equals(lang)) {
+                sentence = ChinesePunctuationRestorer.restore(sentence);
+            } else if ("vi".equals(lang) && sentence.endsWith(" nhé")) {
+                sentence += ".";
+            }
         }
 
         rows.add(new Row(timeAt(start, offsets, cues), sentence));

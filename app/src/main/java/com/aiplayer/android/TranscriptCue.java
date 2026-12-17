@@ -17,22 +17,22 @@ final class TranscriptCue {
     boolean sentence;
     boolean sourceEdited;
 
-    String sourceSubtitle(long positionMs) {
-        if (wordStarts == null || sourceText.length() <= 64) return sourceText;
-        int pageStart = 0;
-        for (int i = 1; i < wordStarts.length(); i++) {
-            JSONArray word = wordStarts.optJSONArray(i);
-            if (word == null) continue;
-            int offset = word.optInt(0, -1);
-            if (offset <= pageStart || offset >= sourceText.length()) continue;
-            if (offset - pageStart >= 48) {
-                if (positionMs < word.optLong(1, Long.MAX_VALUE)) {
-                    return sourceText.substring(pageStart, offset).trim();
-                }
-                pageStart = offset;
-            }
+    private SubtitleChunker originalPages;
+    private SubtitleChunker translatedPages;
+
+    String translatedSubtitle(long positionMs) {
+        if (!hasTranslation()) return "";
+        if (translatedPages == null || !targetText.equals(translatedPages.text)) {
+            translatedPages = new SubtitleChunker(targetText);
         }
-        return sourceText.substring(pageStart).trim();
+        return translatedPages.page(positionMs - startMs, endMs - startMs);
+    }
+
+    String sourceSubtitle(long positionMs) {
+        if (originalPages == null || !sourceText.equals(originalPages.text)) {
+            originalPages = new SubtitleChunker(sourceText);
+        }
+        return originalPages.page(positionMs - startMs, endMs - startMs, wordStarts, startMs);
     }
 
     boolean hasTranslation() {

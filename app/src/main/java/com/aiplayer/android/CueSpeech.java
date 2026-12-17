@@ -109,7 +109,7 @@ final class CueSpeech {
         if (!supports(language) || synthesisId != null) return false;
         if (!selectVoice(language, voiceName, preference, true)) return false;
         String id = "buffer-" + ++utteranceSequence;
-        if (engine.synthesizeToFile(text, new Bundle(), file, id) == TextToSpeech.ERROR) return false;
+        if (engine.synthesizeToFile(SubtitleChunker.speech(text, language), new Bundle(), file, id) == TextToSpeech.ERROR) return false;
         synthesisId = id;
         synthesisFinished = finished;
         return true;
@@ -184,7 +184,7 @@ final class CueSpeech {
         if (!selectVoice(language, voiceName, AppSettings.voicePreference(activity), offline)) {
             return false;
         }
-        speak(text, volume);
+        speak(SubtitleChunker.speech(text, language), volume);
         return true;
     }
 

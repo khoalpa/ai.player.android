@@ -145,8 +145,12 @@ final class M2mTranslation {
             Integer targetId = languages.get("__" + target + "__");
             if (sourceId == null || targetId == null) throw new IOException(UiText.label("models.m2m_pair_unsupported"));
             List<String> results = new ArrayList<>();
-            List<String> sentences = normalizeChinese && "zh".equals(source)
-                    ? ChineseTranslationInput.sentences(text) : Collections.singletonList(text);
+            List<String> sentences = "ko".equals(source)
+                    ? KoreanTranslationInput.sentences(text, slang.packs.get("ko"))
+                    : "ja".equals(source)
+                    ? JapaneseTranslationInput.sentences(text, slang.packs.get("ja"))
+                    : normalizeChinese && "zh".equals(source)
+                    ? ChineseTranslationInput.sentences(text, slang.packs.get("zh")) : Collections.singletonList(text);
             for (String sentence : sentences) {
                 for (String fragment : ContextTranslationClient.splitCue(sentence)) {
                     checkCancelled();

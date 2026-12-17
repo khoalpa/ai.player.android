@@ -71,11 +71,18 @@ final class OriginalAudioCaptionGenerator {
         }
         Timing timing = new Timing();
         withModel(sourceLanguage, callback, (model, source) ->
-                recognize(videoUri, audioTrack, model, callback, timing, source, startMs, stopMs));
+                recognize(videoUri, audioTrack, model, callback, timing, source, sourceLanguage, startMs, stopMs));
     }
 
     void preload(String key, Callback callback) {
         withModel(key, callback, (model, source) -> callback.onFinished(List.of(), ""));
+    }
+
+    private SpokenSentences sentencesFor(List<TranscriptCue> cues, String model, boolean live) {
+        String language = VoskModelStore.speechLanguage(model);
+        SlangPack pack = ("zh".equals(language) || "ja".equals(language) || "ko".equals(language)) && SlangDictionaryStore.enabled(context)
+                && SlangDictionaryStore.active(context, language) ? SlangDictionaryStore.pack(context, language) : null;
+        return new SpokenSentences(cues, language, live, pack == null ? null : pack.normalizer);
     }
 
     void generatePcm(byte[] mono, int sampleRate, long startMs, String sourceLanguage, Callback callback) {
@@ -85,7 +92,7 @@ final class OriginalAudioCaptionGenerator {
         }
         withModel(sourceLanguage, callback, (model, source) -> {
             List<TranscriptCue> cues = new ArrayList<>();
-            SpokenSentences sentences = new SpokenSentences(cues);
+            SpokenSentences sentences = sentencesFor(cues, sourceLanguage, true);
             AudioTimestampMap timestamps = new AudioTimestampMap();
             long endMs = startMs + (mono.length / 2L) * 1000 / sampleRate;
             int rate = Math.max(16_000, sampleRate);
@@ -228,12 +235,12 @@ final class OriginalAudioCaptionGenerator {
     }
 
     private void recognize(Uri videoUri, int audioTrack, Model model, Callback callback,
-                           Timing timing, String modelSource, long startMs, long stopMs) {
+                           Timing timing, String modelSource, String sourceLanguage, long startMs, long stopMs) {
         long started = SystemClock.elapsedRealtimeNanos();
         long modelTime = started - timing.start;
         String outcome = "error";
         List<TranscriptCue> cues = new ArrayList<>();
-        SpokenSentences sentences = new SpokenSentences(cues);
+        SpokenSentences sentences = sentencesFor(cues, sourceLanguage, stopMs != Long.MAX_VALUE);
         PcmRecognition recognition = new PcmRecognition(model);
         try {
             long endMs = decode(videoUri, audioTrack, recognition, sentences, cues, callback,

@@ -9403,7 +9403,9 @@ public final class MainActivity extends ComponentActivity {
                 || (settings.automaticCaptionBuffer && display == CueTimeline.Mode.TRANSLATION
                     && cue != null && !cue.hasTranslation());
         String text = showOriginal && cue != null
-                ? cue.sourceSubtitle(positionMs) : display.text(cue);
+                ? cue.sourceSubtitle(positionMs)
+                : display == CueTimeline.Mode.TRANSLATION && cue != null
+                    ? cue.translatedSubtitle(positionMs) : display.text(cue);
         if (!text.contentEquals(subtitle.getText())) subtitle.setText(text);
         subtitle.setVisibility(text.isEmpty() ? TextView.GONE : TextView.VISIBLE);
 

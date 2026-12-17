@@ -2704,7 +2704,15 @@ final class TelegramContentScreen {
                 voice = available.get(0).getName();
             }
         }
-        postSpeech.preview(sentences.get(sentenceIndex), language, settings.dubbingVolume / 100f,
+        String utterance = sentences.get(sentenceIndex);
+        String speechTag = Locale.forLanguageTag(language).getLanguage();
+        if ("ja".equals(speechTag) || "ko".equals(speechTag)) {
+            String restored = "ko".equals(speechTag) ? KoreanPunctuationRestorer.restore(utterance,
+                    sentenceIndex + 1 < sentences.size() && KoreanDialogueDetector.answerAt(sentences.get(sentenceIndex + 1), 0))
+                    : JapanesePunctuationRestorer.restore(utterance);
+            if (restored.length() <= android.speech.tts.TextToSpeech.getMaxSpeechInputLength()) utterance = restored;
+        }
+        postSpeech.preview(utterance, language, settings.dubbingVolume / 100f,
                 voice, () -> {
                     if (++sentenceIndex < sentences.size()) speakPostSentence();
                     else {

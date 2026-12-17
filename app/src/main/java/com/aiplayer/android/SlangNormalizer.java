@@ -38,6 +38,19 @@ final class SlangNormalizer {
         this.entries = Collections.unmodifiableList(sorted);
     }
 
+    void protectForms(String text, java.util.BitSet blocked) {
+        for (int i = 0; i < text.length(); i++) {
+            for (Entry entry : entries) {
+                int end = i + entry.form.length();
+                if (end > text.length() || !text.regionMatches(entry.ignoreCase, i, entry.form, 0, entry.form.length())
+                        || !boundary(text, i, end, entry.standalone)) continue;
+                blocked.set(i + 1, end);
+                i = end - 1;
+                break;
+            }
+        }
+    }
+
     String normalize(String text) {
         if (text == null || text.isEmpty() || entries.isEmpty()) return text;
         Matcher protectedText = PROTECTED.matcher(text);
