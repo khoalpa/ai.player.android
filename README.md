@@ -2,7 +2,7 @@
 
 AI Player phát video trên Android, nhận dạng lời thoại bằng Vosk và dịch phụ đề bằng M2M100 hoặc ML Kit. Bạn có thể xem phụ đề và nghe lời gốc hoặc bản dịch bằng giọng đọc của thiết bị.
 
-Trong ứng dụng, chạm biểu tượng bánh răng rồi mở **Cài đặt → Hướng dẫn** (**Settings → Help**). Mã nguồn hiện tại dùng phiên bản **0.2.4** (`versionCode = 24`).
+Trong ứng dụng, chạm biểu tượng bánh răng rồi mở **Cài đặt → Hướng dẫn** (**Settings → Help**). Mã nguồn hiện tại dùng phiên bản **0.2.5** (`versionCode = 25`).
 
 [Bắt đầu với transcript](#transcript-bản-dịch-và-phụ-đề) · [Quản lý model](#tải-cài-lại-và-xuất-model) · [Ủng hộ tác giả](#ủng-hộ-tác-giả)
 
