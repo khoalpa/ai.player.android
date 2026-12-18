@@ -247,7 +247,7 @@ final class BufferedCueSpeech {
             fail(line, "player.buffer_speech_failed");
             return true;
         }
-        if (!synthesizer.synthesizeOffline(line.text, line.language, line.voice, line.preference, file, success -> {
+        if (!synthesizer.synthesizeOffline(line.text, line.cue.endMs - line.cue.startMs, line.language, line.voice, line.preference, file, success -> {
             pending = null;
             pendingFile = null;
             long bytes = file.length();

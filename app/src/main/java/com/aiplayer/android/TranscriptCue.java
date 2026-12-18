@@ -21,16 +21,28 @@ final class TranscriptCue {
     private SubtitleChunker translatedPages;
 
     String translatedSubtitle(long positionMs) {
+        return translatedSubtitle(positionMs, null);
+    }
+
+    String translatedSubtitle(long positionMs, String language) {
+        boolean vietnamese = "vi".equals(language) || language != null && language.startsWith("vi-");
+        boolean english = "en".equals(language) || language != null && language.startsWith("en-");
         if (!hasTranslation()) return "";
-        if (translatedPages == null || !targetText.equals(translatedPages.text)) {
-            translatedPages = new SubtitleChunker(targetText);
+        if (translatedPages == null || translatedPages.english != english || translatedPages.vietnamese != vietnamese || !targetText.equals(translatedPages.text)) {
+            translatedPages = new SubtitleChunker(targetText, english, vietnamese);
         }
         return translatedPages.page(positionMs - startMs, endMs - startMs);
     }
 
     String sourceSubtitle(long positionMs) {
-        if (originalPages == null || !sourceText.equals(originalPages.text)) {
-            originalPages = new SubtitleChunker(sourceText);
+        return sourceSubtitle(positionMs, null);
+    }
+
+    String sourceSubtitle(long positionMs, String language) {
+        boolean vietnamese = "vi".equals(language) || language != null && language.startsWith("vi-");
+        boolean english = "en".equals(language) || language != null && language.startsWith("en-");
+        if (originalPages == null || originalPages.english != english || originalPages.vietnamese != vietnamese || !sourceText.equals(originalPages.text)) {
+            originalPages = new SubtitleChunker(sourceText, english, vietnamese);
         }
         return originalPages.page(positionMs - startMs, endMs - startMs, wordStarts, startMs);
     }

@@ -2706,8 +2706,10 @@ final class TelegramContentScreen {
         }
         String utterance = sentences.get(sentenceIndex);
         String speechTag = Locale.forLanguageTag(language).getLanguage();
-        if ("ja".equals(speechTag) || "ko".equals(speechTag)) {
-            String restored = "ko".equals(speechTag) ? KoreanPunctuationRestorer.restore(utterance,
+        if ("vi".equals(speechTag) || "en".equals(speechTag) || "ja".equals(speechTag) || "ko".equals(speechTag)) {
+            String restored = "vi".equals(speechTag) ? VietnameseSpeechFormatter.format(utterance, 0)
+                        : "en".equals(speechTag) ? EnglishPunctuationRestorer.restore(utterance)
+                    : "ko".equals(speechTag) ? KoreanPunctuationRestorer.restore(utterance,
                     sentenceIndex + 1 < sentences.size() && KoreanDialogueDetector.answerAt(sentences.get(sentenceIndex + 1), 0))
                     : JapanesePunctuationRestorer.restore(utterance);
             if (restored.length() <= android.speech.tts.TextToSpeech.getMaxSpeechInputLength()) utterance = restored;

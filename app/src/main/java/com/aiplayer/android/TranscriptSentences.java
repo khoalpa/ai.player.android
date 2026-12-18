@@ -2,21 +2,11 @@ package com.aiplayer.android;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Builds reading rows from source text without modifying subtitle cues. */
 final class TranscriptSentences {
     private static final Pattern WORD_GAP = Pattern.compile("\\s+");
-    private static final Pattern PUNCTUATION = Pattern.compile(
-            "[.!?]+[\\p{Pe}\\p{Pf}\"']*(?=\\s|$)|[\\u3002\\uFF01\\uFF1F]+[\\p{Pe}\\p{Pf}]*");
-    private static final Pattern ENGLISH_START = Pattern.compile(
-            "(?i)(?<!\\S)(?:(?<question>what['\\u2019]s on your mind|have you ever|"
-                    + "what do you think)|"
-                    + "(?:oh yeah|yeah that['\\u2019]s|sometimes you|hmm+|welcome back|"
-                    + "it['\\u2019]s (?:great|good) to|let me ask you)\\b|"
-                    + "[\\p{L}]+,? you sound\\b)");
-
     private TranscriptSentences() {}
 
     static final class Row {
@@ -92,44 +82,32 @@ final class TranscriptSentences {
 
     private static void split(List<Row> rows, String text, List<Integer> offsets,
                               List<TranscriptCue> cues, LanguageSegmentationProfile profile) {
-        boolean english = "en".equals(profile.locale.getLanguage());
+        int limit = profile.chars;
+        if ("zh".equals(profile.locale.getLanguage())) limit = 48;
+        if ("en".equals(profile.locale.getLanguage()) && !cues.isEmpty() && !cues.get(0).sentence) limit = 120;
         int start = 0;
-        int end = text.length();
-        boolean question = false;
-        if (english) {
-            Matcher starters = ENGLISH_START.matcher(text).region(start, end);
-            while (starters.find()) {
-                appendBounded(rows, text, start, starters.start(), offsets, cues, profile, question);
-                start = starters.start();
-                question = starters.start("question") >= 0;
-            }
-        }
-        appendBounded(rows, text, start, end, offsets, cues, profile, question);
-    }
-
-    private static void appendBounded(List<Row> rows, String text, int start, int end,
-                                      List<Integer> offsets, List<TranscriptCue> cues,
-                                      LanguageSegmentationProfile profile, boolean question) {
-        int previous = start;
-        for (int cut : MultilingualSentenceSegmenter.boundaries(text.substring(start, end), profile,
-                "zh".equals(profile.locale.getLanguage()) ? 48 : profile.chars, offset -> timeAt(start + offset, offsets, cues), true)) {
-            int next = start + cut;
-            boolean restore = "en".equals(profile.locale.getLanguage()) && next == end
-                    && !PUNCTUATION.matcher(text.substring(previous, next)).find();
-            appendRow(rows, text, previous, next, offsets, cues, restore, question, profile);
-            previous = next;
+        for (int next : MultilingualSentenceSegmenter.boundaries(text, profile, limit,
+                offset -> timeAt(offset, offsets, cues), true)) {
+            appendRow(rows, text, start, next, offsets, cues, profile);
+            start = next;
         }
     }
 
     private static void appendRow(List<Row> rows, String text, int start, int end,
                                   List<Integer> offsets, List<TranscriptCue> cues,
-                                  boolean english, boolean question, LanguageSegmentationProfile profile) {
+                                  LanguageSegmentationProfile profile) {
         while (start < end && Character.isWhitespace(text.charAt(start))) start++;
         if (start == end) return;
         String sentence = text.substring(start, end).trim();
-        if (english) {
-            sentence = Character.toUpperCase(sentence.charAt(0)) + sentence.substring(1);
-            if (!PUNCTUATION.matcher(sentence).find()) sentence += question ? "?" : ".";
+        if ("vi".equals(profile.locale.getLanguage())) {
+            // Preserve a trailing fragment in an already punctuated transcript.
+            int previous = start - 1;
+            while (previous >= 0 && Character.isWhitespace(text.charAt(previous))) previous--;
+            if (previous < 0 || ".!?…".indexOf(text.charAt(previous)) < 0) {
+                sentence = VietnamesePunctuationRestorer.restore(sentence);
+            }
+        } else if ("en".equals(profile.locale.getLanguage())) {
+            sentence = EnglishPunctuationRestorer.restore(sentence);
         } else if ("ko".equals(profile.locale.getLanguage())) {
             sentence = KoreanPunctuationRestorer.restore(sentence, KoreanDialogueDetector.answerAt(text, end));
         } else if ("ja".equals(profile.locale.getLanguage())) {
@@ -138,8 +116,6 @@ final class TranscriptSentences {
             String lang = profile.locale.getLanguage();
             if ("zh".equals(lang)) {
                 sentence = ChinesePunctuationRestorer.restore(sentence);
-            } else if ("vi".equals(lang) && sentence.endsWith(" nhé")) {
-                sentence += ".";
             }
         }
 

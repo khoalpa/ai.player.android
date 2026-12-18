@@ -19,7 +19,7 @@ final class LanguageSegmentationProfile {
                     "습니다|니다|어요|아요|까요|세요", "그런데|저는|우리|다음", "그리고|하지만");
             case "th": return new LanguageSegmentationProfile(locale, 550, 7000, 70,
                     "ครับ|ค่ะ|คะ", "แล้ว|คุณ|ผม|ฉัน", "และ|แต่");
-            case "vi": return new LanguageSegmentationProfile(locale, 600, 7000, 90,
+            case "vi": return new LanguageSegmentationProfile(locale, 550, 15000, 220,
                     "\\b(?:rồi|nhé|không|ạ)", "(?:ngày mai|tuy nhiên|bây giờ|chúng ta|vậy thì)\\b", "\\b(?:và|vì|nhưng|nếu|của|để)");
             case "en": return western(locale, "however|then|meanwhile|welcome back", "and|but|because|if|the|of|to");
             case "fr": return western(locale, "cependant|ensuite|pourtant", "et|mais|parce que|de");
@@ -32,8 +32,8 @@ final class LanguageSegmentationProfile {
 
     private static LanguageSegmentationProfile western(Locale locale, String next, String join) {
         boolean en = "en".equals(locale.getLanguage());
-        return new LanguageSegmentationProfile(locale, en ? 600 : 700, en ? 7000 : 8000,
-                en ? 100 : 120, "(?!)", "(?:" + next + ")\\b", "\\b(?:" + join + ")");
+        return new LanguageSegmentationProfile(locale, en ? 550 : 700, en ? 15000 : 8000,
+                en ? 220 : 120, "(?!)", "(?:" + next + ")\\b", "\\b(?:" + join + ")");
     }
 
     private LanguageSegmentationProfile(Locale locale, int pause, int duration, int chars,

@@ -103,13 +103,13 @@ final class CueSpeech {
         });
     }
 
-    boolean synthesizeOffline(String text, String language, String voiceName,
+    boolean synthesizeOffline(String text, long availableMs, String language, String voiceName,
                               VoicePreference preference, java.io.File file,
                               Consumer<Boolean> finished) {
         if (!supports(language) || synthesisId != null) return false;
         if (!selectVoice(language, voiceName, preference, true)) return false;
         String id = "buffer-" + ++utteranceSequence;
-        if (engine.synthesizeToFile(SubtitleChunker.speech(text, language), new Bundle(), file, id) == TextToSpeech.ERROR) return false;
+        if (engine.synthesizeToFile(SubtitleChunker.speech(text, language, availableMs), new Bundle(), file, id) == TextToSpeech.ERROR) return false;
         synthesisId = id;
         synthesisFinished = finished;
         return true;
@@ -184,7 +184,7 @@ final class CueSpeech {
         if (!selectVoice(language, voiceName, AppSettings.voicePreference(activity), offline)) {
             return false;
         }
-        speak(SubtitleChunker.speech(text, language), volume);
+        speak(SubtitleChunker.speech(text, language, cue.endMs - cue.startMs), volume);
         return true;
     }
 

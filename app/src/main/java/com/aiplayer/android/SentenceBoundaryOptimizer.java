@@ -7,6 +7,11 @@ import java.util.List;
 /** Shortest path over permitted UTF-16 boundaries. An indivisible span may exceed the budget. */
 final class SentenceBoundaryOptimizer {
     static List<Integer> solve(int[] scores, int width, long[] times, int duration, boolean pages) {
+        return solve(scores, width, times, duration, pages, null, Integer.MAX_VALUE);
+    }
+
+    static List<Integer> solve(int[] scores, int width, long[] times, int duration, boolean pages,
+                               int[] words, int maxWords) {
         int n = scores.length - 1;
         long[] cost = new long[n + 1];
         int[] previous = new int[n + 1];
@@ -17,7 +22,8 @@ final class SentenceBoundaryOptimizer {
             for (int start = end - 1; start >= floor; start--) {
                 if (scores[start] == Integer.MIN_VALUE) continue;
                 int size = end - start;
-                boolean over = size > width || (times != null && times[end] - times[start] > duration);
+                boolean over = size > width || (words != null && words[end] - words[start] > maxWords)
+                        || (times != null && times[end] - times[start] > duration);
                 if (over && cost[end] != Long.MAX_VALUE) break;
                 int excess = Math.max(0, size - width * 3 / 4);
                 long penalty = pages ? (long) (width - size) * (width - size) / 3

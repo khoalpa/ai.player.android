@@ -145,7 +145,11 @@ final class M2mTranslation {
             Integer targetId = languages.get("__" + target + "__");
             if (sourceId == null || targetId == null) throw new IOException(UiText.label("models.m2m_pair_unsupported"));
             List<String> results = new ArrayList<>();
-            List<String> sentences = "ko".equals(source)
+            List<String> sentences = "vi".equals(source)
+                    ? VietnameseTranslationInput.sentences(text, slang.packs.get("vi"))
+                    : "en".equals(source)
+                    ? EnglishTranslationInput.sentences(text, slang.packs.get("en"))
+                    : "ko".equals(source)
                     ? KoreanTranslationInput.sentences(text, slang.packs.get("ko"))
                     : "ja".equals(source)
                     ? JapaneseTranslationInput.sentences(text, slang.packs.get("ja"))

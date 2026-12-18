@@ -658,9 +658,9 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         boolean showOriginal = display != null && (subtitles == CueTimeline.Mode.SOURCE
                 || (subtitles == CueTimeline.Mode.TRANSLATION && !display.hasTranslation()));
         String subtitle = showOriginal
-                ? display.sourceSubtitle(position)
+                ? display.sourceSubtitle(position, source)
                 : subtitles == CueTimeline.Mode.TRANSLATION && display != null
-                    ? display.translatedSubtitle(position) : subtitles.text(display);
+                    ? display.translatedSubtitle(position, subtitles.speechLanguage(display, source, settings.targetLanguage)) : subtitles.text(display);
         for (TextView overlay : overlays) {
             if (!TextUtils.equals(overlay.getText(), subtitle)) overlay.setText(subtitle);
             overlay.setVisibility(subtitle.isEmpty() ? View.GONE : View.VISIBLE);

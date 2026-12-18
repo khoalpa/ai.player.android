@@ -330,6 +330,9 @@ public final class MainActivity extends ComponentActivity {
         interfaceLanguages = new InterfaceLanguages(this);
         selectTheme();
         super.onCreate(state);
+        if ("vi".equals(settings.sourceLanguage) || "vi".equals(settings.targetLanguage)) {
+            storageIo.execute(VietnameseWordSegmenter::preload);
+        }
         LegacyModels.migrate(this);
         appUpdates = new AppUpdates(this, () -> !hasVideo && settingsScreen == null
                 && hasWindowFocus() && canInstallAppUpdate());
@@ -9403,9 +9406,9 @@ public final class MainActivity extends ComponentActivity {
                 || (settings.automaticCaptionBuffer && display == CueTimeline.Mode.TRANSLATION
                     && cue != null && !cue.hasTranslation());
         String text = showOriginal && cue != null
-                ? cue.sourceSubtitle(positionMs)
+                ? cue.sourceSubtitle(positionMs, session.sourceLanguage)
                 : display == CueTimeline.Mode.TRANSLATION && cue != null
-                    ? cue.translatedSubtitle(positionMs) : display.text(cue);
+                    ? cue.translatedSubtitle(positionMs, display.speechLanguage(cue, session.sourceLanguage, session.targetLanguage)) : display.text(cue);
         if (!text.contentEquals(subtitle.getText())) subtitle.setText(text);
         subtitle.setVisibility(text.isEmpty() ? TextView.GONE : TextView.VISIBLE);
 

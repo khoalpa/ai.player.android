@@ -1,0 +1,7 @@
+Viet11K.txt — Vietnamese word list by Hồ Ngọc Đức
+http://www.informatik.uni-leipzig.de/~duc/software/misc/wordlist.html
+Source mirror: https://github.com/duyet/vietnamese-wordlist/blob/master/Viet11K.txt
+Git blob: bbc42befebd3dbf2a41f845e0992d49b070d04c9
+Distributed in editable UTF-8 text form under GNU GPL version 2.
+See COPYING.txt in this directory for the license.
+The separate AI Player supplementary phrases are stored in /vi_phrases.json.

@@ -80,7 +80,7 @@ final class OriginalAudioCaptionGenerator {
 
     private SpokenSentences sentencesFor(List<TranscriptCue> cues, String model, boolean live) {
         String language = VoskModelStore.speechLanguage(model);
-        SlangPack pack = ("zh".equals(language) || "ja".equals(language) || "ko".equals(language)) && SlangDictionaryStore.enabled(context)
+        SlangPack pack = ("vi".equals(language) || "en".equals(language) || "zh".equals(language) || "ja".equals(language) || "ko".equals(language)) && SlangDictionaryStore.enabled(context)
                 && SlangDictionaryStore.active(context, language) ? SlangDictionaryStore.pack(context, language) : null;
         return new SpokenSentences(cues, language, live, pack == null ? null : pack.normalizer);
     }

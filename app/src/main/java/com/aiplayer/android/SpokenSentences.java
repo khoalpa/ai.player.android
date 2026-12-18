@@ -25,7 +25,9 @@ final class SpokenSentences {
     private final List<Word> pending = new ArrayList<>();
     private final List<TranscriptCue> cues;
     private int chars;
-    private final boolean chinese, japanese, korean, live;
+    private final boolean chinese, japanese, korean, english, vietnamese, live;
+    private final VietnameseSpeechRate vietnameseRate = new VietnameseSpeechRate();
+    private final EnglishSpeechRate englishRate = new EnglishSpeechRate();
     private final KoreanSpeechRate koreanRate = new KoreanSpeechRate();
     private final JapaneseSpeechRate japaneseRate = new JapaneseSpeechRate();
     private final SlangNormalizer slang;
@@ -45,6 +47,8 @@ final class SpokenSentences {
         this.slang = slang;
         this.cues = cues;
         profile = LanguageSegmentationProfile.of(language);
+        vietnamese = "vi".equals(profile.locale.getLanguage());
+        english = "en".equals(profile.locale.getLanguage());
         korean = "ko".equals(profile.locale.getLanguage());
         japanese = "ja".equals(profile.locale.getLanguage());
         chinese = "zh".equals(profile.locale.getLanguage());
@@ -52,7 +56,7 @@ final class SpokenSentences {
 
     void add(String text, long start, long end) {
         if (text.isEmpty()) return;
-        if (chinese || japanese || korean) {
+        if (chinese || japanese || korean || english || vietnamese) {
             addOptimized(text, start, end);
             return;
         }
@@ -122,6 +126,7 @@ final class SpokenSentences {
     }
 
     private int width() {
+        if (english || vietnamese) return live ? 150 : 220;
         if (korean) return live ? 60 : 75;
         if (japanese) return live ? 48 : 60;
         return live ? 40 : 48;
@@ -131,14 +136,18 @@ final class SpokenSentences {
         if (!pending.isEmpty()) start = Math.max(start, pending.get(pending.size() - 1).start);
         else if (!cues.isEmpty()) start = Math.max(start, cues.get(cues.size() - 1).endMs);
         end = Math.max(start + 1, end);
-        thresholdMs = korean ? koreanRate.add(text, start, end)
+        thresholdMs = vietnamese ? vietnameseRate.add(text, start, end)
+                : english ? englishRate.add(start)
+                : korean ? koreanRate.add(text, start, end)
                 : japanese ? japaneseRate.add(text, start, end) : rate.add(text, start, end);
         chars += separator(text) + text.length();
         pending.add(new Word(text, start, end));
         if (pending.size() < 2) return;
         Word previous = pending.get(pending.size() - 2);
-        if (chars > width() || end - pending.get(0).start > (live ? 8000 : chinese ? 10000 : 12000)
-                || start - previous.end >= thresholdMs || live || pending.size() % (chinese ? 12 : 16) == 0
+        if (chars > width() || (vietnamese && pending.size() > (live ? 32 : 45))
+                || (english && pending.size() > (live ? 25 : 35))
+                || end - pending.get(0).start > (live ? 8000 : (english || vietnamese) ? 15000 : chinese ? 10000 : 12000)
+                || start - previous.end >= thresholdMs || live || vietnamese && pending.size() % 4 == 0 || pending.size() % (chinese ? 12 : 16) == 0
                 || ChineseGrammarRules.END.indexOf(previous.text.charAt(previous.text.length() - 1)) >= 0) {
             drainOptimized(false);
         }
@@ -175,7 +184,11 @@ final class SpokenSentences {
         times[chars] = pending.get(pending.size() - 1).end;
         index[chars] = pending.size();
         int consumed = 0;
-        List<Integer> cuts = korean
+        List<Integer> cuts = vietnamese
+                ? VietnameseSentenceSegmenter.plan(text.toString(), width(), times, gaps, live, false, slang, null)
+                : english
+                ? EnglishSentenceSegmenter.plan(text.toString(), width(), times, gaps, live, false, slang, null)
+                : korean
                 ? KoreanSentenceSegmenter.plan(text.toString(), width(), times, gaps, live, false, slang)
                 : japanese
                 ? JapaneseSentenceSegmenter.plan(text.toString(), width(), times, gaps, live, false, slang)
@@ -184,7 +197,7 @@ final class SpokenSentences {
             int count = index[cut] - consumed;
             if (count == pending.size()) break;
             Word next = pending.get(count);
-            if (!finish && pending.size() - count < (!chinese ? (live ? 8 : 16) : (live ? 6 : 12))
+            if (!finish && pending.size() - count < (vietnamese ? (live ? 4 : 5) : !chinese ? (live ? 8 : 16) : (live ? 6 : 12))
                     && times[text.length()] - next.start < (live ? 400 : chinese ? 1800 : 2000)
                     && (!chinese || gaps[cut] < 500 && text.length() - cut < 12)
                     && ChineseGrammarRules.END.indexOf(text.charAt(cut - 1)) < 0) break;
@@ -194,7 +207,7 @@ final class SpokenSentences {
     }
 
     void finish() {
-        if (chinese || japanese || korean) drainOptimized(true);
+        if (chinese || japanese || korean || english || vietnamese) drainOptimized(true);
         if (!pending.isEmpty()) emit(pending.size(), Long.MAX_VALUE);
     }
 
@@ -207,7 +220,9 @@ final class SpokenSentences {
         long duration = Math.max(1, end - start);
         int previous = 0;
         long from = start;
-        for (int cut : korean ? KoreanSentenceSegmenter.text(text, width(), null, false, slang)
+        for (int cut : vietnamese ? VietnameseSentenceSegmenter.text(text, width(), null, false, slang)
+                : english ? EnglishSentenceSegmenter.text(text, width(), null, false, slang)
+                : korean ? KoreanSentenceSegmenter.text(text, width(), null, false, slang)
                 : japanese ? JapaneseSentenceSegmenter.text(text, width(), null, false, slang)
                 : chinese ? ChineseSentenceSegmenter.text(text, width(), null, false, slang)
                 : MultilingualSentenceSegmenter.boundaries(text, profile, profile.chars, null, true)) {

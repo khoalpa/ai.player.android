@@ -28,6 +28,12 @@ final class MultilingualSentenceSegmenter {
 
     static List<Integer> boundaries(String text, LanguageSegmentationProfile profile,
                                     int limit, IntToLongFunction time, boolean sentenceMode) {
+        if ("vi".equals(profile.locale.getLanguage())) {
+            return VietnameseSentenceSegmenter.text(text, limit, time, !sentenceMode, null);
+        }
+        if ("en".equals(profile.locale.getLanguage())) {
+            return EnglishSentenceSegmenter.text(text, limit, time, !sentenceMode, null);
+        }
         if ("ko".equals(profile.locale.getLanguage())) {
             return KoreanSentenceSegmenter.text(text, limit, time, !sentenceMode, null);
         }
