@@ -7691,6 +7691,12 @@ public final class MainActivity extends ComponentActivity {
         if (document == null) builder.setNeutralButton(ui("common.paste"), null);
         AlertDialog dialog = builder.create();
         android.view.Window importWindow = dialog.getWindow();
+        java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Future<?>> validation =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        dialog.setOnDismissListener(ignored -> {
+            java.util.concurrent.Future<?> pending = validation.getAndSet(null);
+            if (pending != null) pending.cancel(true);
+        });
         if (importWindow != null) {
             importWindow.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         }
@@ -7701,6 +7707,8 @@ public final class MainActivity extends ComponentActivity {
             CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
             if (TextUtils.isEmpty(text)) {
                 input.setError(ui("manual.clipboard_empty"));
+            } else if (text.length() > ManualTranscriptTranslation.MAX_CHARS) {
+                input.setError(ui("manual.too_large"));
             } else {
                 input.setText(text);
             }
@@ -7710,15 +7718,19 @@ public final class MainActivity extends ComponentActivity {
                 instruction.setText(ui("transcript.manual_stale"));
                 return;
             }
+            if (document == null && input.length() > ManualTranscriptTranslation.MAX_CHARS) {
+                input.setError(ui("manual.too_large"));
+                return;
+            }
             List<TranscriptCue> cues = copyManualTranslationCues();
             String pasted = document == null ? input.getText().toString() : null;
             String target = codes.get(language.getSelectedItemPosition());
             Button check = (Button) view;
             Button paste = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
             setManualTranslationChecking(check, paste, input, language, true);
-            storageIo.execute(() -> {
-                try {
-                    String text = document == null ? pasted : readManualTranslation(document);
+            validation.set(storageIo.submit(() -> {
+                try (java.io.Reader text = document == null
+                        ? new java.io.StringReader(pasted) : openManualTranslation(document)) {
                     ManualTranscriptTranslation.Validation result =
                             ManualTranscriptTranslation.validate(text, video.toString(), cues);
                     String[] rows = result.errors.isEmpty() ? new String[cues.size()]
@@ -7727,6 +7739,7 @@ public final class MainActivity extends ComponentActivity {
                     if (result.errors.isEmpty()) {
                         for (int index = 0; index < cues.size(); index++) {
                             TranscriptCue cue = cues.get(index);
+                            if (Thread.currentThread().isInterrupted()) return;
                             if (cue.hasTranslation()) replaced++;
                             rows[index] = ManualTranscriptTranslation.range(cue) + "\n" + ui("transcript.original")
                                     + ": " + cue.sourceText + "\n" + ui("transcript.translated")
@@ -7754,10 +7767,11 @@ public final class MainActivity extends ComponentActivity {
                     main.post(() -> {
                         if (destroyed || !dialog.isShowing()) return;
                         setManualTranslationChecking(check, paste, input, language, false);
-                        instruction.setText(ui("manual.read_failed"));
+                        instruction.setText(ui(error instanceof ManualTranscriptTranslation.TooLarge
+                                ? "manual.too_large" : "manual.read_failed"));
                     });
                 }
-            });
+            }));
         });
     }
 
@@ -7770,17 +7784,10 @@ public final class MainActivity extends ComponentActivity {
         language.setEnabled(!checking);
     }
 
-    private String readManualTranslation(Uri document) throws java.io.IOException {
+    private java.io.Reader openManualTranslation(Uri document) throws java.io.IOException {
         java.io.InputStream stream = getContentResolver().openInputStream(document);
         if (stream == null) throw new java.io.IOException("Document stream unavailable");
-        try (java.io.Reader reader = new java.io.InputStreamReader(stream,
-                java.nio.charset.StandardCharsets.UTF_8.newDecoder())) {
-            StringBuilder text = new StringBuilder();
-            char[] buffer = new char[8192];
-            int count;
-            while ((count = reader.read(buffer)) != -1) text.append(buffer, 0, count);
-            return text.toString();
-        }
+        return new java.io.InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8.newDecoder());
     }
 
     private boolean isCurrentManualTranslation(Uri video, long version) {

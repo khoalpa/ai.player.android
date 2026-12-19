@@ -52,6 +52,56 @@ public class ManualTranscriptTranslationTest {
         assertError(rows + "\n# stray line", "manual.invalid_id");
     }
 
+    @Test
+    public void acceptsBomAndMixedUnicodeBreaks() throws Exception {
+        String[] lines = exportLines();
+        String text = "\uFEFF" + lines[1] + "\u2028" + lines[2] + "\r\n" + lines[3] + "\u0085";
+        assertEquals(2, ManualTranscriptTranslation.validate(new java.io.StringReader(text),
+                "video", cues).translations.size());
+    }
+
+    @Test
+    public void rejectsLongUnterminatedLineBeforeReadingRest() throws Exception {
+        java.io.StringReader input = new java.io.StringReader("x".repeat(100_000));
+        org.junit.Assert.assertThrows(ManualTranscriptTranslation.TooLarge.class,
+                () -> ManualTranscriptTranslation.validate(input, "video", cues));
+        assertEquals('x', input.read());
+    }
+
+    @Test
+    public void enforcesTotalEvenForIgnoredComments() {
+        String row = "# " + "a".repeat(997) + "\n";
+        String limit = row.repeat(ManualTranscriptTranslation.MAX_CHARS / row.length());
+        assertError(limit, "manual.missing_header");
+        assertError(limit + "x", "manual.too_large");
+    }
+
+    @Test
+    public void capsErrorsWithoutApplyingPartialResults() {
+        String text = String.join("\n", exportLines()) + "\nbad".repeat(500);
+        ManualTranscriptTranslation.Validation result = ManualTranscriptTranslation.validate(text, "video", cues);
+        assertEquals(2, result.validCount);
+        assertEquals(51, result.errors.size());
+        assertTrue(result.translations.isEmpty());
+        assertError(text, "manual.more_errors");
+    }
+
+    @Test
+    public void cancellationStopsValidationDuringRead() {
+        java.io.Reader input = new java.io.StringReader("x".repeat(100_000)) {
+            @Override public int read(char[] buffer, int offset, int length) throws java.io.IOException {
+                Thread.currentThread().interrupt();
+                return super.read(buffer, offset, length);
+            }
+        };
+        try {
+            org.junit.Assert.assertThrows(java.util.concurrent.CancellationException.class,
+                    () -> ManualTranscriptTranslation.validate(input, "video", cues));
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
     private String[] exportLines() {
         return ManualTranscriptTranslation.export("video", cues, "Translate the dialogue").split("\n");
     }

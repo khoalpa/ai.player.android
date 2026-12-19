@@ -590,6 +590,8 @@
     "manual.file_help": "Tệp TXT UTF-8 phải giữ dòng mã AI-PLAYER, mã từng câu và mốc thời gian.",
     "manual.full_translation": "Bản dịch đầy đủ",
     "manual.clipboard_empty": "Bộ nhớ tạm chưa có bản dịch dạng văn bản.",
+    "manual.too_large": "Bản dịch tối đa 2.000.000 ký tự, mỗi dòng tối đa 16.384 ký tự.",
+    "manual.more_errors": "Chỉ hiển thị 50 lỗi đầu tiên.",
     "manual.read_failed": "Không thể đọc tệp bản dịch. Hãy chọn tệp TXT UTF-8 hợp lệ.",
     "manual.apply_failed": "Không thể áp dụng vì video hoặc transcript đã thay đổi.",
     "manual.valid_count": "{valid}/{total} câu hợp lệ",

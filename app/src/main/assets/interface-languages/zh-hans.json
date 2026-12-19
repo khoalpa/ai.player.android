@@ -258,6 +258,8 @@
     "manual.missing_id": "缺少 {id}。",
     "manual.open_video": "导入译文前，请打开已有转录文本的视频。",
     "manual.paste_help": "请粘贴包含 AI-PLAYER 文件头、句子 ID 和时间戳的完整译文。",
+    "manual.too_large": "译文总长度不能超过 2,000,000 个字符，每行不能超过 16,384 个字符。",
+    "manual.more_errors": "仅显示前 50 个错误。",
     "manual.read_failed": "无法读取译文文件，请选择有效的 UTF-8 TXT 文件。",
     "manual.replace_count": "替换 {count} 句已有译文",
     "manual.valid_count": "有效句子：{valid}/{total}",

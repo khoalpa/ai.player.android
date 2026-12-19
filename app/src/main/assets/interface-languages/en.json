@@ -590,6 +590,8 @@
     "manual.file_help": "The UTF-8 TXT file must retain the AI-PLAYER header, sentence IDs and timestamps.",
     "manual.full_translation": "Complete translation",
     "manual.clipboard_empty": "The clipboard has no translation text.",
+    "manual.too_large": "Use up to 2,000,000 characters in total and 16,384 per line.",
+    "manual.more_errors": "Only the first 50 errors are shown.",
     "manual.read_failed": "Could not read the translation file. Choose a valid UTF-8 TXT file.",
     "manual.apply_failed": "Could not apply the translation because the video or transcript changed.",
     "manual.valid_count": "{valid}/{total} valid sentences",

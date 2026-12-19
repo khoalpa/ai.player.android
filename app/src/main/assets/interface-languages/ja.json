@@ -258,6 +258,8 @@
     "manual.missing_id": "{id}がありません。",
     "manual.open_video": "翻訳をインポートする前に、文字起こしのある動画を開いてください。",
     "manual.paste_help": "AI-PLAYERヘッダー、文ID、タイムスタンプを含む翻訳全文を貼り付けてください。",
+    "manual.too_large": "翻訳は全体で2,000,000文字以内、1行あたり16,384文字以内にしてください。",
+    "manual.more_errors": "最初の50件のエラーのみ表示しています。",
     "manual.read_failed": "翻訳ファイルを読み込めませんでした。有効なUTF-8のTXTファイルを選択してください。",
     "manual.replace_count": "翻訳済みの{count}文を置き換え",
     "manual.valid_count": "有効な文：{valid}/{total}",
