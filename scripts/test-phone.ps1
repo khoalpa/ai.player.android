@@ -220,7 +220,7 @@ if ($Smoke) {
             @('am','instrument','-w','-r','-e','smoke','true',$runner)) -Seconds 360
         $result | Write-Host
         $result | Set-Content -Encoding UTF8 (Join-Path $root '.gradle\check026\phone-smoke.txt')
-        $checks = @('manual','video','telegramPagination','translation','tts')
+        $checks = @('manual','video','interruptions','telegramPagination','translation','tts')
     }
     $row = @($result -match '^INSTRUMENTATION_RESULT: benchmark=')
     if ($row.Count -ne 1 -or !($result -match '^INSTRUMENTATION_CODE: -1$')) {

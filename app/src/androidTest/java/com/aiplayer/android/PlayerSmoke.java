@@ -27,6 +27,7 @@ final class PlayerSmoke {
         check(report, "manual", () -> manual(app));
         check(report, "telegramPagination", PlayerSmoke::telegram);
         check(report, "video", () -> video(test, 0));
+        check(report, "interruptions", () -> interruptions(test));
         check(report, "tts", () -> speech(app));
         check(report, "translation", () -> translate(app));
         return report;
@@ -149,6 +150,123 @@ final class PlayerSmoke {
             });
             Files.deleteIfExists(file.toPath());
         }
+    }
+
+    private static String interruptions(Instrumentation test) throws Exception {
+        Context context = test.getTargetContext();
+        File file = File.createTempFile("smoke-", ".mp4", context.getCacheDir());
+        android.media.AudioManager audio = context.getSystemService(android.media.AudioManager.class);
+        android.media.AudioFocusRequest call = focus(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
+        android.media.AudioFocusRequest music = focus(android.media.AudioManager.AUDIOFOCUS_GAIN);
+        ExoPlayer[] player = new ExoPlayer[1];
+        try (InputStream input = test.getContext().getAssets().open("smoke.mp4")) {
+            Files.copy(input, file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            // Android 15 grants audio focus only to the app in the foreground.
+            MainActivity activity = (MainActivity) test.startActivitySync(
+                    new android.content.Intent(context, MainActivity.class)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+            Thread.sleep(2_000);
+            onlineScreen(test, activity, file, audio, call);
+            test.runOnMainSync(() -> {
+                ExoPlayer p = VideoPlayback.build(new ExoPlayer.Builder(context));
+                player[0] = p;
+                p.setVolume(0);
+                p.setRepeatMode(androidx.media3.common.Player.REPEAT_MODE_ONE);
+                p.setMediaItem(MediaItem.fromUri(android.net.Uri.fromFile(file)));
+                p.prepare();
+                p.play();
+            });
+            awaitActive(test, player[0], true, "start with the phone unlocked");
+            require(audio.requestAudioFocus(call) == 1, "call focus");
+            awaitActive(test, player[0], false, "pause for call");
+            audio.abandonAudioFocusRequest(call);
+            awaitActive(test, player[0], true, "resume after call");
+            require(audio.requestAudioFocus(call) == 1, "second call focus");
+            awaitActive(test, player[0], false, "pause for second call");
+            test.runOnMainSync(player[0]::play);
+            awaitActive(test, player[0], true, "play button during interruption");
+            require(audio.requestAudioFocus(music) == 1, "music focus");
+            awaitActive(test, player[0], false, "pause for music");
+            audio.abandonAudioFocusRequest(music);
+            Thread.sleep(500);
+            boolean[] requested = new boolean[1];
+            test.runOnMainSync(() -> requested[0] = player[0].getPlayWhenReady());
+            require(!requested[0], "stay paused after music");
+            return "PASS online,call,resume,play,music";
+        } finally {
+            audio.abandonAudioFocusRequest(call);
+            audio.abandonAudioFocusRequest(music);
+            test.runOnMainSync(() -> { if (player[0] != null) player[0].release(); });
+            Files.deleteIfExists(file.toPath());
+        }
+    }
+
+    /** Runs the view shared by online and Telegram videos inside the real activity. */
+    private static void onlineScreen(Instrumentation test, MainActivity activity, File file,
+                                     android.media.AudioManager audio, android.media.AudioFocusRequest call)
+            throws Exception {
+        ExoPlayer[] player = new ExoPlayer[1];
+        OnlinePlayerView[] view = new OnlinePlayerView[1];
+        StreamingCaptions[] captions = new StreamingCaptions[1];
+        android.app.Dialog[] dialog = new android.app.Dialog[1];
+        try {
+            test.runOnMainSync(() -> {
+                captions[0] = activity.newStreamingCaptions();
+                player[0] = VideoPlayback.build(new ExoPlayer.Builder(activity,
+                        new StreamingPcmRenderers(activity, captions[0])));
+                player[0].setRepeatMode(androidx.media3.common.Player.REPEAT_MODE_ONE);
+                view[0] = new OnlinePlayerView(activity, player[0], captions[0], AppSettings.load(activity),
+                        () -> {}, ignored -> {});
+                captions[0].attach(player[0], view[0].video);
+                dialog[0] = new android.app.Dialog(activity);
+                dialog[0].setContentView(view[0]);
+                dialog[0].show();
+                var sources = new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(activity);
+                captions[0].start(() -> sources.createMediaSource(
+                        MediaItem.fromUri(android.net.Uri.fromFile(file))), 0, true, player[0]::play);
+                captions[0].playWithoutPreload();
+            });
+            awaitScreen(test, player[0], view[0], true, "online playing");
+            require(audio.requestAudioFocus(call) == 1, "online call focus");
+            awaitScreen(test, player[0], view[0], false, "online call");
+            audio.abandonAudioFocusRequest(call);
+            awaitScreen(test, player[0], view[0], true, "online resume");
+            test.runOnMainSync(player[0]::pause);
+            awaitScreen(test, player[0], view[0], false, "online pause");
+        } finally {
+            audio.abandonAudioFocusRequest(call);
+            test.runOnMainSync(() -> {
+                if (dialog[0] != null) dialog[0].dismiss();
+                if (captions[0] != null) captions[0].close();
+                if (view[0] != null) view[0].release();
+                if (player[0] != null) player[0].release();
+            });
+        }
+    }
+
+    private static void awaitScreen(Instrumentation test, ExoPlayer player, OnlinePlayerView view,
+                                    boolean expected, String step) throws Exception {
+        awaitActive(test, player, expected, step);
+        test.waitForIdleSync();
+        boolean[] on = new boolean[1];
+        test.runOnMainSync(() -> on[0] = view.getKeepScreenOn());
+        require(on[0] == expected, step + " screen");
+    }
+
+    private static android.media.AudioFocusRequest focus(int gain) {
+        return new android.media.AudioFocusRequest.Builder(gain).setOnAudioFocusChangeListener(change -> {},
+                new android.os.Handler(android.os.Looper.getMainLooper())).build();
+    }
+
+    private static void awaitActive(Instrumentation test, ExoPlayer player, boolean expected, String step)
+            throws Exception {
+        boolean[] active = new boolean[1];
+        for (int i = 0; i < 50; i++) {
+            test.runOnMainSync(() -> active[0] = VideoPlayback.isActive(player) && player.isPlaying());
+            if (active[0] == expected) return;
+            Thread.sleep(100);
+        }
+        throw new IOException(step);
     }
 
     private static long awaitPlayback(Instrumentation test, ExoPlayer player, AtomicInteger frames,

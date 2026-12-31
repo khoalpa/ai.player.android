@@ -2165,8 +2165,8 @@ final class TelegramContentScreen {
         StreamingCaptions captions = activity.newStreamingCaptions();
         captions.useTelegramRecognition(asr);
         if (file == null) captions.secureTranscript();
-        androidx.media3.exoplayer.ExoPlayer player = new androidx.media3.exoplayer.ExoPlayer.Builder(
-                activity, new StreamingPcmRenderers(activity, captions)).build();
+        androidx.media3.exoplayer.ExoPlayer player = VideoPlayback.build(new androidx.media3.exoplayer.ExoPlayer.Builder(
+                activity, new StreamingPcmRenderers(activity, captions)));
         OnlinePlayerView surface = new OnlinePlayerView(activity, player, captions, settings,
                 () -> {
                     if (inline.fullscreen != null) closeFullscreen(inline);

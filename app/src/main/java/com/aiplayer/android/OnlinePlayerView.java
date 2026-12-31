@@ -190,6 +190,7 @@ final class OnlinePlayerView extends FrameLayout implements Player.Listener {
         preload.addView(icon(R.drawable.ic_control_cancel, "player.buffer_cancel_wait", back),
                 rowSize(48, 48, 4));
         notice.addView(preload, new LinearLayout.LayoutParams(-2, -2));
+        preload.setKeepScreenOn(true); // Applies only while the caption wait is visible.
         captions.setPreloadControls(preload);
         feedback.addView(notice, new LinearLayout.LayoutParams(-1, -2));
         retry = new Button(activity);
@@ -314,6 +315,7 @@ final class OnlinePlayerView extends FrameLayout implements Player.Listener {
 
     @Override public void onEvents(@NonNull Player source, @NonNull Player.Events events) {
         if (player.getPlaybackState() == Player.STATE_READY) connecting = false;
+        setKeepScreenOn(VideoPlayback.isActive(player));
         updateControls();
         if (!player.isPlaying()) reveal();
         else if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) scheduleHide();
@@ -331,7 +333,7 @@ final class OnlinePlayerView extends FrameLayout implements Player.Listener {
         ((LinearLayout.LayoutParams) play.getLayoutParams()).setMarginStart(seekable ? dp(16) : 0);
         rewind.setVisibility(seekable ? VISIBLE : GONE);
         forward.setVisibility(seekable ? VISIBLE : GONE);
-        boolean playing = player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED;
+        boolean playing = VideoPlayback.isRequested(player) && player.getPlaybackState() != Player.STATE_ENDED;
         play.setImageResource(playing ? R.drawable.ic_player_pause
                 : R.drawable.ic_home_play);
         play.setContentDescription(activity.ui(playing ? "player.stream_pause" : "player.play_action"));
@@ -370,7 +372,7 @@ final class OnlinePlayerView extends FrameLayout implements Player.Listener {
             if (canSeek()) player.seekTo(0);
             else if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_DEFAULT_POSITION)) player.seekToDefaultPosition();
             player.play();
-        } else if (player.getPlayWhenReady()) {
+        } else if (VideoPlayback.isRequested(player)) {
             player.pause();
         } else {
             player.play();

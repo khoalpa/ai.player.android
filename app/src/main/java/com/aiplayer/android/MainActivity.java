@@ -126,6 +126,7 @@ public final class MainActivity extends ComponentActivity {
         @Override
         public void run() {
             sync();
+            keepScreenOnWhileWatching();
             appUpdates.maybeNotify();
             main.postDelayed(this, 80);
         }
@@ -358,7 +359,7 @@ public final class MainActivity extends ComponentActivity {
         session = work.session;
         DefaultRenderersFactory renderers = new DefaultRenderersFactory(this)
                 .setEnableDecoderFallback(true);
-        player = new ExoPlayer.Builder(this, renderers).build();
+        player = VideoPlayback.build(new ExoPlayer.Builder(this, renderers));
         playbackController = new androidx.media3.common.ForwardingPlayer(player) {
             @Override public void play() { requestPlayback(); }
             @Override public void pause() { pausePlayback(); }
@@ -2081,7 +2082,7 @@ public final class MainActivity extends ComponentActivity {
         var sources = new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSources);
         MediaItem item = new MediaItem.Builder().setUri(source.url.toExternalForm())
                 .setMimeType(source.mime()).build();
-        ExoPlayer stream = new ExoPlayer.Builder(this, new StreamingPcmRenderers(this, captions)).build();
+        ExoPlayer stream = VideoPlayback.build(new ExoPlayer.Builder(this, new StreamingPcmRenderers(this, captions)));
         TextView error = new TextView(this);
         LinearLayout content = WebVideoDialogLayout.body(this);
         AlertDialog dialog = new PlayerAppearance.DialogBuilder(this, settings)
@@ -8016,7 +8017,7 @@ public final class MainActivity extends ComponentActivity {
             speech.stop();
             long start = Math.max(sentence.startMs, split[0] - 1500);
             long end = Math.min(sentence.endMs, split[0] + 1500);
-            ExoPlayer audio = new ExoPlayer.Builder(this).build();
+            ExoPlayer audio = VideoPlayback.build(new ExoPlayer.Builder(this));
             preview[0] = audio;
             audio.setTrackSelectionParameters(audio.getTrackSelectionParameters().buildUpon()
                     .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, true).build());
@@ -9281,6 +9282,11 @@ public final class MainActivity extends ComponentActivity {
         waitingForCaptionBuffer = false;
         player.pause();
         sync();
+    }
+
+    // Letting the screen sleep also cancels a caption wait, because onStop pauses playback.
+    private void keepScreenOnWhileWatching() {
+        playerView.setKeepScreenOn(hasVideo && (waitingForCaptionBuffer || VideoPlayback.isActive(player)));
     }
 
     private void seekForPlayback(Runnable seek) {
