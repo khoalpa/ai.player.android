@@ -236,6 +236,7 @@ public final class MainActivity extends ComponentActivity {
     private ExoPlayer player;
     private Player playbackController;
     private boolean waitingForCaptionBuffer;
+    private Runnable stopWatchingHeadphones;
     private long captionPrebufferProgress;
     private long captionPrebufferProgressAt;
     private boolean wholeVideoBufferCancelled;
@@ -9763,6 +9764,9 @@ public final class MainActivity extends ComponentActivity {
         super.onStart();
         main.removeCallbacks(releaseIdleRecognition);
         started = true;
+        stopWatchingHeadphones = VideoPlayback.onHeadphonesRemoved(this, () -> {
+            if (waitingForCaptionBuffer) pausePlayback();
+        });
         showWhisperImportResult();
         if (webVideoCaptions != null) webVideoCaptions.setForeground(true);
         if (hasVideo) updateControls(work.status());
@@ -9782,6 +9786,7 @@ public final class MainActivity extends ComponentActivity {
         if (webVideoCaptions != null) webVideoCaptions.setForeground(false);
         if (videoDownloads != null) videoDownloads.closeWebSearch();
         if (telegramContent != null) telegramContent.stopInlinePlayback();
+        stopWatchingHeadphones.run();
         started = false;
         cancelDecoderRetry();
         main.removeCallbacks(tick);

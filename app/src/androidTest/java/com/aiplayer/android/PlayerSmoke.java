@@ -221,11 +221,15 @@ final class PlayerSmoke {
                 dialog[0] = new android.app.Dialog(activity);
                 dialog[0].setContentView(view[0]);
                 dialog[0].show();
+                // Unplugging before playback starts must load the video without playing it aloud.
+                captions[0].headphonesRemoved();
                 var sources = new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(activity);
                 captions[0].start(() -> sources.createMediaSource(
                         MediaItem.fromUri(android.net.Uri.fromFile(file))), 0, true, player[0]::play);
-                captions[0].playWithoutPreload();
             });
+            awaitReady(test, player[0]);
+            awaitScreen(test, player[0], view[0], false, "online unplugged");
+            test.runOnMainSync(player[0]::play);
             awaitScreen(test, player[0], view[0], true, "online playing");
             require(audio.requestAudioFocus(call) == 1, "online call focus");
             awaitScreen(test, player[0], view[0], false, "online call");
@@ -242,6 +246,17 @@ final class PlayerSmoke {
                 if (player[0] != null) player[0].release();
             });
         }
+    }
+
+    /** Allows for a real caption wait when the phone has a speech model. */
+    private static void awaitReady(Instrumentation test, ExoPlayer player) throws Exception {
+        int[] state = new int[1];
+        for (int i = 0; i < 450; i++) {
+            test.runOnMainSync(() -> state[0] = player.getPlaybackState());
+            if (state[0] == androidx.media3.common.Player.STATE_READY) return;
+            Thread.sleep(100);
+        }
+        throw new IOException("online load");
     }
 
     private static void awaitScreen(Instrumentation test, ExoPlayer player, OnlinePlayerView view,

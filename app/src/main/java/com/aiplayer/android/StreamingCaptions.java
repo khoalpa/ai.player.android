@@ -68,6 +68,8 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     private volatile boolean previewCaptures;
     private boolean secureTranscript;
     private Runnable startVideo;
+    private Runnable stopWatchingHeadphones;
+    private boolean headphonesRemoved;
     private long preloadStart;
     private long preloadEnd;
     private long preloadDeadline;
@@ -218,6 +220,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
     }
 
     void playWithoutPreload() {
+        headphonesRemoved = false;
         if (preview != null && needsTranslation() && translationBusy) {
             playAfterPreloadIssue(activity.ui("player.buffer_translation_pending_playback"));
         } else {
@@ -248,8 +251,14 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         player.setVolume(settings.sourceVolume / 100f);
         player.addListener(this);
         attachOverlay(view);
+        stopWatchingHeadphones = VideoPlayback.onHeadphonesRemoved(activity, this::headphonesRemoved);
         refreshModel();
         main.post(tick);
+    }
+
+    // The video still loads, but waits for the user instead of starting on the loudspeaker.
+    void headphonesRemoved() {
+        headphonesRemoved = true;
     }
 
     void attachOverlay(PlayerView view) {
@@ -317,7 +326,7 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         startVideo = () -> {
             player.setMediaSource(source.get(), position > 0 ? position : C.TIME_UNSET);
             player.prepare();
-            if (foreground) play.run();
+            if (foreground && !headphonesRemoved) play.run();
         };
         if (!preload) {
             finishPreload(true);
@@ -1051,6 +1060,10 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         }
     }
 
+    @Override public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+        if (playWhenReady) headphonesRemoved = false;
+    }
+
     @Override public void onIsPlayingChanged(boolean playing) {
         if (!playing) {
             if (speech != null) speech.stop();
@@ -1351,7 +1364,10 @@ final class StreamingCaptions implements Player.Listener, StreamingPcmRenderers.
         releasePlaybackPreview();
         invalidateWork();
         if (telegram == null) recognition.releaseCachedModel(() -> {});
-        if (player != null) player.removeListener(this);
+        if (player != null) {
+            player.removeListener(this);
+            stopWatchingHeadphones.run();
+        }
         bufferedVoice.close();
         if (speech != null) speech.close();
         if (transcriptDialog != null) transcriptDialog.dismiss();

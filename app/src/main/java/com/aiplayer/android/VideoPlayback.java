@@ -1,5 +1,10 @@
 package com.aiplayer.android;
 
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.media.AudioManager;
 import androidx.annotation.OptIn;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
@@ -20,6 +25,20 @@ final class VideoPlayback {
         AudioAttributes movie = new AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build();
         return builder.setAudioAttributes(movie, true).setHandleAudioBecomingNoisy(true).build();
+    }
+
+    /**
+     * Reports a headphone disconnect. ExoPlayer pauses by itself only once playback was requested, so a
+     * player that is still waiting for captions needs this to avoid starting on the loudspeaker.
+     *
+     * @return stops reporting
+     */
+    static Runnable onHeadphonesRemoved(Context context, Runnable action) {
+        BroadcastReceiver receiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context source, Intent intent) { action.run(); }
+        };
+        context.registerReceiver(receiver, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+        return () -> context.unregisterReceiver(receiver);
     }
 
     /** True while playing or rebuffering, but not while paused, ended or interrupted by another app. */
