@@ -81,6 +81,17 @@ android {
     }
 }
 
+// Lint resolves its own classpath, so the buildscript constraints in the root project do not reach it.
+configurations.matching { it.name == "androidLintTool" }.configureEach {
+    resolutionStrategy.force(
+            "com.google.guava:guava:33.7.2-jre",
+            "org.apache.commons:commons-lang3:3.18.0",
+            "org.apache.httpcomponents:httpclient:4.5.14",
+            "org.bouncycastle:bcprov-jdk18on:1.85",
+            "org.bouncycastle:bcpkix-jdk18on:1.85",
+            "org.bouncycastle:bcutil-jdk18on:1.85")
+}
+
 dependencies {
     implementation "com.google.android.play:app-update:2.1.0"
     implementation "androidx.activity:activity:1.13.0"
@@ -96,6 +107,11 @@ dependencies {
     implementation "androidx.media3:media3-ui:1.8.0"
     implementation "net.java.dev.jna:jna:5.18.1@aar"
     implementation "com.alphacephei:vosk-android:0.3.75@aar"
+    constraints {
+        implementation("com.google.guava:guava:33.7.2-android") {
+            because "Media3 1.8.0 brings in 33.3.1, which has CVE-2026-102554"
+        }
+    }
 
     testImplementation "junit:junit:4.13.2"
     testImplementation "org.json:json:20260719"
